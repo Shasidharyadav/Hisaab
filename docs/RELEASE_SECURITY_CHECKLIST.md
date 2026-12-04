@@ -54,3 +54,5 @@ the digest and rerun all variant checks for every update. The build still
 consumes current Debian security packages and ranged transitive Python
 dependencies. The base pin alone provides a stable starting image. Full
 dependency locks, signed provenance and arm64 scans remain release work.
+
+For a Cloudflare-proxied staging hostname, use the [Cloudflare edge security runbook](CLOUDFLARE_EDGE_SECURITY.md).
