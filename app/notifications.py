@@ -18,7 +18,11 @@ def register(store,principal,token):
         if old and old['uid']!=principal.uid:raise Conflict('Device is registered to another owner.')
         # Count is bounded for this shop; no raw device token in responses/logs.
         existing=list(store.col('notification_devices').limit(21).stream(transaction=tx))
-        if not old and len(existing)>=20:raise Conflict('Notification device limit reached. Remove an old registration.')
+        active=[s for s in existing if s.to_dict().get('delete_at')>now()]
+        if len(existing)>20:raise Conflict('Notification device limit reached. Remove an old registration.')
+        if not old and len(active)>=20:raise Conflict('Notification device limit reached. Remove an old registration.')
+        for s in existing:
+            if s.id!=key and s.to_dict().get('delete_at')<=now():tx.delete(s.reference)
         tx.set(ref,{'uid':principal.uid,'token':token,'delete_at':now()+dt.timedelta(days=7)})
     store.tx(work)
     return {'enabled':True}
