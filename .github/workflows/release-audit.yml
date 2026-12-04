@@ -46,6 +46,7 @@ jobs:
             local: 1
     env:
       IMAGE: hisaab-audit:${{ matrix.variant }}
+      SBOM_GENERATOR: docker.io/anchore/syft:v1.38.2@sha256:63a159108794114992136692c92155c7694f259aca814a92c187a4e025754b00
       SCANNER: ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -71,9 +72,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           test -s "$RUNNER_TEMP/hisaab-image.tar"
-          docker run --rm -v "$RUNNER_TEMP/hisaab-image.tar:/image.tar:ro" "$SCANNER" \
-            scan image --archive --offline --all-packages --format cyclonedx-1-6 /image.tar > "$RUNNER_TEMP/image.sbom.json"
-          test -s "$RUNNER_TEMP/image.sbom.json"
+          docker run --rm --network none -e SYFT_CHECK_FOR_APP_UPDATE=false \
+            -v "$RUNNER_TEMP/hisaab-image.tar:/image.tar:ro" "$SBOM_GENERATOR" \
+            scan docker-archive:/image.tar --output cyclonedx-json > "$RUNNER_TEMP/image.sbom.json"
+          jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' "$RUNNER_TEMP/image.sbom.json" >/dev/null
       - name: Scan all vulnerabilities in the saved image
         if: ${{ !cancelled() }}
         run: |
