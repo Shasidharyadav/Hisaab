@@ -48,3 +48,13 @@ def test_config_bounded_labels():
     assert len(metrics)==10 and len(dashboard['gridLayout']['widgets'])==10
     assert all('labelExtractors' not in m for m in metrics)
     with pytest.raises(ValueError):render('bad" OR true')
+
+def test_telemetry_failure_is_nonfatal(monkeypatch):
+    entries=[]
+    monkeypatch.setattr(o.LOG,'info',lambda s:entries.append(json.loads(s)))
+    class Broken:
+        def record_telemetry(self,payload):raise RuntimeError('private provider payload')
+    o.record_telemetry_safely(Broken(),{'kind':'adk_command'})
+    assert entries[-1]['operation']=='record_telemetry'
+    assert entries[-1]['status']=='error'
+    assert 'private provider payload' not in str(entries)
