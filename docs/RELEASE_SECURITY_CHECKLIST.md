@@ -38,3 +38,19 @@ Status: these are acceptance procedures, not evidence of cloud provisioning, bac
 ## Base image selection (2026-12-04)
 
 The previous OSV image audit reported 93 findings on unpatched Python slim, 63 after available Debian and pip updates (zero critical, zero fixes available at that scan), and 197 on a Distroless Python 3.13 candidate (four critical, 14 fixable). These are historical scanner findings, not unique CVE counts or proof of exploitability. The Distroless candidate was rejected. The release candidate returns to Python 3.12 slim-trixie, upgrades Debian packages during each fresh build, installs pinned ADK/GenAI dependencies into an isolated venv, removes pip and bundled installer wheels from runtime, and preserves the non-root localhost demo. The new image must be rescanned; do not infer its counts from prior scans. Keep the full scan as a blocking release check; do not suppress unfixed CVEs. Review remaining findings individually with upstream advisories and documented mitigation before authorizing a production release.
+
+## Per-variant image evidence
+
+The release audit builds and scans each amd64 variant independently: Cloud Run
+default, managed runtime, and the local Compose image. Every image job records
+the local image ID, architecture and size, and uploads its CycloneDX inventory
+and full OSV JSON report. A scan failure remains a failed job and the other
+variants continue. Review advisory IDs, affected versions, fix availability and
+reachability against the exact variant before release.
+
+The Dockerfile pins the published Python 3.12 slim-trixie multi-platform index.
+Dependabot proposes Docker and GitHub Actions updates against `develop`. Verify
+the digest and rerun all variant checks for every update. The build still
+consumes current Debian security packages and ranged transitive Python
+dependencies. The base pin alone provides a stable starting image. Full
+dependency locks, signed provenance and arm64 scans remain release work.
