@@ -1,0 +1,131 @@
+"""Persistent, single-shop transaction engine. Money is integer paise; quantity is integer grams/ml/units."""
+import json, sqlite3, uuid, time, secrets, hmac
+from contextlib import closing
+
+class Conflict(ValueError): pass
+def integer(value, minimum=0):
+    if type(value) is not int or not minimum <= value <= 10**12:
+        raise Conflict('Invalid integer value.')
+    return value
+def name(value):
+    value=value.strip()
+    if not value or len(value)>120: raise Conflict('Name must contain 1–120 characters.')
+    return value
+class Store:
+    def __init__(self,path):
+        self.path=str(path)
+        with closing(self.connect()) as c:
+            c.executescript('''CREATE TABLE IF NOT EXISTS product(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, unit TEXT NOT NULL, price INTEGER NOT NULL, stock INTEGER NOT NULL, threshold INTEGER NOT NULL, basis INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS customer(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, balance INTEGER NOT NULL, credit_limit INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS draft(id TEXT PRIMARY KEY, request TEXT NOT NULL, preview TEXT NOT NULL, result TEXT, token TEXT NOT NULL, expires REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS sale(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS movement(id TEXT PRIMARY KEY, kind TEXT NOT NULL, request TEXT NOT NULL, payload TEXT NOT NULL, created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS telemetry(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);''')
+            c.commit()
+    def connect(self):
+        c=sqlite3.connect(self.path,timeout=10); c.row_factory=sqlite3.Row; return c
+    def add_product(self,n,unit,price,stock,threshold):
+        n=name(n)
+        if unit not in ('g','ml','unit'): raise Conflict('Unit must be g, ml or unit.')
+        for x in (price,stock,threshold): integer(x)
+        if price==0: raise Conflict('Price must be positive.')
+        p={'id':str(uuid.uuid4()),'name':n,'unit':unit,'price':price,'stock':stock,'threshold':threshold,'basis':1 if unit=='unit' else 1000}
+        try:
+            with closing(self.connect()) as c,c:
+                c.execute('INSERT INTO product VALUES(:id,:name,:unit,:price,:stock,:threshold,:basis)',p)
+        except sqlite3.IntegrityError as e: raise Conflict('Product name already exists.') from e
+        return p
+    def add_customer(self,n,limit):
+        n=name(n); integer(limit)
+        p={'id':str(uuid.uuid4()),'name':n,'balance':0,'credit_limit':limit}
+        try:
+            with closing(self.connect()) as c,c: c.execute('INSERT INTO customer VALUES(:id,:name,:balance,:credit_limit)',p)
+        except sqlite3.IntegrityError as e: raise Conflict('Customer name already exists.') from e
+        return p
+    def snapshot(self):
+        with closing(self.connect()) as c:
+            return {'products':[dict(x) for x in c.execute('SELECT * FROM product ORDER BY name')],'customers':[dict(x) for x in c.execute('SELECT * FROM customer ORDER BY name')],'sales':[json.loads(x['payload']) for x in c.execute('SELECT * FROM sale ORDER BY created DESC LIMIT 100')],'events':[json.loads(x['payload']) for x in c.execute('SELECT * FROM outbox ORDER BY rowid DESC LIMIT 100')],'movements':[json.loads(x['payload']) for x in c.execute('SELECT * FROM movement ORDER BY created DESC LIMIT 100')]}
+    def summary(self):
+        with closing(self.connect()) as c:
+            sales=[json.loads(x[0])['sale'] for x in c.execute('SELECT payload FROM sale')]
+            paid=sum(json.loads(x[0])['amount'] for x in c.execute("SELECT payload FROM movement WHERE kind='repayment'"))
+            return {'sale_count':len(sales),'total_sales':sum(x['total'] for x in sales),'cash_sales':sum(x['cash'] for x in sales),'credit_sales':sum(x['credit'] for x in sales),'repayments':paid,'outstanding':c.execute('SELECT COALESCE(SUM(balance),0) FROM customer').fetchone()[0],'low_stock':[dict(x) for x in c.execute('SELECT * FROM product WHERE stock<=threshold')]}
+    def _preview(self,c,req):
+        cid=req.get('customer_id')
+        customer=c.execute('SELECT * FROM customer WHERE id=?',(cid,)).fetchone() if cid else None
+        if cid and not customer: raise Conflict('Unknown customer: clarify first.')
+        quantities={}
+        for item in req['items']:
+            q=integer(item['quantity'],1); pid=item['product_id']
+            quantities[pid]=integer(quantities.get(pid,0)+q,1)
+        if not quantities or len(quantities)>100: raise Conflict('Choose 1–100 products.')
+        rows=[]; total=0; issues=[]
+        for pid,q in sorted(quantities.items()):
+            p=c.execute('SELECT * FROM product WHERE id=?',(pid,)).fetchone()
+            if not p: raise Conflict('Unknown product: clarify first.')
+            amount=(p['price']*q+p['basis']//2)//p['basis']; total=integer(total+amount)
+            if q>p['stock']: issues.append(f"Insufficient stock: {p['name']}")
+            rows.append({'product_id':pid,'name':p['name'],'unit':p['unit'],'quantity':q,'price':p['price'],'basis':p['basis'],'available':p['stock'],'amount':amount,'remaining':p['stock']-q,'threshold':p['threshold']})
+        cash=total if req.get('cash_paise') is None else integer(req['cash_paise'])
+        if cash>total: raise Conflict('Cash allocation exceeds total.')
+        credit=total-cash; balance=(customer['balance'] if customer else 0)+credit
+        if credit and not customer: issues.append('Select a customer for credit.')
+        if customer and balance>customer['credit_limit']: issues.append('Credit limit exceeded')
+        return {'customer_id':cid,'customer':customer['name'] if customer else 'Walk-in','items':rows,'total':total,'cash':cash,'credit':credit,'prior_balance':customer['balance'] if customer else 0,'new_balance':balance,'credit_limit':customer['credit_limit'] if customer else 0,'issues':issues,'can_confirm':not issues}
+    def prepare(self,req):
+        start=time.perf_counter()
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE'); preview=self._preview(c,req); did=str(uuid.uuid4()); token=secrets.token_urlsafe(32)
+            c.execute('INSERT INTO draft VALUES(?,?,?,NULL,?,?)',(did,json.dumps(req),json.dumps(preview),token,time.time()+600))
+        return {'draft_id':did,'confirmation_token':token,'preview':preview,'prepare_ms':round((time.perf_counter()-start)*1000,2)}
+    def commit(self,draft_id,approved,token):
+        if approved is not True: raise Conflict('Explicit confirmation required.')
+        start=time.perf_counter()
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            d=c.execute('SELECT * FROM draft WHERE id=?',(draft_id,)).fetchone()
+            if not d or not isinstance(token,str) or not hmac.compare_digest(token,d['token']): raise Conflict('Invalid confirmation.')
+            if d['result']: return json.loads(d['result'])
+            if d['expires']<time.time(): raise Conflict('Draft expired; prepare again.')
+            old=json.loads(d['preview']); current=self._preview(c,json.loads(d['request']))
+            if current!=old: raise Conflict('Business state changed; prepare and confirm a new draft.')
+            if current['issues']: raise Conflict('; '.join(current['issues']))
+            for p in current['items']: c.execute('UPDATE product SET stock=? WHERE id=?',(p['remaining'],p['product_id']))
+            if current['customer_id']: c.execute('UPDATE customer SET balance=? WHERE id=?',(current['new_balance'],current['customer_id']))
+            events=[]
+            for p in current['items']:
+                if p['remaining']<=p['threshold']:
+                    event={'event_id':f"{draft_id}:{p['product_id']}",'type':'reorder_draft','product_id':p['product_id'],'product':p['name'],'remaining':p['remaining'],'suggested_quantity':max(p['threshold']*2-p['remaining'],1),'status':'awaiting_owner_review'}
+                    c.execute('INSERT INTO outbox VALUES(?,?)',(event['event_id'],json.dumps(event))); events.append(event)
+            result={'transaction_id':draft_id,'status':'committed','sale':current,'events':events,'execution_ms':round((time.perf_counter()-start)*1000,2)}
+            c.execute('INSERT INTO sale VALUES(?,?,?)',(draft_id,json.dumps(result),time.time())); c.execute('UPDATE draft SET result=? WHERE id=?',(json.dumps(result),draft_id))
+        return result
+    def movement(self,kind,entity_id,amount,request_id,approved):
+        if approved is not True: raise Conflict('Explicit confirmation required.')
+        integer(amount,1)
+        try: uuid.UUID(request_id)
+        except (ValueError,TypeError,AttributeError): raise Conflict('Invalid request ID.')
+        request=json.dumps({'kind':kind,'entity_id':entity_id,'amount':amount},sort_keys=True)
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            previous=c.execute('SELECT * FROM movement WHERE id=?',(request_id,)).fetchone()
+            if previous:
+                if previous['request']!=request: raise Conflict('Request ID already used for another operation.')
+                return json.loads(previous['payload'])
+            if kind=='repayment':
+                row=c.execute('SELECT * FROM customer WHERE id=?',(entity_id,)).fetchone()
+                if not row or amount>row['balance']: raise Conflict('Unknown customer or repayment exceeds balance.')
+                new=row['balance']-amount; c.execute('UPDATE customer SET balance=? WHERE id=?',(new,entity_id))
+            elif kind=='restock':
+                row=c.execute('SELECT * FROM product WHERE id=?',(entity_id,)).fetchone()
+                if not row: raise Conflict('Unknown product.')
+                new=integer(row['stock']+amount); c.execute('UPDATE product SET stock=? WHERE id=?',(new,entity_id))
+            else: raise Conflict('Unsupported operation.')
+            result={'id':request_id,'kind':kind,'entity_id':entity_id,'amount':amount,'new_value':new,'status':'committed'}
+            c.execute('INSERT INTO movement VALUES(?,?,?,?,?)',(request_id,kind,request,json.dumps(result),time.time()))
+            return result
+    def record_telemetry(self,payload):
+        with closing(self.connect()) as c,c: c.execute('INSERT INTO telemetry VALUES(?,?,?)',(str(uuid.uuid4()),json.dumps(payload),time.time()))
+    def telemetry(self):
+        with closing(self.connect()) as c: return [json.loads(x[0]) for x in c.execute('SELECT payload FROM telemetry ORDER BY created DESC LIMIT 100')]
