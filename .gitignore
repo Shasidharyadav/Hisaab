@@ -1,6 +1,15 @@
 .venv/
 .env
+.env.*
+!.env.example
 *.sqlite3
+*.sqlite3-*
 __pycache__/
 .pytest_cache/
 *.pyc
+screenshots/
+*.pem
+*.key
+*service-account*.json
+*service_account*.json
+application_default_credentials.json

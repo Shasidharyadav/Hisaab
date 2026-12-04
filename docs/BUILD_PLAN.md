@@ -1,17 +1,35 @@
-# Build plan — actual product, no seeded business data
+# Implementation status and remaining roadmap
 
-## P0
-- Run CI; onboard real or consented test shop records.
-- Enable Google Cloud APIs and ADC, test real Live audio and ADK tool calls with actual project.
-- Validate multilingual sale correction, credit-limit denial, stale confirmation and idempotent retries.
-- Replace local single-shop storage with authenticated Firestore transactions before public Cloud Run deployment; add secure identity/tenant checks and confirmation binding.
-- Deploy ADK to managed Agent Runtime and register with Gemini Enterprise when provisioned access is confirmed.
+Status is based on develop commit 86bf5e8b5228f1183c6368945c049d188f3fe36f and successful [PR #3 CI](https://github.com/Shasidharyadav/Hisaab/actions/runs/47311313840). Implementation does not imply deployment or live verification.
 
-## P1
-- Verify offline queue across network failure and browser restarts; add queue expiration, retry IDs and visible review status.
-- Evaluate 100+ held-out voice commands across Telugu, Hindi, English, code switching and recorded noise conditions with speaker consent.
-- Measure first response, draft and commit latency distributions, slot exact-match and task success. Never claim accuracy until measured.
-- Collect billed usage, runtime, database, storage and network costs; reconcile against actual billing and divide by successful transactions including failed attempts.
+| Component | Current status | Next gate |
+|---|---|---|
+| Mobile PWA, manual business UI | Implemented; mobile browser CI passed | Real Android/iOS install, mic and UX test |
+| Local SQLite | Implemented, automatic schema, empty DB; unit/browser tested | No setup needed for local demo |
+| Firestore | Implemented, emulator-tested atomicity and isolation | Provision real database, IAM, TTL, backup and live acceptance |
+| Firebase auth + shop membership | Implemented; boundary tests use test provider | Enable Firebase, create users, provision membership, test real sessions |
+| Gemini Live | Actual SDK bridge and browser audio code | Confirm model entitlement/region and real end-to-end calls |
+| Google ADK | Actual runner and read/prepare tools | Test real model/tool calls and context behavior |
+| Agent Runtime / Gemini Enterprise | Not deployed/registered; managed runtime packaging remains | Implement managed deployment adapter/entry point, provision and test |
+| Approval, idempotency, reorder drafts | Implemented; local/emulator tested | Concurrency/load, user review and retry acceptance |
+| Offline queue | Implemented local capture/replay, shell cache | Physical device network interruption and retention tests |
+| Cloud Run | Docker container and config implemented; CI build passed | Deploy service with authorized identity and HTTPS |
+| Observability | Recent measured telemetry and request IDs implemented | Live metrics, centralized monitoring, latency/cost analysis |
+| Production operations | Release checklist documented | Login throttling, backups, alerts, role separation, load/security audit, dependency lock |
+| Invoice images, returns/reversals, reminders, external UPI/WhatsApp, automated procurement | Not implemented | Separate product decisions and reviewed integrations |
 
-## P2
-Invoice images, configurable business adapters, external integrations, durable outbox, safe reversals, stock/price updates and production UI polish. Offline ASR and external actions are not MVP claims.
+## P0 — unblock the real hackathon demo
+
+1. Confirm authorized project, remaining credits, access and enabled APIs. Configure ADC/service identity and actual model IDs. Never ask teammates to paste secret keys into Git or chat.
+2. Provision Firebase and Firestore. Provision a real test shop and user. Deploy Cloud Run after applying deployment safeguards.
+3. Test multilingual native voice and ADK commands against real catalogue. Confirm no simulated responses or direct model commits. Capture real latency and failure evidence.
+4. Implement/test managed ADK Agent Runtime and Gemini Enterprise registration if required by the event. The existing local ADK runner is not the managed deployment.
+5. Run real-device demo, offline queue/reconnect, credit denial, explicit review, atomic commit and replay checks. Record actual cost and noise/code-switch results.
+
+## P1 — production readiness
+
+Complete the operational/security gates in DEPLOYMENT.md, including monitoring, edge login limits, quotas, backups, restore, data retention, authorization, dependency review and load testing. Improve bounded reads, session reconnection, telemetry and robust offline retry behavior.
+
+## P2 — expansion
+
+Typed tools for more business operations, safer reversals, invoice images, configurable domain adapters, workflow graph/memory and external integrations only with explicit permission and approval. No payment/order/message execution is currently shipped. Keep the approved small-business use case central.

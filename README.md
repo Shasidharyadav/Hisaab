@@ -1,35 +1,96 @@
-# Hisaab — Team KeyStone / PS 02
+# Hisaab · Team KeyStone
 
-Voice-native agentic workflow automation. This is a working single-shop application with an **empty database** on first launch. Add your real catalogue and customer records; there are no seeded products, fabricated balances or hardcoded sales.
+**Speak. Reason. Execute.**
 
-## Start locally
+Voice-native agentic workflow automation for small businesses | Build with Gemini · PS 02
 
-Python 3.11+.
+Hisaab turns natural spoken or typed business instructions into validated, reviewable operations on real shop data. The first use case is the kirana counter: a shopkeeper can ask about stock or customer credit, prepare a multi-item sale, correct the payment split, and confirm the transaction. Stock, sales, credit and reorder-review records then update together. The AI interprets and selects tools; deterministic code decides whether a financial write is allowed.
 
-    python -m venv .venv
-    # activate the environment
-    python -m pip install -r requirements.txt
-    python -m pytest -q
-    python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+> Status: working mobile/web prototype and production-oriented server implementation. Local and emulator CI passed. Actual Google Cloud deployment, Firebase provider login, live Gemini/ADK calls and measured voice benchmarks still need an authorized project and acceptance testing. No production certification or fabricated metrics.
 
-Open http://127.0.0.1:8000. Add products (price per kg/litre/unit, stock in grams/ml/units), customers and credit limits. Build a multi-item bill, review the calculated amount, explicitly confirm; inventory, sales, credit and reorder-review events update together. Receive stock and record repayments with idempotent request IDs. Local records persist in hisaab.sqlite3; do not commit that file. Existing demo.sqlite3, if any, is not used.
+## Quick start — no credentials required
 
-## Actual Gemini integration (requires your authorized Cloud project)
+Use Python 3.11 or 3.12 and Git. Run from the repository root:
 
-Install requirements-cloud.txt. Export values from .env.example in your shell (or use uvicorn --env-file .env). Authenticate with Google Cloud ADC, e.g. gcloud auth application-default login, and verify project, enabled APIs, region and model entitlement. Start the same local app. Use microphone or ADK text command. Gemini Live uses server-proxied PCM16 audio; the ADK command uses real catalogue and sale-preparation tools. Neither model can commit; confirmation remains a separate UI action with expiring token. Missing credentials are surfaced, not simulated. Cloud integration must be tested with the actual project before claiming it works.
+```sh
+git clone https://github.com/Shasidharyadav/Hisaab.git
+cd Hisaab
+git switch develop
+python -m venv .venv
+```
 
-## Scope
+Activate the environment: on macOS/Linux use `source .venv/bin/activate`; on Windows PowerShell use `.\.venv\Scripts\Activate.ps1`.
 
-Implemented: catalogue creation, customers, stock receipt, repayments, multi-item billing, transaction confirmation, credit limits, atomic SQLite writes, idempotent retries, stock event drafts, real summaries, microphone capture/playback, explicit local audio queue and ADK/Live integration code. Queue processes audio into a draft only; no automatic financial writes. Local database is single-shop; not production-ready or public-facing.
+```sh
+python -m pip install -r requirements.txt
+python -m pytest -q tests/test_core.py tests/test_security.py
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
 
-Pending: live cloud verification, Firestore + authenticated tenant isolation, Agent Runtime deployment/registration in Gemini Enterprise, production cancellation/reversal and robust durable offline sync, automated WhatsApp/UPI, real noise/code-switch evaluation and reconciled unit economics. No real payment or message is sent. Do not expose public network access before authentication and authorization. Audio queue is stored in the user's browser; delete queued recordings after use. No credentials should be committed.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) for the app and [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for local API documentation. Add your own products and customers, then make a sale. The database is created automatically; no separate database installation or seed script is required. Missing cloud configuration does not invent an AI response: use the manual transaction path until Gemini is configured.
 
-Branches: main stable; develop integration; feature/* through PR. Evaluation fixtures are only test cases, not application data or measured results. See docs/BUILD_PLAN.md.
+## Architecture at a glance
 
-## Installable mobile experience
+```mermaid
+flowchart TD
+    U[Mobile PWA] --> A[FastAPI gateway]
+    A --> L[Gemini Live voice]
+    A --> D[Google ADK text agent]
+    L --> T[Scoped business tools]
+    D --> T
+    T --> P[Deterministic sale preview]
+    P --> R[Human review in app]
+    R --> C[Authenticated commit API]
+    C --> F[Atomic Firestore transaction]
+    F --> E[Sale + stock + ledger + reorder draft]
+    A -. local mode .-> S[SQLite]
+```
 
-The responsive PWA has Home, Stock, Voice, Credit and Activity tabs, real empty-state onboarding, searchable records, a live audio console, and review-before-commit billing. On a phone use an HTTPS deployment, Safari Add to Home Screen (iOS) or Chrome Install app (Android). It is not an App Store APK/IPA. The service worker caches only the app shell; business data remains server-side. Audio saved with consent stays in browser IndexedDB for up to 24 hours (expired entries are purged when the app opens). No credentials are bundled. Never expose the current unauthenticated single-shop backend publicly. See docs/MOBILE.md.
+The voice and ADK paths are separate entry points using the same business policy and data model. They are not currently a chained Live-to-ADK multi-agent runtime.
 
-## Production backend
+## Documentation
 
-Set HISAAB_MODE=production for Firebase session authentication and Firestore. Cloud Run refuses local mode. Deploy only after completing docs/DEPLOYMENT.md; use an authorized dedicated service account and a real Firebase project. Production data is server-side and shop-scoped. No cloud credentials are included. CI tests the local UI, security boundary (test identity provider), Firestore emulator, and container build; live cloud verification is still required.
+| Read | Purpose |
+|---|---|
+| [Product & AI-native design](docs/AI_NATIVE.md) | Problem, capabilities, tool boundaries and why AI matters |
+| [Architecture](docs/ARCHITECTURE.md) | System components, execution sequences and trust boundaries |
+| [Engineering decisions](docs/DECISIONS.md) | Why Gemini, ADK, Firestore, Firebase, FastAPI, PWA and Cloud Run |
+| [Developer setup](docs/DEVELOPER_GUIDE.md) | Local, cloud-enabled development, tests, troubleshooting |
+| [Database](docs/DATA_MODEL.md) | SQLite/Firestore schemas, consistency, isolation, retention |
+| [API & audio protocol](docs/API.md) | API routes, units, authorization, errors, WebSocket events |
+| [Mobile experience](docs/MOBILE.md) | Screens, onboarding, installation, offline behavior |
+| [Security](docs/SECURITY.md) | Threat model, implemented controls, release gaps |
+| [Deployment](docs/DEPLOYMENT.md) | Cloud provisioning, runtime configuration, release gate |
+| [Evaluation](docs/EVALUATION.md) | Latency, noise, code switching, accuracy and unit economics |
+| [Status & roadmap](docs/BUILD_PLAN.md) | Implemented vs verified vs pending |
+| [Contribution guide](CONTRIBUTING.md) | Feature branches, CI, coding and review rules |
+| [Agent instructions](AGENTS.md) | Invariants for developers and AI coding tools |
+
+## Source map
+
+```text
+app/main.py                HTTP/WS boundary and authentication
+app/security.py            Firebase session and shop membership
+app/core.py                Shared deterministic preview + SQLite adapter
+app/firestore_store.py     Cloud transactions and scoped records
+app/live.py                Gemini Live audio and function calls
+hisaab_agent/agent.py      ADK text agent and business tools
+static/                    Responsive mobile PWA, audio worklet, offline queue
+scripts/provision_shop.py  Operator-controlled shop membership
+tests/                     Isolated policy, API security, browser, Firestore tests
+evals/                     Written evaluation cases and empty results template
+docs/                      Design, setup, API, storage, deployment and verification
+.github/workflows/ci.yml    Three CI jobs
+Dockerfile                 Non-root Cloud Run container
+firestore.rules            Deny direct client access
+```
+
+## Deploying with Google Cloud
+
+Install `requirements-cloud.txt`, configure environment variables from `.env.example`, provision the authorized project, and use Application Default Credentials (ADC) in development or a dedicated Cloud Run service identity in production. Follow the [deployment guide](docs/DEPLOYMENT.md) before exposing external ingress. The same app selects SQLite for local development or authenticated Firestore for cloud mode. Cloud Run refuses local mode.
+
+## Verification
+
+[PR #3 — authenticated cloud backend](https://github.com/Shasidharyadav/Hisaab/pull/3) passed the test, Firestore emulator and container jobs in [CI run 47311313840](https://github.com/Shasidharyadav/Hisaab/actions/runs/47311313840) and merged into develop. These checks do not establish real provider integration, production performance, or a deployed URL. Test records exist only in disposable test databases; the application starts empty.
+
+Branch policy: `main` is the stable release branch; `develop` integrates reviewed feature branches. See the contribution guide. No credentials or actual customer records belong in Git.
