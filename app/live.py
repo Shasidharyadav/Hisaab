@@ -13,7 +13,7 @@ async def bridge(ws,store):
         client=genai.Client(vertexai=True,project=os.environ['GOOGLE_CLOUD_PROJECT'],location=os.getenv('GOOGLE_CLOUD_LOCATION','us-central1'))
         from hisaab_agent.progress import workflow_events
         config={'response_modalities':['AUDIO'],'input_audio_transcription':{},'output_audio_transcription':{},
-            'system_instruction':'You are Hisaab. Delegate every business request to run_business_workflow with the complete instruction and relevant conversation context. Never invent shop data. Read returned facts or draft summary in the user’s language. Ask for clarification. Only the owner commits in the app.',
+            'system_instruction':'You are Hisaab. Delegate every business request to run_business_workflow with the complete instruction and relevant conversation context. Never invent shop data. Understand English, Telugu, Hindi, Tamil, Kannada, Malayalam, Marathi, Bengali, Gujarati and Punjabi, including mixed speech. Read returned facts or draft summary in the user’s language. Preserve exact amounts and business names. Ask for clarification. Only the owner commits in the app.',
             'tools':[{'function_declarations':[{'name':'run_business_workflow','description':'Invoke the same ADK orchestrator as typed commands. Returns facts or a reviewable draft; never commits.','parameters':{'type':'OBJECT','properties':{'instruction':{'type':'STRING'}},'required':['instruction']}}]}]}
         async with client.aio.live.connect(model=os.environ['GEMINI_LIVE_MODEL'],config=config) as session:
             await ws.send_json({'type':'ready'}); started=time.perf_counter(); sent_bytes=0; last_end=None; first_audio=None; first_draft=None;workflow_count=0

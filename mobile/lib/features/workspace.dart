@@ -7,6 +7,7 @@ import '../core/api.dart';
 import '../core/models.dart';
 import '../core/live.dart';
 import '../core/design.dart';
+import '../core/i18n.dart';
 
 class Workspace extends StatefulWidget{
  const Workspace({super.key,required this.api});final Api api;
@@ -40,7 +41,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  Future<void> run(Future<void> Function() operation) async{
   if(busy)return;setState((){busy=true;error='';});
   try{await operation();}
-  catch(e){if(mounted){setState(()=>error=e.toString());if(e is ApiException&&e.status==401){await signOut();}else{ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}}}
+  catch(e){if(mounted){setState(()=>error=e.toString());if(e is ApiException&&e.status==401){await signOut();}else{ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:LText(e.toString())));}}}
   finally{if(mounted)setState(()=>busy=false);}
  }
  Future<void> signOut() async{
@@ -77,14 +78,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
    setState((){draft=null;});
    await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(24,0,24,24),child:Column(mainAxisSize:MainAxisSize.min,children:[
      const CircleAvatar(radius:30,backgroundColor:accent,child:Icon(Icons.check,color:forest,size:32)),
-     const SizedBox(height:14),Text('Transaction recorded',style:Theme.of(ctx).textTheme.titleLarge),
+     const SizedBox(height:14),LText('Transaction recorded',style:Theme.of(ctx).textTheme.titleLarge),
      const SizedBox(height:12),Text(d['kind']=='movement'?(d['preview']['kind']=='repayment'?money(d['preview']['amount']):'${d['preview']['amount']} ${d['preview']['unit']}'):money(result['sale']['total']),style:Theme.of(ctx).textTheme.headlineLarge),
      const SizedBox(height:16),if(result['sale'] is Map)...rows(result['sale']['items']).map((i)=>LedgerRow(title:'${i['name']}',detail:'${i['quantity']} ${i['unit']}',value:money(i['amount']))),
-     if(result['sale'] is Map)LedgerRow(title:'Cash',detail:'Received',value:money(result['sale']['cash'])),
-     if(result['sale'] is Map)LedgerRow(title:'Credit',detail:'Added to ledger',value:money(result['sale']['credit'])),
-     const SizedBox(height:12),Text('Reference: ${result['transaction_id']??result['id']}',style:const TextStyle(color:muted,fontSize:12),textAlign:TextAlign.center),
-     TextButton.icon(onPressed:()async{await Clipboard.setData(ClipboardData(text:'${result['transaction_id']??result['id']}'));},icon:const Icon(Icons.copy),label:const Text('Copy reference')),
-     SizedBox(width:double.infinity,child:FilledButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Done')))
+     if(result['sale'] is Map)LedgerRow(title:tr('Cash'),detail:tr('Received'),value:money(result['sale']['cash'])),
+     if(result['sale'] is Map)LedgerRow(title:tr('Credit'),detail:tr('Added to ledger'),value:money(result['sale']['credit'])),
+     const SizedBox(height:12),Text('${tr('Reference')}: ${result['transaction_id']??result['id']}',style:const TextStyle(color:muted,fontSize:12),textAlign:TextAlign.center),
+     TextButton.icon(onPressed:()async{await Clipboard.setData(ClipboardData(text:'${result['transaction_id']??result['id']}'));},icon:const Icon(Icons.copy),label:const LText('Copy reference')),
+     SizedBox(width:double.infinity,child:FilledButton(onPressed:()=>Navigator.pop(ctx),child:const LText('Done')))
    ]))));
    await refresh();
   });
@@ -112,21 +113,21 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
    else if(raw.length>=12&&ascii.decode(raw.sublist(0,4),allowInvalid:true)=='RIFF'&&ascii.decode(raw.sublist(8,12),allowInvalid:true)=='WEBP'){mime='image/webp';}
    if(mime.isEmpty)throw const ApiException('Use JPEG, PNG or WebP.');
    if(!mounted)return;
-   final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Review invoice?'),content:const Text('Send this image to Gemini for extraction. Only share documents you are authorized to use. No business record will change.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Review'))]));
+   final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const LText('Review invoice?'),content:const LText('Send this image to Gemini for extraction. Only share documents you are authorized to use. No business record will change.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const LText('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const LText('Review'))]));
    if(yes!=true)return;
    final result=await api.call('agent/document',{'mime':mime,'data':base64Encode(raw)}) as Json;
    if(!mounted)return;final invoice=result['invoice'] as Map;
    await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.all(22),child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
-    Text('Invoice review',style:Theme.of(ctx).textTheme.headlineSmall),const Text('Check extraction against the original. No stock changes.'),
+    LText('Invoice review',style:Theme.of(ctx).textTheme.headlineSmall),const LText('Check extraction against the original. No stock changes.'),
     Text([invoice['supplier'],invoice['invoice_number'],invoice['date'],invoice['total']].where((v)=>v!=null).join(' · ')),
     ...rows(invoice['lines']).map((i)=>LedgerRow(title:'${i['name']}',detail:'${i['quantity']??''} ${i['unit']??''}',value:'${i['amount']??'—'}')),
     ...rows((result['catalogue_review'] as Map?)?['lines']).map((i)=>Text('${i['name']}: ${(i['catalogue'] as Map)['ambiguous']==true?'Needs manual matching':'Catalogue match found'}')),
-    ...((invoice['uncertainties'] as List?)??[]).map((v)=>Text('Check: $v')),const SizedBox(height:12),FilledButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Done'))
+    ...((invoice['uncertainties'] as List?)??[]).map((v)=>Text('Check: $v')),const SizedBox(height:12),FilledButton(onPressed:()=>Navigator.pop(ctx),child:const LText('Done'))
    ]))));
    await refresh();
   });
  }
- Future<void> invoiceMenu() async{final source=await showModalBottomSheet<ImageSource>(context:context,showDragHandle:true,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[ListTile(leading:const Icon(Icons.camera_alt_outlined),title:const Text('Take photo'),onTap:()=>Navigator.pop(ctx,ImageSource.camera)),ListTile(leading:const Icon(Icons.photo_library_outlined),title:const Text('Choose image'),onTap:()=>Navigator.pop(ctx,ImageSource.gallery))])));if(source!=null)await pickInvoice(source);}
+ Future<void> invoiceMenu() async{final source=await showModalBottomSheet<ImageSource>(context:context,showDragHandle:true,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[ListTile(leading:const Icon(Icons.camera_alt_outlined),title:const LText('Take photo'),onTap:()=>Navigator.pop(ctx,ImageSource.camera)),ListTile(leading:const Icon(Icons.photo_library_outlined),title:const LText('Choose image'),onTap:()=>Navigator.pop(ctx,ImageSource.gallery))])));if(source!=null)await pickInvoice(source);}
  Future<void> form(String kind,{Json? selected}) async{
   if(busy||draft!=null||live.recording||live.processing||live.connecting)return;
   final result=await showModalBottomSheet<Json>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>EntryForm(kind:kind,products:products,customers:customers,selected:selected));
@@ -136,100 +137,100 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
    else{final d=await api.call(kind=='sale'?'drafts':'actions',result) as Json;await acceptDraft(d);}
   });
  }
- Widget title(String eyebrow,String title,String sub)=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(eyebrow,style:const TextStyle(color:muted,fontSize:11,letterSpacing:1.6,fontWeight:FontWeight.w700)),const SizedBox(height:7),Text(title,style:Theme.of(context).textTheme.headlineLarge),const SizedBox(height:7),Text(sub,style:const TextStyle(color:muted)),const SizedBox(height:18)]);
- Widget metric(String label,String value)=>Expanded(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:const TextStyle(fontSize:11,color:muted)),const SizedBox(height:5),FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Text(value,style:const TextStyle(fontSize:23,fontWeight:FontWeight.w700,letterSpacing:-1)))])));
+ Widget title(String eyebrow,String title,String sub)=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[LText(eyebrow,style:const TextStyle(color:muted,fontSize:11,letterSpacing:1.6,fontWeight:FontWeight.w700)),const SizedBox(height:7),LText(title,style:Theme.of(context).textTheme.headlineLarge),const SizedBox(height:7),LText(sub,style:const TextStyle(color:muted)),const SizedBox(height:18)]);
+ Widget metric(String label,String value)=>Expanded(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[LText(label,style:const TextStyle(fontSize:11,color:muted)),const SizedBox(height:5),FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Text(value,style:const TextStyle(fontSize:23,fontWeight:FontWeight.w700,letterSpacing:-1)))])));
  Widget voiceHero({bool full=false}){
   final disabled=busy||draft!=null||live.processing||live.connecting;
   Future<void> toggle()async{if(!full)go(2);if(live.recording){await live.finish();}else{await live.start();}if(mounted)setState((){});}
   final orb=SignatureOrb(active:live.recording,processing:live.processing||live.connecting,large:full,onTap:disabled?null:toggle);
   return Container(width:double.infinity,padding:const EdgeInsets.all(18),decoration:BoxDecoration(gradient:const LinearGradient(begin:Alignment.topLeft,end:Alignment.bottomRight,colors:[Color(0xff102f25),Color(0xff244c39)]),borderRadius:BorderRadius.circular(24)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-   Row(children:[const Icon(Icons.auto_awesome,color:accent,size:16),const SizedBox(width:7),const Expanded(child:Text('HISAAB ASSISTANT',style:TextStyle(color:accent,fontSize:10,letterSpacing:1.3,fontWeight:FontWeight.w700))),Container(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),decoration:BoxDecoration(border:Border.all(color:Colors.white24),borderRadius:BorderRadius.circular(20)),child:const Text('EN · HI · TE',style:TextStyle(color:Colors.white70,fontSize:10)))]),
+   Row(children:[const Icon(Icons.auto_awesome,color:accent,size:16),const SizedBox(width:7),const Expanded(child:LText('HISAAB ASSISTANT',style:TextStyle(color:accent,fontSize:10,letterSpacing:1.3,fontWeight:FontWeight.w700))),Container(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),decoration:BoxDecoration(border:Border.all(color:Colors.white24),borderRadius:BorderRadius.circular(20)),child:Text(languageNames[appLanguage.value]!,style:const TextStyle(color:Colors.white70,fontSize:10)))]),
    if(full)...[
     const SizedBox(height:4),Center(child:orb),
-    Center(child:Text(voiceStatus,textAlign:TextAlign.center,style:const TextStyle(color:Colors.white,fontSize:23,fontWeight:FontWeight.w600,letterSpacing:-.6))),
-    const SizedBox(height:5),Center(child:Text(live.recording?'Tap the orb to finish':live.processing?'Working on your request':'Tap the microphone to speak',style:const TextStyle(color:Colors.white70,fontSize:12))),
-    const SizedBox(height:12),Wrap(alignment:WrapAlignment.center,spacing:4,children:[TextButton.icon(onPressed:()=>unawaited(live.close()),style:TextButton.styleFrom(foregroundColor:Colors.white),icon:const Icon(Icons.close,size:17),label:const Text('End session')),TextButton.icon(onPressed:()=>unawaited(live.stopAudio()),style:TextButton.styleFrom(foregroundColor:Colors.white),icon:const Icon(Icons.volume_off_outlined,size:17),label:const Text('Stop audio'))])
+    Center(child:LText(voiceStatus,textAlign:TextAlign.center,style:const TextStyle(color:Colors.white,fontSize:23,fontWeight:FontWeight.w600,letterSpacing:-.6))),
+    const SizedBox(height:5),Center(child:LText(live.recording?'Tap the orb to finish':live.processing?'Working on your request':'Tap the microphone to speak',style:const TextStyle(color:Colors.white70,fontSize:12))),
+    const SizedBox(height:12),Wrap(alignment:WrapAlignment.center,spacing:4,children:[TextButton.icon(onPressed:()=>unawaited(live.close()),style:TextButton.styleFrom(foregroundColor:Colors.white),icon:const Icon(Icons.close,size:17),label:const LText('End session')),TextButton.icon(onPressed:()=>unawaited(live.stopAudio()),style:TextButton.styleFrom(foregroundColor:Colors.white),icon:const Icon(Icons.volume_off_outlined,size:17),label:const LText('Stop audio'))])
    ]else...[
-    const SizedBox(height:9),Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('Just ask Hisaab.',style:TextStyle(color:Colors.white,fontSize:26,height:1.06,fontWeight:FontWeight.w600,letterSpacing:-1)),const SizedBox(height:7),const Text('Sales, stock, credit.\nIn your own words.',style:TextStyle(color:Colors.white70,fontSize:12)),TextButton.icon(onPressed:()=>go(2),style:TextButton.styleFrom(foregroundColor:accent,padding:EdgeInsets.zero,minimumSize:const Size(44,40)),icon:const Icon(Icons.keyboard_outlined,size:17),label:const Text('Type instead'))])),orb])
+    const SizedBox(height:9),Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const LText('Just ask Hisaab.',style:TextStyle(color:Colors.white,fontSize:26,height:1.06,fontWeight:FontWeight.w600,letterSpacing:-1)),const SizedBox(height:7),const LText('Sales, stock, credit.\nIn your own words.',style:TextStyle(color:Colors.white70,fontSize:12)),TextButton.icon(onPressed:()=>go(2),style:TextButton.styleFrom(foregroundColor:accent,padding:EdgeInsets.zero,minimumSize:const Size(44,40)),icon:const Icon(Icons.keyboard_outlined,size:17),label:const LText('Type instead'))])),orb])
    ]
   ]));
  }
- Widget quick(IconData icon,String label,VoidCallback action)=>Expanded(child:InkWell(onTap:busy?null:action,borderRadius:BorderRadius.circular(14),child:Padding(padding:const EdgeInsets.symmetric(vertical:10),child:Column(children:[Container(width:48,height:48,decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(15)),child:Icon(icon,color:forest)),const SizedBox(height:6),Text(label,textAlign:TextAlign.center,style:const TextStyle(fontSize:11,fontWeight:FontWeight.w600))]))));
+ Widget quick(IconData icon,String label,VoidCallback action)=>Expanded(child:InkWell(onTap:busy?null:action,borderRadius:BorderRadius.circular(14),child:Padding(padding:const EdgeInsets.symmetric(vertical:10),child:Column(children:[Container(width:48,height:48,decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(15)),child:Icon(icon,color:forest)),const SizedBox(height:6),LText(label,textAlign:TextAlign.center,style:const TextStyle(fontSize:11,fontWeight:FontWeight.w600))]))));
  Widget home()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   title('YOUR SHOP','Your shop,\nin your hands.','Your business, one conversation at a time.'),voiceHero(),
-  const SizedBox(height:10),SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:['What is running low?','Who owes me?','Summarize my sales'].map((s)=>Padding(padding:const EdgeInsets.only(right:7),child:ActionChip(label:Text(s),onPressed:(){go(2);instruction.text=s;}))).toList())),
+  const SizedBox(height:10),SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:['What is running low?','Who owes me?','Summarize my sales'].map((s)=>Padding(padding:const EdgeInsets.only(right:7),child:ActionChip(label:LText(s),onPressed:(){go(2);instruction.text=tr(s);}))).toList())),
   Row(children:[quick(Icons.receipt_long_outlined,'New sale',()=>form('sale')),quick(Icons.document_scanner_outlined,'Scan bill',invoiceMenu),quick(Icons.account_balance_wallet_outlined,'Collect credit',()=>form('repayment')),quick(Icons.inventory_2_outlined,'Receive stock',()=>form('restock'))]),
-  if(products.isEmpty)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.add_box_outlined),title:const Text('Add your first product'),subtitle:const Text('Set up your catalogue.'),trailing:const Icon(Icons.chevron_right),onTap:()=>form('product')),
-  const Section('At a glance',trailing:Text('All-time',style:TextStyle(color:muted,fontSize:11))),
+  if(products.isEmpty)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.add_box_outlined),title:const LText('Add your first product'),subtitle:const LText('Set up your catalogue.'),trailing:const Icon(Icons.chevron_right),onTap:()=>form('product')),
+  const Section('At a glance',trailing:LText('All-time',style:TextStyle(color:muted,fontSize:11))),
   Container(width:double.infinity,padding:const EdgeInsets.fromLTRB(17,16,17,10),decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(19),border:Border.all(color:line)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-   const Text('TOTAL SALES',style:TextStyle(fontSize:10,letterSpacing:1.2,color:muted,fontWeight:FontWeight.w700)),
+   const LText('TOTAL SALES',style:TextStyle(fontSize:10,letterSpacing:1.2,color:muted,fontWeight:FontWeight.w700)),
    const SizedBox(height:5),Text(summary==null?'—':money(summary!['total_sales']),style:const TextStyle(fontSize:34,fontWeight:FontWeight.w700,letterSpacing:-1.8)),
    const SizedBox(height:8),const Divider(height:1,color:line),Row(children:[metric('Cash collected',summary==null?'—':money((summary!['cash_sales'] as num)+(summary!['repayments'] as num))),metric('Outstanding',summary==null?'—':money(summary!['outstanding']))])
   ])),
-  if(rows(summary?['low_stock']).isNotEmpty)ListTile(contentPadding:EdgeInsets.zero,leading:const CircleAvatar(backgroundColor:Color(0xfff4e8d2),foregroundColor:Color(0xff875b24),child:Icon(Icons.inventory_2_outlined)),title:Text('${rows(summary?['low_stock']).length} low-stock item(s)'),trailing:const Icon(Icons.chevron_right),onTap:(){go(1);setState(()=>lowOnly=true);}),
-  const Section('Needs attention'),...rows(alerts['low_stock']?['products']).take(5).map((p)=>LedgerRow(title:'${p['name']}',detail:'Low stock',value:'${p['stock']} ${p['unit']}',icon:Icons.inventory_2_outlined,onTap:()=>form('restock',selected:p))),
-  if(rows(alerts['low_stock']?['products']).isEmpty&&rows(alerts['near_credit_limit']).isEmpty)const Text('No stock or credit risk signals.',style:TextStyle(color:muted)),
+  if(rows(summary?['low_stock']).isNotEmpty)ListTile(contentPadding:EdgeInsets.zero,leading:const CircleAvatar(backgroundColor:Color(0xfff4e8d2),foregroundColor:Color(0xff875b24),child:Icon(Icons.inventory_2_outlined)),title:Text('${rows(summary?['low_stock']).length} · ${tr('Low stock')}'),trailing:const Icon(Icons.chevron_right),onTap:(){go(1);setState(()=>lowOnly=true);}),
+  const Section('Needs attention'),...rows(alerts['low_stock']?['products']).take(5).map((p)=>LedgerRow(title:'${p['name']}',detail:tr('Low stock'),value:'${p['stock']} ${p['unit']}',icon:Icons.inventory_2_outlined,onTap:()=>form('restock',selected:p))),
+  if(rows(alerts['low_stock']?['products']).isEmpty&&rows(alerts['near_credit_limit']).isEmpty)const LText('No stock or credit risk signals.',style:TextStyle(color:muted)),
   ...rows(alerts['near_credit_limit']).take(5).map((c)=>LedgerRow(title:'${c['name']}',detail:'Near credit limit',value:money(c['balance']),icon:Icons.account_balance_wallet_outlined)),
-  const SizedBox(height:15),OutlinedButton.icon(onPressed:()=>go(4),icon:const Icon(Icons.auto_awesome),label:const Text('Business briefing'))
+  const SizedBox(height:15),OutlinedButton.icon(onPressed:()=>go(4),icon:const Icon(Icons.auto_awesome),label:const LText('Business briefing'))
  ]);
- Widget search(String hint)=>TextField(controller:query,decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:hint),onChanged:(_)=>setState((){}));
+ Widget search(String hint)=>TextField(controller:query,decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:tr(hint)),onChanged:(_)=>setState((){}));
  Widget stock()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   title('INVENTORY','Stockroom.','Know what is on your shelves.'),
   Container(decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(17)),child:Row(children:[metric('Products','${products.length}'),metric('Low stock','${products.where((p)=>(p['stock'] as num)<=(p['threshold'] as num)).length}')])),const SizedBox(height:14),
-  Wrap(spacing:9,runSpacing:6,children:[FilledButton.icon(onPressed:busy?null:()=>form('product'),icon:const Icon(Icons.add),label:const Text('Product')),OutlinedButton(onPressed:()=>form('restock'),child:const Text('Receive stock'))]),const SizedBox(height:14),search('Find a product'),
-  Wrap(spacing:8,children:[ChoiceChip(label:const Text('All products'),selected:!lowOnly,onSelected:(_)=>setState(()=>lowOnly=false)),ChoiceChip(label:const Text('Low stock'),selected:lowOnly,onSelected:(_)=>setState(()=>lowOnly=true))]),
+  Wrap(spacing:9,runSpacing:6,children:[FilledButton.icon(onPressed:busy?null:()=>form('product'),icon:const Icon(Icons.add),label:const LText('Product')),OutlinedButton(onPressed:()=>form('restock'),child:const LText('Receive stock'))]),const SizedBox(height:14),search('Find a product'),
+  Wrap(spacing:8,children:[ChoiceChip(label:const LText('All products'),selected:!lowOnly,onSelected:(_)=>setState(()=>lowOnly=false)),ChoiceChip(label:const LText('Low stock'),selected:lowOnly,onSelected:(_)=>setState(()=>lowOnly=true))]),
   ...products.where((p)=>p['name'].toString().toLowerCase().contains(query.text.toLowerCase())&&(!lowOnly||(p['stock'] as num)<=(p['threshold'] as num))).map((p)=>LedgerRow(title:'${p['name']}',detail:'${money(p['price'])} / ${p['unit']=='g'?'kg':p['unit']=='ml'?'L':'unit'}',value:'${p['stock']} ${p['unit']}',icon:Icons.inventory_2_outlined,onTap:()=>form('restock',selected:p))),
-  if(products.isEmpty)const Padding(padding:EdgeInsets.all(18),child:Text('No products yet. Add your catalogue.'))
+  if(products.isEmpty)const Padding(padding:EdgeInsets.all(18),child:LText('No products yet. Add your catalogue.'))
  ]);
  Widget credit()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   title('CUSTOMER LEDGER','Credit book.','Track what customers owe you.'),
-  Container(width:double.infinity,padding:const EdgeInsets.all(20),decoration:BoxDecoration(color:forest,borderRadius:BorderRadius.circular(22)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('OUTSTANDING CREDIT',style:TextStyle(color:Colors.white70,fontSize:11,letterSpacing:1)),const SizedBox(height:8),Text(summary==null?'—':money(summary!['outstanding']),style:const TextStyle(color:Colors.white,fontSize:35,fontWeight:FontWeight.w700,letterSpacing:-1.5)),const SizedBox(height:8),Text('${customers.length} customers · ${money(summary?['repayments'])} repaid',style:const TextStyle(color:Colors.white70)),const SizedBox(height:12),FilledButton(onPressed:()=>form('repayment'),style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:forest),child:const Text('Record repayment'))])),
-  Section('Customers',trailing:TextButton.icon(onPressed:()=>form('customer'),icon:const Icon(Icons.add),label:const Text('Add'))),search('Find a customer'),
-  Wrap(spacing:8,children:[ChoiceChip(label:const Text('All customers'),selected:!dueOnly,onSelected:(_)=>setState(()=>dueOnly=false)),ChoiceChip(label:const Text('Outstanding'),selected:dueOnly,onSelected:(_)=>setState(()=>dueOnly=true))]),
-  ...customers.where((c)=>c['name'].toString().toLowerCase().contains(query.text.toLowerCase())&&(!dueOnly||(c['balance'] as num)>0)).map((c)=>LedgerRow(title:'${c['name']}',detail:'Limit ${money(c['credit_limit'])} · ${(c['balance'] as num)>0?'Outstanding':'Settled'}',value:money(c['balance']),icon:Icons.person_outline,onTap:()=>form('repayment',selected:c))),
-  if(customers.isEmpty)const Text('No customers yet.')
+  Container(width:double.infinity,padding:const EdgeInsets.all(20),decoration:BoxDecoration(color:forest,borderRadius:BorderRadius.circular(22)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const LText('OUTSTANDING CREDIT',style:TextStyle(color:Colors.white70,fontSize:11,letterSpacing:1)),const SizedBox(height:8),Text(summary==null?'—':money(summary!['outstanding']),style:const TextStyle(color:Colors.white,fontSize:35,fontWeight:FontWeight.w700,letterSpacing:-1.5)),const SizedBox(height:8),Text('${customers.length} ${tr('Customers')} · ${money(summary?['repayments'])} ${tr('Repayment')}',style:const TextStyle(color:Colors.white70)),const SizedBox(height:12),FilledButton(onPressed:()=>form('repayment'),style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:forest),child:const LText('Record repayment'))])),
+  Section('Customers',trailing:TextButton.icon(onPressed:()=>form('customer'),icon:const Icon(Icons.add),label:const LText('Add'))),search('Find a customer'),
+  Wrap(spacing:8,children:[ChoiceChip(label:const LText('All customers'),selected:!dueOnly,onSelected:(_)=>setState(()=>dueOnly=false)),ChoiceChip(label:const LText('Outstanding'),selected:dueOnly,onSelected:(_)=>setState(()=>dueOnly=true))]),
+  ...customers.where((c)=>c['name'].toString().toLowerCase().contains(query.text.toLowerCase())&&(!dueOnly||(c['balance'] as num)>0)).map((c)=>LedgerRow(title:'${c['name']}',detail:'${tr('Limit')} ${money(c['credit_limit'])} · ${tr((c['balance'] as num)>0?'Outstanding':'Settled')}',value:money(c['balance']),icon:Icons.person_outline,onTap:()=>form('repayment',selected:c))),
+  if(customers.isEmpty)const LText('No customers yet.')
  ]);
  Widget voice()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-  title('YOUR ASSISTANT','Speak freely.','English · Telugu · Hindi'),voiceHero(full:true),
-  if(!cloud)const Padding(padding:EdgeInsets.only(top:10),child:Text('Cloud AI is not configured. Manual records remain available.',style:TextStyle(color:muted))),
-  const Section('Or type your request'),Row(children:[Expanded(child:TextField(controller:instruction,maxLength:4000,decoration:const InputDecoration(hintText:'Ask about stock, sales or credit',counterText:''),onSubmitted:(_)=>send())),const SizedBox(width:8),IconButton.filled(onPressed:busy||draft!=null?null:send,icon:const Icon(Icons.arrow_forward))]),
-  Wrap(spacing:6,children:['What is running low?','Who owes me?','Summarize my sales'].map((s)=>ActionChip(label:Text(s),onPressed:()=>instruction.text=s)).toList()),
-  const Section('Conversation'),if(conversation.isEmpty)const Text('Ready when you are.',style:TextStyle(color:muted)),
-  ...conversation.reversed.take(24).toList().reversed.map((m)=>Align(alignment:m['role']=='You'?Alignment.centerRight:Alignment.centerLeft,child:Container(margin:const EdgeInsets.only(bottom:8),padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:m['role']=='You'?forest:soft,borderRadius:BorderRadius.circular(14)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${m['role']}',style:TextStyle(fontSize:10,fontWeight:FontWeight.w700,color:m['role']=='You'?accent:muted)),Text('${m['text']}',style:TextStyle(color:m['role']=='You'?Colors.white:ink))])))),
-  if(reply.isNotEmpty)Text(reply),Wrap(spacing:4,children:[TextButton(onPressed:()=>form('sale'),child:const Text('Manual sale')),TextButton(onPressed:invoiceMenu,child:const Text('Scan invoice'))])
+  title('YOUR ASSISTANT','Speak freely.','Speak naturally in your language.'),voiceHero(full:true),
+  if(!cloud)const Padding(padding:EdgeInsets.only(top:10),child:LText('Cloud AI is not configured. Manual records remain available.',style:TextStyle(color:muted))),
+  const Section('Or type your request'),Row(children:[Expanded(child:TextField(controller:instruction,maxLength:4000,decoration:InputDecoration(hintText:tr('Ask about stock, sales or credit'),counterText:''),onSubmitted:(_)=>send())),const SizedBox(width:8),IconButton.filled(onPressed:busy||draft!=null?null:send,icon:const Icon(Icons.arrow_forward))]),
+  Wrap(spacing:6,children:['What is running low?','Who owes me?','Summarize my sales'].map((s)=>ActionChip(label:LText(s),onPressed:()=>instruction.text=tr(s))).toList()),
+  const Section('Conversation'),if(conversation.isEmpty)const LText('Ready when you are.',style:TextStyle(color:muted)),
+  ...conversation.reversed.take(24).toList().reversed.map((m)=>Align(alignment:m['role']=='You'?Alignment.centerRight:Alignment.centerLeft,child:Container(margin:const EdgeInsets.only(bottom:8),padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:m['role']=='You'?forest:soft,borderRadius:BorderRadius.circular(14)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[LText('${m['role']}',style:TextStyle(fontSize:10,fontWeight:FontWeight.w700,color:m['role']=='You'?accent:muted)),Text('${m['text']}',style:TextStyle(color:m['role']=='You'?Colors.white:ink))])))),
+  if(reply.isNotEmpty)LText(reply),Wrap(spacing:4,children:[TextButton(onPressed:()=>form('sale'),child:const LText('Manual sale')),TextButton(onPressed:invoiceMenu,child:const LText('Scan invoice'))])
  ]);
  Widget activity()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   title('YOUR SHOP HISTORY','Activity.','Review what changed and why.'),
-  Container(width:double.infinity,padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(20)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Row(children:[BrandMark(),SizedBox(width:10),Expanded(child:Text('Business briefing',style:TextStyle(fontWeight:FontWeight.w700,fontSize:18)))]),const SizedBox(height:10),const Text('Review stock, sales and customer credit using your shop records.',style:TextStyle(color:muted)),const SizedBox(height:12),FilledButton.icon(onPressed:busy?null:()=>run(()async{final r=await api.call('agent/briefing',{}) as Json;if(mounted)setState(()=>briefing=r['reply']?.toString()??'');await refresh();}),icon:const Icon(Icons.auto_awesome),label:const Text('Generate briefing'))])),
+  Container(width:double.infinity,padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(20)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Row(children:[BrandMark(),SizedBox(width:10),Expanded(child:LText('Business briefing',style:TextStyle(fontWeight:FontWeight.w700,fontSize:18)))]),const SizedBox(height:10),const LText('Review stock, sales and customer credit using your shop records.',style:TextStyle(color:muted)),const SizedBox(height:12),FilledButton.icon(onPressed:busy?null:()=>run(()async{final r=await api.call('agent/briefing',{}) as Json;if(mounted)setState(()=>briefing=r['reply']?.toString()??'');await refresh();}),icon:const Icon(Icons.auto_awesome),label:const LText('Generate briefing'))])),
   if(briefing.isNotEmpty)Padding(padding:const EdgeInsets.all(12),child:Text(briefing)),const Section('Transactions'),
   ...rows(state['sales']).take(50).map((x){final s=x['sale'] as Map;return LedgerRow(title:'${s['customer']}',detail:'Sale · ${rows(s['items']).map((i)=>i['name']).join(', ')}',value:money(s['total']));}),
-  ...rows(state['movements']).take(50).map((x)=>LedgerRow(title:x['kind']=='repayment'?'Repayment':'Stock receipt',detail:'${[...products,...customers].where((a)=>a['id']==x['entity_id']).map((a)=>a['name']).firstOrNull??'Record'}',value:x['kind']=='repayment'?money(x['amount']):'+${x['amount']}')),
-  if(rows(state['sales']).isEmpty&&rows(state['movements']).isEmpty)const Text('No recorded transactions.'),
+  ...rows(state['movements']).take(50).map((x)=>LedgerRow(title:tr(x['kind']=='repayment'?'Repayment':'Stock receipt'),detail:'${[...products,...customers].where((a)=>a['id']==x['entity_id']).map((a)=>a['name']).firstOrNull??'Record'}',value:x['kind']=='repayment'?money(x['amount']):'+${x['amount']}')),
+  if(rows(state['sales']).isEmpty&&rows(state['movements']).isEmpty)const LText('No recorded transactions.'),
   const Section('Assistant activity'),...workflows.take(15).map((w)=>ExpansionTile(tilePadding:EdgeInsets.zero,title:Text('${w['channel']} · ${w['status']}'),subtitle:Text('${rows(w['steps']).length} recorded tool steps'),children:rows(w['steps']).map((s)=>ListTile(dense:true,title:Text(stepLabel(s)),trailing:Text('${s['status']} · ${s['elapsed_ms']} ms'))).toList())),
-  if(workflows.isEmpty)const Text('No assistant workflows recorded.'),
+  if(workflows.isEmpty)const LText('No assistant workflows recorded.'),
  ]);
  Widget draftPanel(){final d=draft!,p=d['preview'] as Map;final movement=d['kind']=='movement';return Container(margin:const EdgeInsets.only(bottom:18),padding:const EdgeInsets.all(15),decoration:BoxDecoration(color:soft,border:Border.all(color:line),borderRadius:BorderRadius.circular(18)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-  const Text('REVIEW REQUIRED',style:TextStyle(color:forest,fontSize:11,fontWeight:FontWeight.w700,letterSpacing:1.2)),const SizedBox(height:7),
-  Text(movement?'${p['kind']=='repayment'?'Repayment':'Stock receipt'} · ${p['name']}':'Sale · ${p['customer']}',style:Theme.of(context).textTheme.titleLarge),
+  const LText('REVIEW REQUIRED',style:TextStyle(color:forest,fontSize:11,fontWeight:FontWeight.w700,letterSpacing:1.2)),const SizedBox(height:7),
+  LText(movement?'${p['kind']=='repayment'?tr('Repayment'):tr('Stock receipt')} · ${p['name']}':'${tr('Sale')} · ${p['customer']}',style:Theme.of(context).textTheme.titleLarge),
   Text(movement?(p['kind']=='repayment'?money(p['amount']):'${p['amount']} ${p['unit']}'):money(p['total']),style:Theme.of(context).textTheme.headlineLarge),
-  if(movement)Text('Before: ${p['prior_value']} · After: ${p['new_value']} ${p['unit']}'),
+  if(movement)Text('${tr('Before')}: ${p['prior_value']} · ${tr('After')}: ${p['new_value']} ${p['unit']}'),
   if(!movement)...rows(p['items']).map((i)=>LedgerRow(title:'${i['name']}',detail:'${i['quantity']} ${i['unit']}',value:money(i['amount']))),
-  if(!movement)Text('Cash ${money(p['cash'])} · Credit ${money(p['credit'])}\nNew outstanding: ${money(p['new_balance'])} · Limit: ${money(p['credit_limit'])}'),
+  if(!movement)Text('${tr('Cash')} ${money(p['cash'])} · ${tr('Credit')} ${money(p['credit'])}\n${tr('Outstanding')}: ${money(p['new_balance'])} · ${tr('Limit')}: ${money(p['credit_limit'])}'),
   ...((p['issues'] as List?)??[]).map((i)=>Text('$i',style:const TextStyle(color:Colors.red))),
-  const SizedBox(height:10),Row(children:[Expanded(child:FilledButton(onPressed:busy||p['can_confirm']!=true?null:approve,child:const Text('Confirm & record'))),const SizedBox(width:8),TextButton(onPressed:busy?null:discard,child:const Text('Discard'))])
+  const SizedBox(height:10),Row(children:[Expanded(child:FilledButton(onPressed:busy||p['can_confirm']!=true?null:approve,child:const LText('Confirm & record'))),const SizedBox(width:8),TextButton(onPressed:busy?null:discard,child:const LText('Discard'))])
  ]));}
  Widget loginScreen()=>Scaffold(body:SafeArea(child:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(25),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:430),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-  const CircleAvatar(radius:26,backgroundColor:forest,child:Icon(Icons.auto_awesome,color:accent)),const SizedBox(height:24),Text('Welcome back.',style:Theme.of(context).textTheme.headlineLarge),const Text('Sign in to your shop.'),const SizedBox(height:24),
-  if(!api.configured)const Text('Backend not configured. Build with HISAAB_API_URL set to your authorized HTTPS service.',style:TextStyle(color:Colors.red)),
-  const SizedBox(height:12),TextField(controller:email,keyboardType:TextInputType.emailAddress,autofillHints:const [AutofillHints.email],decoration:const InputDecoration(labelText:'Email')),const SizedBox(height:12),TextField(controller:password,obscureText:true,autofillHints:const [AutofillHints.password],decoration:const InputDecoration(labelText:'Password')),const SizedBox(height:12),
-  if(error.isNotEmpty)Text(error,style:const TextStyle(color:Colors.red)),
-  SizedBox(width:double.infinity,child:FilledButton(onPressed:busy||!api.configured?null:()=>run(()async{session=await api.login(email.text.trim(),password.text);password.clear();await refresh();}),child:Text(busy?'Signing in…':'Sign in')))
+  const CircleAvatar(radius:26,backgroundColor:forest,child:Icon(Icons.auto_awesome,color:accent)),const SizedBox(height:24),LText('Welcome back.',style:Theme.of(context).textTheme.headlineLarge),const LText('Sign in to your shop.'),TextButton.icon(onPressed:()=>openLanguagePicker(context),icon:const Icon(Icons.language),label:Text(languageNames[appLanguage.value]!)),const SizedBox(height:24),
+  if(!api.configured)const LText('Backend not configured. Build with HISAAB_API_URL set to your authorized HTTPS service.',style:TextStyle(color:Colors.red)),
+  const SizedBox(height:12),TextField(controller:email,keyboardType:TextInputType.emailAddress,autofillHints:const [AutofillHints.email],decoration:InputDecoration(labelText:tr('Email'))),const SizedBox(height:12),TextField(controller:password,obscureText:true,autofillHints:const [AutofillHints.password],decoration:InputDecoration(labelText:tr('Password'))),const SizedBox(height:12),
+  if(error.isNotEmpty)LText(error,style:const TextStyle(color:Colors.red)),
+  SizedBox(width:double.infinity,child:FilledButton(onPressed:busy||!api.configured?null:()=>run(()async{session=await api.login(email.text.trim(),password.text);password.clear();await refresh();}),child:LText(busy?'Signing in…':'Sign in')))
  ]))))));
  @override Widget build(BuildContext context){
   if(initial)return const Scaffold(body:Center(child:CircularProgressIndicator()));
   if(session==null)return loginScreen();
-  return Scaffold(appBar:AppBar(title:const Row(children:[BrandMark(),SizedBox(width:8),Text('hisaab.',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800,letterSpacing:-1.7))]),actions:[IconButton(tooltip:'Refresh',onPressed:busy?null:()=>run(refresh),icon:const Icon(Icons.refresh)),PopupMenuButton<String>(onSelected:(v){if(v=='logout'&&!busy){unawaited(signOut());}else if(v=='memory'){unawaited(run(()async{await api.call('agent/context/clear',{});}));}},itemBuilder:(_)=>const [PopupMenuItem(value:'memory',child:Text('Clear remembered context')),PopupMenuItem(value:'logout',child:Text('Sign out'))])]),
-   body:SafeArea(child:RefreshIndicator(onRefresh:()=>run(refresh),child:ListView(key:PageStorageKey(page),padding:const EdgeInsets.fromLTRB(20,10,20,24),children:[if(busy)const LinearProgressIndicator(minHeight:2),if(draft!=null)draftPanel(),if(error.isNotEmpty)Padding(padding:const EdgeInsets.only(bottom:8),child:Text(error,style:const TextStyle(color:Colors.red))),[home,stock,voice,credit,activity][page](),]))),
+  return Scaffold(appBar:AppBar(title:const Row(children:[BrandMark(),SizedBox(width:8),LText('hisaab.',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800,letterSpacing:-1.7))]),actions:[IconButton(tooltip:tr('Language'),onPressed:()=>openLanguagePicker(context),icon:const Icon(Icons.language)),IconButton(tooltip:tr('Refresh'),onPressed:busy?null:()=>run(refresh),icon:const Icon(Icons.refresh)),PopupMenuButton<String>(onSelected:(v){if(v=='language'){unawaited(openLanguagePicker(context));}else if(v=='logout'&&!busy){unawaited(signOut());}else if(v=='memory'){unawaited(run(()async{await api.call('agent/context/clear',{});}));}},itemBuilder:(_)=>const [PopupMenuItem(value:'language',child:LText('Language')),PopupMenuItem(value:'memory',child:LText('Clear remembered context')),PopupMenuItem(value:'logout',child:LText('Sign out'))])]),
+   body:SafeArea(child:RefreshIndicator(onRefresh:()=>run(refresh),child:ListView(key:PageStorageKey(page),padding:const EdgeInsets.fromLTRB(20,10,20,24),children:[if(busy)const LinearProgressIndicator(minHeight:2),if(draft!=null)draftPanel(),if(error.isNotEmpty)Padding(padding:const EdgeInsets.only(bottom:8),child:LText(error,style:const TextStyle(color:Colors.red))),[home,stock,voice,credit,activity][page](),]))),
    bottomNavigationBar:SignatureNav(index:page,onSelect:go));
  }
 }
@@ -245,8 +246,8 @@ class _EntryFormState extends State<EntryForm>{
  @override void initState(){super.initState();entity=widget.selected?['id'] as String?;if(widget.kind=='sale')addItem();}
  void addItem(){itemIds.add(null);quantities.add(TextEditingController(text:'1'));}
  @override void dispose(){for(final c in [name,price,stock,threshold,amount,cash,...quantities]){c.dispose();}super.dispose();}
- Widget field(String label,TextEditingController c,{bool numeric=false})=>Padding(padding:const EdgeInsets.only(bottom:12),child:TextField(controller:c,keyboardType:numeric?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,decoration:InputDecoration(labelText:label)));
- Widget select(String label,List<Json> data,String? value,void Function(String?) change,{bool walkIn=false})=>Padding(padding:const EdgeInsets.only(bottom:12),child:DropdownButtonFormField<String>(initialValue:value,isExpanded:true,decoration:InputDecoration(labelText:label),items:[if(walkIn)const DropdownMenuItem(value:'',child:Text('Walk-in')), ...data.map((x)=>DropdownMenuItem(value:x['id'] as String,child:Text('${x['name']}',overflow:TextOverflow.ellipsis)))],onChanged:change));
+ Widget field(String label,TextEditingController c,{bool numeric=false})=>Padding(padding:const EdgeInsets.only(bottom:12),child:TextField(controller:c,keyboardType:numeric?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,decoration:InputDecoration(labelText:tr(label))));
+ Widget select(String label,List<Json> data,String? value,void Function(String?) change,{bool walkIn=false})=>Padding(padding:const EdgeInsets.only(bottom:12),child:DropdownButtonFormField<String>(initialValue:value,isExpanded:true,decoration:InputDecoration(labelText:tr(label)),items:[if(walkIn)const DropdownMenuItem(value:'',child:LText('Walk-in')), ...data.map((x)=>DropdownMenuItem(value:x['id'] as String,child:Text('${x['name']}',overflow:TextOverflow.ellipsis)))],onChanged:change));
  void submit(){
   try{Json body;switch(widget.kind){
    case 'product':body={'name':name.text.trim(),'unit':unit,'price':paise(price.text),'stock':quantity(stock.text),'threshold':quantity(threshold.text)};break;
@@ -258,12 +259,12 @@ class _EntryFormState extends State<EntryForm>{
  }
  @override Widget build(BuildContext context){final kind=widget.kind;final title={'sale':'New sale','product':'Add product','customer':'Add customer','restock':'Receive stock','repayment':'Record repayment'}[kind]!;
   return SafeArea(child:SingleChildScrollView(padding:EdgeInsets.fromLTRB(24,0,24,24+MediaQuery.viewInsetsOf(context).bottom),child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
-   Text(title,style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:16),
-   if(kind=='product')...[field('Product name',name),DropdownButtonFormField<String>(initialValue:unit,decoration:const InputDecoration(labelText:'Catalogue unit'),items:const [DropdownMenuItem(value:'unit',child:Text('Piece')),DropdownMenuItem(value:'g',child:Text('Gram')),DropdownMenuItem(value:'ml',child:Text('Millilitre'))],onChanged:(v)=>setState(()=>unit=v!)),const SizedBox(height:12),field(unit=='g'?'Price per kg (₹)':unit=='ml'?'Price per litre (₹)':'Price per piece (₹)',price,numeric:true),field('Opening stock in catalogue units',stock,numeric:true),field('Low-stock threshold',threshold,numeric:true)],
+   LText(title,style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:16),
+   if(kind=='product')...[field('Product name',name),DropdownButtonFormField<String>(initialValue:unit,decoration:InputDecoration(labelText:tr('Catalogue unit')),items:const [DropdownMenuItem(value:'unit',child:LText('Piece')),DropdownMenuItem(value:'g',child:LText('Gram')),DropdownMenuItem(value:'ml',child:LText('Millilitre'))],onChanged:(v)=>setState(()=>unit=v!)),const SizedBox(height:12),field(unit=='g'?'Price per kg (₹)':unit=='ml'?'Price per litre (₹)':'Price per piece (₹)',price,numeric:true),field('Opening stock in catalogue units',stock,numeric:true),field('Low-stock threshold',threshold,numeric:true)],
    if(kind=='customer')...[field('Customer name',name),field('Credit limit (₹)',amount,numeric:true)],
-   if(kind=='sale')...[select('Customer (optional)',widget.customers,customer,(v)=>setState(()=>customer=v),walkIn:true),for(int i=0;i<itemIds.length;i++)...[select('Product ${i+1}',widget.products,itemIds[i],(v)=>setState(()=>itemIds[i]=v)),field('Quantity in catalogue unit',quantities[i],numeric:true),if(i>0)TextButton(onPressed:()=>setState((){itemIds.removeAt(i);quantities.removeAt(i).dispose();}),child:const Text('Remove item'))],TextButton.icon(onPressed:itemIds.length>=100?null:()=>setState(addItem),icon:const Icon(Icons.add),label:const Text('Add item')),field('Cash received (₹); blank = full cash',cash,numeric:true)],
+   if(kind=='sale')...[select('Customer (optional)',widget.customers,customer,(v)=>setState(()=>customer=v),walkIn:true),for(int i=0;i<itemIds.length;i++)...[select('${tr('Product')} ${i+1}',widget.products,itemIds[i],(v)=>setState(()=>itemIds[i]=v)),field('Quantity in catalogue unit',quantities[i],numeric:true),if(i>0)TextButton(onPressed:()=>setState((){itemIds.removeAt(i);quantities.removeAt(i).dispose();}),child:const LText('Remove item'))],TextButton.icon(onPressed:itemIds.length>=100?null:()=>setState(addItem),icon:const Icon(Icons.add),label:const LText('Add item')),field('Cash received (₹); blank = full cash',cash,numeric:true)],
    if(kind=='restock'||kind=='repayment')...[select(kind=='restock'?'Product':'Customer',kind=='restock'?widget.products:widget.customers,entity,(v)=>setState(()=>entity=v)),field(kind=='restock'?'Quantity in catalogue unit':'Amount (₹)',amount,numeric:true)],
-   if(error.isNotEmpty)Text(error,style:const TextStyle(color:Colors.red)),SizedBox(width:double.infinity,child:FilledButton(onPressed:submit,child:Text(kind=='product'||kind=='customer'?'Save':'Review')))
+   if(error.isNotEmpty)LText(error,style:const TextStyle(color:Colors.red)),SizedBox(width:double.infinity,child:FilledButton(onPressed:submit,child:LText(kind=='product'||kind=='customer'?'Save':'Review')))
   ])));
  }
 }
