@@ -1,5 +1,5 @@
 """Persistent, single-shop transaction engine. Money is integer paise; quantity is integer grams/ml/units."""
-import json, sqlite3, uuid, time, secrets, hmac
+import json, sqlite3, uuid, time, secrets, hmac, hashlib
 from contextlib import closing
 
 class Conflict(ValueError): pass
@@ -21,7 +21,10 @@ class Store:
             CREATE TABLE IF NOT EXISTS sale(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS movement(id TEXT PRIMARY KEY, kind TEXT NOT NULL, request TEXT NOT NULL, payload TEXT NOT NULL, created REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS telemetry(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);''')
+            CREATE TABLE IF NOT EXISTS telemetry(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS action_draft(id TEXT PRIMARY KEY, request TEXT NOT NULL, preview TEXT NOT NULL, token_hash TEXT NOT NULL, expires REAL NOT NULL, status TEXT NOT NULL, result TEXT);
+            CREATE TABLE IF NOT EXISTS agent_context(id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS workflow(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);''')
             c.commit()
     def connect(self):
         c=sqlite3.connect(self.path,timeout=10); c.row_factory=sqlite3.Row; return c
@@ -117,6 +120,62 @@ class Store:
         with closing(self.connect()) as c,c: c.execute('INSERT INTO telemetry VALUES(?,?,?)',(str(uuid.uuid4()),json.dumps(payload),time.time()))
     def telemetry(self):
         with closing(self.connect()) as c: return [json.loads(x[0]) for x in c.execute('SELECT payload FROM telemetry ORDER BY created DESC LIMIT 100')]
+
+    def prepare_action(self,kind,entity_id,amount):
+        token=secrets.token_urlsafe(32);did=str(uuid.uuid4())
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            p=action_preview(lambda k,id:c.execute('SELECT * FROM '+('customer' if k=='customers' else 'product')+' WHERE id=?',(id,)).fetchone(),kind,entity_id,amount)
+            c.execute('INSERT INTO action_draft VALUES(?,?,?,?,?,?,NULL)',(did,json.dumps({'kind':kind,'entity_id':entity_id,'amount':amount}),json.dumps(p),hashlib.sha256(token.encode()).hexdigest(),time.time()+600,'pending'))
+        return {'kind':'movement','draft_id':did,'confirmation_token':token,'preview':p}
+    def _action_auth(self,row,token):
+        if not row or not isinstance(token,str) or not hmac.compare_digest(row['token_hash'],hashlib.sha256(token.encode()).hexdigest()):raise Conflict('Invalid confirmation.')
+    def commit_action(self,did,approved,token):
+        if approved is not True:raise Conflict('Explicit confirmation required.')
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE');d=c.execute('SELECT * FROM action_draft WHERE id=?',(did,)).fetchone();self._action_auth(d,token)
+            if d['result']:return json.loads(d['result'])
+            if d['status']!='pending' or d['expires']<time.time():raise Conflict('Draft expired or discarded.')
+            req=json.loads(d['request']);old=json.loads(d['preview'])
+            p=action_preview(lambda k,id:c.execute('SELECT * FROM '+('customer' if k=='customers' else 'product')+' WHERE id=?',(id,)).fetchone(),**req)
+            if p!=old or not p['can_confirm']:raise Conflict('State changed or invalid; prepare again.')
+            kind=req['kind'];entity=req['entity_id']
+            if kind=='repayment':c.execute('UPDATE customer SET balance=? WHERE id=?',(p['new_value'],entity))
+            else:c.execute('UPDATE product SET stock=? WHERE id=?',(p['new_value'],entity))
+            result={'id':did,'kind':kind,'entity_id':entity,'amount':req['amount'],'new_value':p['new_value'],'status':'committed'}
+            c.execute('INSERT INTO movement VALUES(?,?,?,?,?)',(did,kind,json.dumps(req,sort_keys=True),json.dumps(result),time.time()))
+            c.execute("UPDATE action_draft SET status='committed',result=? WHERE id=?",(json.dumps(result),did))
+        return result
+    def cancel_action(self,did,token):
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE');d=c.execute('SELECT * FROM action_draft WHERE id=?',(did,)).fetchone();self._action_auth(d,token)
+            if d['status']=='committed':raise Conflict('Already committed.')
+            c.execute("UPDATE action_draft SET status='cancelled' WHERE id=?",(did,))
+        return {'status':'cancelled'}
+    def load_agent_context(self):
+        with closing(self.connect()) as c:
+            row=c.execute("SELECT payload FROM agent_context WHERE id='local'").fetchone()
+            return json.loads(row['payload']) if row else {}
+    def save_agent_context(self,payload):
+        with closing(self.connect()) as c,c:c.execute("INSERT OR REPLACE INTO agent_context VALUES('local',?)",(json.dumps(payload),))
+    def clear_agent_context(self):
+        with closing(self.connect()) as c,c:c.execute("DELETE FROM agent_context WHERE id='local'")
+    def record_workflow(self,payload):
+        with closing(self.connect()) as c,c:c.execute('INSERT OR REPLACE INTO workflow VALUES(?,?,?)',(payload['workflow_id'],json.dumps(payload),time.time()))
+    def workflows(self):
+        with closing(self.connect()) as c:return [json.loads(x[0]) for x in c.execute('SELECT payload FROM workflow ORDER BY created DESC LIMIT 50')]
+
+def action_preview(read,kind,entity_id,amount):
+    amount=integer(amount,1)
+    if kind not in ('repayment','restock'):raise Conflict('Unsupported operation.')
+    row=read('customers' if kind=='repayment' else 'products',entity_id)
+    if not row:raise Conflict('Unknown record.')
+    before=row['balance'] if kind=='repayment' else row['stock']
+    after=before-amount if kind=='repayment' else before+amount
+    issues=[]
+    if after<0:issues.append('Repayment exceeds outstanding balance.')
+    if after>10**12:issues.append('Stock exceeds allowed limit.')
+    return {'kind':kind,'entity_id':entity_id,'name':row['name'],'unit':'paise' if kind=='repayment' else row['unit'],'amount':amount,'prior_value':before,'new_value':after,'issues':issues,'can_confirm':not issues}
 
 def preview(read,req):
     cid=req.get('customer_id')
