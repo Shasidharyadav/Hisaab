@@ -107,6 +107,8 @@ class Speech(Input):
 class SpokenReply(Input):
     text:str=Field(min_length=1,max_length=1000)
     language:str=Field(default='en-IN',max_length=16)
+class NotificationDevice(Input):
+    token:str=Field(min_length=20,max_length=4096)
 class Login(Input):
     email:str=Field(min_length=3,max_length=254)
     password:str=Field(min_length=1,max_length=128)
@@ -163,7 +165,7 @@ async def mobile_voice(req:Audio,store=Depends(store_for)):
 @app.get('/api/capabilities')
 def capabilities():
     from hisaab_agent.cloud_services import enabled
-    return {k.lower():enabled(k) for k in ('SPEECH','TTS','DOCUMENT_AI','VISION','SEMANTIC')}
+    return {k.lower():enabled(k) for k in ('SPEECH','TTS','DOCUMENT_AI','VISION','SEMANTIC','NOTIFICATIONS')}
 
 @app.post('/api/agent/transcribe')
 async def speech_fallback(req:Speech,store=Depends(store_for)):
@@ -197,6 +199,19 @@ async def spoken_reply(req:SpokenReply,store=Depends(store_for)):
         raise HTTPException(502,'Speech synthesis failed.')
     await run_in_threadpool(measured,store,'cloud_tts',start,'ok')
     return {'mime':'audio/mpeg','data':base64.b64encode(audio).decode()}
+
+@app.post('/api/notifications/register')
+def register_device(req:NotificationDevice,p=Depends(principal)):
+    from app.notifications import register
+    from hisaab_agent.cloud_services import enabled
+    if not security.production or not enabled('NOTIFICATIONS'):raise HTTPException(503,'Notifications are not configured.')
+    return call(register,security.store_for(p),p,req.token)
+
+@app.post('/api/notifications/unregister')
+def unregister_device(req:NotificationDevice,p=Depends(principal)):
+    from app.notifications import unregister
+    if not security.production:raise HTTPException(503,'Notifications are not configured.')
+    return call(unregister,security.store_for(p),p,req.token)
 
 @app.post('/api/logout')
 def logout():

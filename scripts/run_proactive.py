@@ -12,6 +12,12 @@ async def run(shop_id):
     store.consume_ai_quota('text',int(os.getenv('HISAAB_AI_TEXT_DAILY','100')))
     result=await asyncio.wait_for(generate_briefing(store,channel='scheduled'),timeout=90)
     print('Generated workflow:',result['workflow']['workflow_id'])
+    from hisaab_agent.cloud_services import enabled
+    if enabled('NOTIFICATIONS'):
+        from app.notifications import notify_briefing
+        status=await asyncio.to_thread(notify_briefing,store)
+        print('Notification delivery:',status)
+    return result['workflow']['workflow_id']
 def main():
     p=argparse.ArgumentParser();p.add_argument('--shop-id',required=True);a=p.parse_args()
     asyncio.run(run(a.shop_id))
