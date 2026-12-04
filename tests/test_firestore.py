@@ -73,3 +73,20 @@ def test_agent_movement_context_and_workflows(shop):
     assert shop.workflows()[0]['steps']
     assert shop.claim_proactive_day() and not shop.claim_proactive_day()
     shop.clear_agent_context();assert shop.load_agent_context()=={}
+
+def test_distributed_login_quota_and_token_revocation(monkeypatch):
+    from app.auth_guard import AuthGuard,LoginLimit
+    monkeypatch.setenv('HISAAB_LOGIN_ACCOUNT_LIMIT','2')
+    monkeypatch.setenv('HISAAB_LOGIN_GLOBAL_LIMIT','3')
+    db=firestore.Client(project='hisaab-auth-'+uuid.uuid4().hex[:12])
+    one=AuthGuard(db);two=AuthGuard(db)
+    one.consume('a@example.invalid')
+    two.consume(' A@EXAMPLE.INVALID ')
+    with pytest.raises(LoginLimit):one.consume('a@example.invalid')
+    two.consume('b@example.invalid')
+    with pytest.raises(LoginLimit):one.consume('c@example.invalid')
+    assert not one.revoked('test-session')
+    two.revoke('test-session')
+    assert one.revoked('test-session')
+    assert not one.revoked('another-session')
+    assert not any('test-session' in s.id for s in db.collection('revoked_sessions').stream())

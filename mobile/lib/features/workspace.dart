@@ -49,7 +49,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   finally{if(mounted)setState(()=>busy=false);}
  }
  Future<void> signOut() async{
-  generation++;await live.close();try{await notifications.disable();}catch(_){}await api.logout();
+  generation++;await live.close();try{await notifications.disable();}catch(_){}await api.logout(revoke:true);
   if(!mounted)return;setState((){session=null;summary=null;state={};alerts={};capabilities={};notificationsOn=false;workflows=[];conversation=[];draft=null;reply='';briefing='';page=0;password.clear();instruction.clear();query.clear();});
  }
  Future<void> renewNotifications()async{if(capabilities['notifications']!=true||session?['role']!='owner'||!notifications.configured)return;try{await notifications.renew('${session!['shop_id']}:${session!['uid']}');}catch(_){} }
@@ -137,6 +137,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  }
  Future<void> invoiceMenu() async{final source=await showModalBottomSheet<ImageSource>(context:context,showDragHandle:true,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[ListTile(leading:const Icon(Icons.camera_alt_outlined),title:const LText('Take photo'),onTap:()=>Navigator.pop(ctx,ImageSource.camera)),ListTile(leading:const Icon(Icons.photo_library_outlined),title:const LText('Choose image'),onTap:()=>Navigator.pop(ctx,ImageSource.gallery))])));if(source!=null)await pickInvoice(source);}
  Future<void> form(String kind,{Json? selected}) async{
+  if(kind!='sale'&&session?['role']=='operator'){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Owner access required.')));return;}
   if(busy||draft!=null||live.recording||live.processing||live.connecting)return;
   final result=await showModalBottomSheet<Json>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>EntryForm(kind:kind,products:products,customers:customers,selected:selected));
   if(result==null)return;

@@ -10,3 +10,10 @@ screenshots
 *.pem
 *.key
 *service-account*.json
+
+submission/
+mobile/build/
+mobile/.dart_tool/
+*.apk
+*.ipa
+*.mp4

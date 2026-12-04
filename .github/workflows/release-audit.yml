@@ -37,6 +37,9 @@ jobs:
           persist-credentials: false
       - name: Build release image
         run: docker build --pull -t hisaab-audit .
+      - name: Verify runtime imports and non-root identity
+        run: |
+          docker run --rm --entrypoint /venv/bin/python hisaab-audit -c "import os,sqlite3,ssl; import firebase_admin,google.adk,google.genai; assert os.getuid()==65532"
       - name: Scan actual built image
         run: |
           docker save hisaab-audit > "$RUNNER_TEMP/hisaab-image.tar"

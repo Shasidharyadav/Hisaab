@@ -17,7 +17,10 @@ class Api {
   bool get configured => base!=null && base!.scheme=='https' && base!.host.isNotEmpty && base!.userInfo.isEmpty && (base!.path.isEmpty||base!.path=='/') && !base!.hasQuery && !base!.hasFragment;
   String get _key=>'hisaab_session_${base!.host}_${base!.port}';
   Future<bool> restore() async {if(!configured)return false;_token=await storage.read(key:_key);return _token!=null;}
-  Future<void> logout() async {_sessionGeneration++;_token=null;if(configured)await storage.delete(key:_key);}
+  Future<void> logout({bool revoke=false}) async {
+    if(revoke&&_token!=null){try{await call('logout',{});}catch(_){} }
+    _sessionGeneration++;_token=null;if(configured)await storage.delete(key:_key);
+  }
   Future<Json> login(String email,String password) async {
     final generation=++_sessionGeneration;
     final data=await call('mobile/login',{'email':email,'password':password}) as Json;

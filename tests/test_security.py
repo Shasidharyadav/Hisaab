@@ -9,11 +9,13 @@ class FakeSecurity:
     production=True
     origin='https://hisaab.example'
     def __init__(self,tmp_path):
-        self.shops={x:Store(tmp_path/(x+'.sqlite3')) for x in ('a','b')}
+        self.shops={x:Store(tmp_path/(x+'.sqlite3')) for x in ('a','b')};self.revoked=set();self.role='owner'
     def origin_ok(self,origin): return origin==self.origin
     def authenticate(self,cookie):
-        if cookie not in self.shops: raise PermissionError()
-        return Principal(cookie,cookie,'owner')
+        if cookie not in self.shops or cookie in self.revoked: raise PermissionError()
+        return Principal(cookie,cookie,self.role)
+    def revoke_session(self,cookie):
+        self.authenticate(cookie);self.revoked.add(cookie)
     def store_for(self,p): return self.shops[p.shop_id]
     def login(self,email,password):
         if email=='a@example.com' and password=='correct': return 'a'
@@ -129,3 +131,41 @@ def test_new_cloud_endpoints_are_authenticated(client,monkeypatch):
     assert client.post('/api/agent/transcribe',json=speech,headers=ORIGIN).status_code==503
     assert client.post('/api/agent/speak',json=spoken,headers=ORIGIN).status_code==503
     assert client.post('/api/notifications/register',json=token,headers=ORIGIN).status_code==503
+
+def test_logout_revokes_stolen_cookie_and_native_bearer(client):
+    sign_in(client)
+    assert client.post('/api/logout',json={},headers=ORIGIN).status_code==200
+    assert client.get('/api/session',headers={'Authorization':'Bearer a'}).status_code==401
+
+def test_operator_cannot_modify_catalogue_or_commit_movements(client):
+    sign_in(client)
+    main.security.role='operator'
+    assert client.get('/api/state').status_code==200
+    assert client.post('/api/products',headers=ORIGIN,json={'name':'Blocked','unit':'unit','price':100,'stock':1,'threshold':0}).status_code==403
+    assert client.post('/api/customers',headers=ORIGIN,json={'name':'Blocked','credit_limit':0}).status_code==403
+    assert client.post('/api/actions',headers=ORIGIN,json={'kind':'restock','entity_id':'x','amount':1}).status_code==403
+    assert client.post('/api/actions/x/commit',headers=ORIGIN,json={'approved':True,'confirmation_token':'x'}).status_code==403
+    assert client.post('/api/movements/restock',headers=ORIGIN,json={'entity_id':'x','amount':1,'request_id':'x','approved':True}).status_code==403
+    assert client.get('/api/diagnostics').status_code==403
+
+def test_login_limit_shared_boundary(client,monkeypatch):
+    from app.auth_guard import LoginLimit
+    def blocked(*a):raise LoginLimit()
+    monkeypatch.setattr(main.security,'login',blocked)
+    for path,headers in [('login',ORIGIN),('mobile/login',{})]:
+        r=client.post('/api/'+path,json={'email':'a@example.com','password':'x'},headers=headers)
+        assert r.status_code==429 and r.headers['Retry-After']=='300'
+
+def test_local_demo_blocks_rebinding_and_cross_origin(monkeypatch,tmp_path):
+    from app.security import Security
+    monkeypatch.delenv('K_SERVICE',raising=False)
+    monkeypatch.setenv('HISAAB_MODE','local')
+    monkeypatch.setenv('HISAAB_LOCAL_ORIGIN','http://localhost:8080')
+    monkeypatch.setattr(main,'security',Security())
+    monkeypatch.setattr(main,'local_store',Store(tmp_path/'local-demo.sqlite3'))
+    c=TestClient(main.app,base_url='http://localhost:8080')
+    assert c.get('/healthz').status_code==200
+    assert c.get('/api/state',headers={'Host':'evil.example'}).status_code==403
+    body={'name':'Test','unit':'unit','price':100,'stock':1,'threshold':0}
+    assert c.post('/api/products',json=body,headers={'Origin':'http://evil.example'}).status_code==403
+    assert c.post('/api/products',json=body,headers={'Origin':'http://localhost:8080'}).status_code==200

@@ -3,6 +3,7 @@ import os, re, datetime as dt, hashlib
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 from app.core import Conflict
+from app.auth_guard import AuthGuard,LoginLimit
 
 COOKIE='__Host-hisaab'
 SESSION_SECONDS=8*3600
@@ -34,7 +35,7 @@ class Security:
         project=os.environ['GOOGLE_CLOUD_PROJECT']
         try: self.firebase=firebase_admin.get_app()
         except ValueError: self.firebase=firebase_admin.initialize_app(options={'projectId':project})
-        self.auth=auth;self.db=firestore.Client(project=project)
+        self.auth=auth;self.db=firestore.Client(project=project);self.guard=AuthGuard(self.db)
     def origin_ok(self,origin):
         return not self.production or origin==self.origin
     def membership(self,uid):
@@ -45,12 +46,17 @@ class Security:
         if not m or m.get('active') is not True or m.get('role') not in ('owner','operator'): raise PermissionError('No authorized shop')
         return Principal(uid,shop_uuid(m['shop_id']),m['role'])
     def authenticate(self,cookie):
-        if not cookie: raise PermissionError('Sign in required')
+        if not isinstance(cookie,str) or not cookie or len(cookie)>8192: raise PermissionError('Sign in required')
         try: claims=self.auth.verify_session_cookie(cookie,check_revoked=True,app=self.firebase)
         except Exception as e: raise PermissionError('Session invalid or expired') from e
+        if self.guard.revoked(cookie):raise PermissionError('Session invalid or expired')
         return self.membership(claims['uid'])
+    def revoke_session(self,cookie):
+        self.authenticate(cookie)
+        self.guard.revoke(cookie)
     def login(self,email,password):
         import httpx
+        self.guard.consume(email)
         try:
             response=httpx.post('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword',params={'key':os.environ['FIREBASE_WEB_API_KEY']},json={'email':email,'password':password,'returnSecureToken':True},timeout=12)
             if response.status_code!=200: raise PermissionError('Sign-in failed')
