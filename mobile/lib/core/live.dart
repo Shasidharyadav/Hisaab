@@ -13,8 +13,10 @@ class LiveVoice {
   final Api api;
   final void Function(Json) event;
   final void Function(String) status;
-  final recorder=AudioRecorder();
-  final player=FlutterSoundPlayer();
+  AudioRecorder? _recorder;
+  FlutterSoundPlayer? _player;
+  AudioRecorder get recorder=>_recorder??=AudioRecorder();
+  FlutterSoundPlayer get player=>_player??=FlutterSoundPlayer();
   WebSocket? _socket;
   StreamSubscription<dynamic>? _socketSub;
   StreamSubscription<Uint8List>? _micSub;
@@ -72,10 +74,10 @@ class LiveVoice {
   }
   Future<void> close() async {
     if(_closing)return;_closing=true;_timer?.cancel();final was=recording;recording=false;processing=false;
-    try{if(was||await recorder.isRecording())await recorder.stop();}catch(_){}
+    try{if(_recorder!=null&&(was||await recorder.isRecording()))await recorder.stop();}catch(_){}
     await _micSub?.cancel();_micSub=null;final s=_socket;_socket=null;await _socketSub?.cancel();_socketSub=null;await s?.close();
     try{await stopAudio();}catch(_){}
     _closing=false;if(!_disposed)status('Voice session closed');
   }
-  Future<void> dispose() async {_disposed=true;await close();await recorder.dispose();if(_playerOpen)await player.closePlayer();}
+  Future<void> dispose() async {_disposed=true;await close();await _recorder?.dispose();if(_playerOpen)await _player?.closePlayer();}
 }
