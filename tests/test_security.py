@@ -80,3 +80,34 @@ def test_agent_routes_auth(client):
 def test_review_and_stream_require_session(client):
     assert client.post('/api/actions',json={'kind':'restock','entity_id':'x','amount':1},headers=ORIGIN).status_code==401
     assert client.post('/api/agent/command/stream',json={'text':'test'},headers=ORIGIN).status_code==401
+
+def test_mobile_bearer_boundary(client):
+    login=client.post('/api/mobile/login',json={'email':'a@example.com','password':'correct'})
+    assert login.status_code==200 and 'set-cookie' not in login.headers
+    token=login.json()['token']
+    auth={'Authorization':'Bearer '+token}
+    assert client.get('/api/session',headers=auth).json()['shop_id']=='a'
+    assert client.post('/api/products',headers=auth,json={'name':'Native product','unit':'unit','price':100,'stock':3,'threshold':1}).status_code==200
+    assert client.get('/api/state',headers={'Authorization':'Bearer b'}).json()['products']==[]
+    assert client.post('/api/mobile/login',headers={'Origin':'https://evil.example'},json={'email':'a@example.com','password':'correct'}).status_code==403
+    assert client.post('/api/customers',headers={**auth,'Origin':'https://evil.example'},json={'name':'Blocked','credit_limit':0}).status_code==403
+    assert client.get('/api/state',headers={'Authorization':'Bearer invalid'}).status_code==401
+    assert client.post('/api/mobile/voice',json={'data':'abc'}).status_code==403
+
+def test_mobile_audio_boundary():
+    import base64
+    from app.core import Conflict
+    from hisaab_agent.mobile_voice import decode_recording
+    with pytest.raises(Conflict):decode_recording('invalid')
+    with pytest.raises(Conflict):decode_recording(base64.b64encode(b'not a recording').decode())
+
+def test_native_websocket_auth_boundary(client,monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+    monkeypatch.setattr(main.security,'live_limit',30,raising=False)
+    monkeypatch.setattr(Store,'consume_ai_quota',lambda *a:None,raising=False)
+    monkeypatch.delenv('GOOGLE_CLOUD_PROJECT',raising=False)
+    with client.websocket_connect('/ws/live',headers={'Authorization':'Bearer a'}) as ws:
+        assert ws.receive_json()['type']=='error'  # authenticated, cloud unavailable
+    for headers in ({'Authorization':'Bearer a','Origin':'https://evil.example'},{'Authorization':'Bearer invalid'}):
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect('/ws/live',headers=headers): pass

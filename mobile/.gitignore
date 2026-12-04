@@ -1,0 +1,8 @@
+.dart_tool/
+.flutter-plugins-dependencies
+build/
+android/
+ios/
+.idea/
+.env*
+!.env.example
