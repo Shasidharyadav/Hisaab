@@ -8,6 +8,7 @@ COPY app app
 COPY hisaab_agent hisaab_agent
 COPY static static
 COPY scripts scripts
+COPY mobile/lib/l10n/app_en.arb mobile/lib/l10n/app_en.arb
 USER appuser
 EXPOSE 8080
 CMD ["sh","-c","exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers --forwarded-allow-ips='*' --ws-max-size 65536 --limit-concurrency 40 --timeout-keep-alive 5"]
