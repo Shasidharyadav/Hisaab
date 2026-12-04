@@ -11,9 +11,12 @@ async def bridge(ws,store):
         from google import genai
         from google.genai import types
         client=genai.Client(vertexai=True,project=os.environ['GOOGLE_CLOUD_PROJECT'],location=os.getenv('GOOGLE_CLOUD_LOCATION','us-central1'))
-        config={'response_modalities':['AUDIO'],'input_audio_transcription':{},'output_audio_transcription':{},'system_instruction':'You are Hisaab. Understand Telugu, Hindi, English and mixed speech. Always use get_business_state to resolve exact IDs and units; never invent prices or stock. prepare_sale takes positive integer quantities in grams/ml/units and cash in paise; omit cash for full cash, use empty customer ID for walk-in. Clarify ambiguity. Read back the validated draft; the owner must confirm in UI. Never claim a draft is committed. For repayment and restock direct owner to the appropriate UI form.', 'tools':[{'function_declarations':[{'name':'get_business_state','description':'Read current catalogue and balances','parameters':{'type':'OBJECT','properties':{}}},{'name':'get_summary','description':'Read actual sales totals and low stock','parameters':{'type':'OBJECT','properties':{}}},{'name':'prepare_sale','description':'Prepare validated sale draft; never commits','parameters':{'type':'OBJECT','properties':{'customer_id':{'type':'STRING'},'items':{'type':'ARRAY','items':{'type':'OBJECT','properties':{'product_id':{'type':'STRING'},'quantity':{'type':'INTEGER'}},'required':['product_id','quantity']}},'cash_paise':{'type':'INTEGER'}},'required':['items']}}]}]}
+        from hisaab_agent.agent import run_command
+        config={'response_modalities':['AUDIO'],'input_audio_transcription':{},'output_audio_transcription':{},
+            'system_instruction':'You are Hisaab. Delegate every business request to run_business_workflow with the complete instruction and relevant conversation context. Never invent shop data. Read returned facts or draft summary in the user’s language. Ask for clarification. Only the owner commits in the app.',
+            'tools':[{'function_declarations':[{'name':'run_business_workflow','description':'Invoke the same ADK orchestrator as typed commands. Returns facts or a reviewable draft; never commits.','parameters':{'type':'OBJECT','properties':{'instruction':{'type':'STRING'}},'required':['instruction']}}]}]}
         async with client.aio.live.connect(model=os.environ['GEMINI_LIVE_MODEL'],config=config) as session:
-            await ws.send_json({'type':'ready'}); started=time.perf_counter(); sent_bytes=0; last_end=None; first_audio=None; first_draft=None
+            await ws.send_json({'type':'ready'}); started=time.perf_counter(); sent_bytes=0; last_end=None; first_audio=None; first_draft=None;workflow_count=0
             async def receive_client():
                 nonlocal sent_bytes,last_end,first_audio,first_draft
                 while True:
@@ -27,23 +30,28 @@ async def bridge(ws,store):
                         last_end=time.perf_counter(); first_audio=None; first_draft=None
                         await session.send_realtime_input(audio_stream_end=True)
             async def receive_model():
-                nonlocal first_audio,first_draft
+                nonlocal first_audio,first_draft,workflow_count
                 while True:
                     async for message in session.receive():
                         if message.tool_call:
                             responses=[]
                             for call in message.tool_call.function_calls:
                                 try:
-                                    if call.name=='get_business_state':
-                                        s=await run_in_threadpool(store.snapshot); result={'products':s['products'],'customers':s['customers']}
-                                    elif call.name=='get_summary': result=await run_in_threadpool(store.summary)
-                                    elif call.name=='prepare_sale':
-                                        args=dict(call.args or {}); args['customer_id']=args.get('customer_id') or None
-                                        draft=await run_in_threadpool(store.prepare,args); result={'draft_id':draft['draft_id'],'preview':draft['preview']}
-                                        if last_end is not None and first_draft is None: first_draft=round((time.perf_counter()-last_end)*1000,2)
-                                        await ws.send_json({'type':'draft','data':draft})
-                                    else: result={'error':'Tool not allowed'}
+                                    if call.name!='run_business_workflow':result={'error':'Tool not allowed'}
+                                    else:
+                                        instruction=dict(call.args or {}).get('instruction','')
+                                        if not isinstance(instruction,str) or not 1<=len(instruction.strip())<=4000:raise Conflict('Clarify instruction.')
+                                        if workflow_count>=4:raise Conflict('Workflow budget reached; start a new session.')
+                                        workflow_count+=1
+                                        outcome=await asyncio.wait_for(run_command(store,instruction,channel='voice'),timeout=60)
+                                        draft=outcome['draft'];result={'reply':outcome['reply'],'workflow_id':outcome['workflow']['workflow_id']}
+                                        if draft:
+                                            result['draft']={k:v for k,v in draft.items() if k!='confirmation_token'}
+                                            if last_end is not None and first_draft is None:first_draft=round((time.perf_counter()-last_end)*1000,2)
+                                            await ws.send_json({'type':'draft','data':draft})
+                                        await ws.send_json({'type':'workflow','data':outcome['workflow']})
                                 except (Conflict,ValueError,TypeError,KeyError) as e: result={'error':str(e)}
+                                except Exception: result={'error':'Business workflow failed; try again or use manual review.'}
                                 responses.append(types.FunctionResponse(id=call.id,name=call.name,response=result))
                             await session.send_tool_response(function_responses=responses)
                         if message.data:

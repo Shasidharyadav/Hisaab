@@ -25,18 +25,19 @@ async def validation_error(request,exc):
 @app.middleware('http')
 async def perimeter(request:Request,call_next):
     rid=str(uuid.uuid4())
+    limit=3*1024*1024 if request.url.path=='/api/agent/document' else 65536
     if request.method not in ('GET','HEAD','OPTIONS') and security.production and not security.origin_ok(request.headers.get('origin')):
         return JSONResponse({'detail':'Invalid origin'},status_code=403)
     if request.method not in ('GET','HEAD','OPTIONS'):
         try:
             length=int(request.headers.get('content-length','0'))
-            if length<0 or length>65536: return JSONResponse({'detail':'Request too large'},status_code=413)
+            if length<0 or length>limit: return JSONResponse({'detail':'Request too large'},status_code=413)
         except ValueError: return JSONResponse({'detail':'Invalid request'},status_code=400)
         # Bound actual bytes, including chunked requests, before validation.
         data=bytearray()
         async for chunk in request.stream():
             data.extend(chunk)
-            if len(data)>65536: return JSONResponse({'detail':'Request too large'},status_code=413)
+            if len(data)>limit: return JSONResponse({'detail':'Request too large'},status_code=413)
         request._body=bytes(data)
     try: response=await call_next(request)
     except Exception:
@@ -83,6 +84,9 @@ class Movement(Input):
     approved:StrictBool
 class Command(Input):
     text:str=Field(min_length=1,max_length=4000)
+class Document(Input):
+    mime:str=Field(max_length=30)
+    data:str=Field(max_length=2800000)
 class Login(Input):
     email:str=Field(min_length=3,max_length=254)
     password:str=Field(min_length=1,max_length=128)
@@ -140,6 +144,36 @@ def commit(draft_id:str,req:Confirm,store=Depends(store_for)): return call(store
 def cancel(draft_id:str,req:Cancel,store=Depends(store_for)): return call(store.cancel,draft_id,req.confirmation_token)
 @app.post('/api/movements/{kind}')
 def movement(kind:str,req:Movement,store=Depends(store_for)): return call(store.movement,kind,req.entity_id,req.amount,req.request_id,req.approved)
+@app.post('/api/actions/{draft_id}/commit')
+def commit_action(draft_id:str,req:Confirm,store=Depends(store_for)):return call(store.commit_action,draft_id,req.approved,req.confirmation_token)
+@app.post('/api/actions/{draft_id}/cancel')
+def cancel_action(draft_id:str,req:Cancel,store=Depends(store_for)):return call(store.cancel_action,draft_id,req.confirmation_token)
+@app.get('/api/agent/workflows')
+def workflows(store=Depends(store_for)):return store.workflows()
+@app.get('/api/agent/context')
+def agent_context(store=Depends(store_for)):return store.load_agent_context()
+@app.post('/api/agent/context/clear')
+def clear_context(store=Depends(store_for)):
+    store.clear_agent_context();return {'status':'cleared'}
+@app.get('/api/agent/alerts')
+def alerts(store=Depends(store_for)):
+    from hisaab_agent.tools import ToolRegistry
+    return ToolRegistry(store,read_only=True).invoke('get_business_alerts',{})
+@app.post('/api/agent/briefing')
+async def briefing(store=Depends(store_for)):
+    if not os.getenv('GOOGLE_CLOUD_PROJECT'):raise HTTPException(503,'Configure Google Cloud project and ADC.')
+    if security.production:await run_in_threadpool(call,store.consume_ai_quota,'text',security.text_limit)
+    from hisaab_agent.agent import run_command
+    try:return await asyncio.wait_for(run_command(store,'Review current stock and credit risk. Give a concise action list; do not prepare writes.',channel='briefing',read_only=True),timeout=60)
+    except Exception:raise HTTPException(502,'Agent briefing failed.')
+@app.post('/api/agent/document')
+async def document(req:Document,store=Depends(store_for)):
+    if not os.getenv('GOOGLE_CLOUD_PROJECT'):raise HTTPException(503,'Configure Google Cloud project and ADC.')
+    from hisaab_agent.documents import decode_image,review_document
+    raw=call(decode_image,req.data,req.mime)
+    if security.production:await run_in_threadpool(call,store.consume_ai_quota,'text',security.text_limit)
+    try:return await asyncio.wait_for(review_document(store,raw,req.mime),timeout=60)
+    except Exception:raise HTTPException(502,'Document review failed.')
 @app.post('/api/agent/command')
 async def command(req:Command,store=Depends(store_for)):
     if not os.getenv('GOOGLE_CLOUD_PROJECT'): raise HTTPException(503,'Configure Google Cloud project and ADC to enable ADK.')
