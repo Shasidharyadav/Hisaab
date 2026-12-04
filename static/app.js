@@ -16,18 +16,67 @@ $('date').textContent=new Intl.DateTimeFormat('en-IN',{weekday:'short',day:'nume
 function cardMetric(h,label,value,sub){const d=document.createElement('div');for(const [tag,cls,val] of [['div','metric-label',label],['strong','',value],['small','',sub]]){const n=document.createElement(tag);n.className=cls;n.textContent=tag==='strong'?val:tr(val);d.append(n)}h.append(d)}
 function showRows(id,rows,empty){const el=$(id);el.replaceChildren();if(!rows.length){const box=document.createElement('div');box.className='empty';const icon=document.createElement('span');icon.className='empty-icon';icon.textContent='✦';const text=document.createElement('strong');text.textContent=tr(empty);box.append(icon,text);el.append(box);return}for(const [a,b] of rows){const div=document.createElement('div');div.className='row';const left=document.createElement('span'),right=document.createElement('strong');left.textContent=a;right.textContent=b;left.className='row-title';right.className='row-value';div.append(left,right);el.append(div)}}
 function fill(select,items,placeholder){const old=select.value;select.replaceChildren(new Option(placeholder,''),...items.map(x=>new Option(x.name,x.id)));if(items.some(x=>x.id===old))select.value=old}
-function itemRow(){const d=document.createElement('div');d.className='inline item';const s=document.createElement('select');s.required=true;fill(s,state.products,'Product');const q=document.createElement('input');q.type='number';q.min='1';q.step='1';q.required=true;q.placeholder='Qty';const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='Remove';remove.onclick=()=>d.remove();d.append(s,q,remove);$('items').append(d)}
+function showQuantityUnit(productId, field){
+    const unit=state.products.find(product=>product.id===productId)?.unit;
+    const unitLabel=unit==='unit'?tr('Piece'):unit||'';
+    const suffix=field.querySelector('.quantity-unit');
+    suffix.textContent=unitLabel;
+    suffix.hidden=!unitLabel;
+    field.querySelector('input').setAttribute('aria-label',tr('Quantity')+(unitLabel?' ('+unitLabel+')':''));
+}
+function itemRow(){
+    const row=document.createElement('div');
+    row.className='inline item';
+    const product=document.createElement('select');
+    product.required=true;
+    fill(product,state.products,'Product');
+    const field=document.createElement('span');
+    field.className='quantity-field';
+    const quantity=document.createElement('input');
+    quantity.type='number';
+    quantity.inputMode='numeric';
+    quantity.min='1';
+    quantity.step='1';
+    quantity.required=true;
+    quantity.placeholder='Qty';
+    const suffix=document.createElement('span');
+    suffix.className='quantity-unit';
+    suffix.setAttribute('aria-hidden','true');
+    field.append(quantity,suffix);
+    showQuantityUnit(product.value,field);
+    product.addEventListener('change',()=>showQuantityUnit(product.value,field));
+    const remove=document.createElement('button');
+    remove.type='button';
+    remove.className='secondary';
+    remove.textContent='Remove';
+    remove.onclick=()=>row.remove();
+    row.append(product,field,remove);
+    $('items').append(row);
+}
+function selectRestockProduct(productId){
+    const product=$('restockProduct');
+    product.value=productId;
+    showQuantityUnit(product.value,$('restockQuantity'));
+}
+$('restockProduct').addEventListener('change',event=>selectRestockProduct(event.target.value));
 let stockFilter='all',creditFilter='all';
-function recordRow(host,{name,detail,value,sub,initial,low=false,ratio=null,onClick,action}){
+function recordRow(host,{name,detail,value,sub,initial,low=false,ratio=null,onClick,action,arrow=false}){
     const row=document.createElement('button');row.type='button';row.className='record-row';row.setAttribute('aria-label',tr(action)+' '+name);
     const avatar=document.createElement('span');avatar.className='record-avatar'+(low?' warning':'');avatar.textContent=initial;
     const body=document.createElement('span');body.className='record-main';const title=document.createElement('strong');title.textContent=name;const info=document.createElement('small');info.textContent=detail;body.append(title,info);
     if(ratio!==null){const meter=document.createElement('span');meter.className='record-meter';meter.setAttribute('role','meter');meter.setAttribute('aria-label','Credit limit used');meter.setAttribute('aria-valuemin','0');meter.setAttribute('aria-valuemax','100');meter.setAttribute('aria-valuenow',String(Math.round(ratio*100)));const bar=document.createElement('i');bar.style.width=(ratio*100)+'%';meter.append(bar);body.append(meter)}
-    const end=document.createElement('span');end.className='record-end';const amount=document.createElement('strong');amount.textContent=value;const hint=document.createElement('small');hint.textContent=tr(sub);hint.className=low?'warning-text':'';end.append(amount,hint);
+    const end=document.createElement('span');end.className='record-end';const amount=document.createElement('strong');amount.textContent=value;const hint=document.createElement('small');hint.textContent=tr(sub);hint.className=low?'warning-text':'';
+    if(arrow){
+        const icon=document.createElement('span');
+        icon.className='inline-arrow';
+        icon.setAttribute('aria-hidden','true');
+        hint.append(icon);
+    }
+    end.append(amount,hint);
     row.append(avatar,body,end);row.onclick=onClick;host.append(row)
 }
-function renderProducts(){const f=$('productSearch').value.toLowerCase().trim(),h=$('products');const rows=state.products.filter(p=>p.name.toLowerCase().includes(f)&&(stockFilter==='all'||p.stock<=p.threshold));h.replaceChildren();if(!rows.length){showRows('products',[],loaded?'No matching products':'Connect to load your catalogue.');return}for(const p of rows){const low=p.stock<=p.threshold;recordRow(h,{name:p.name,detail:money(p.price)+' / '+(p.unit==='g'?'kg':p.unit==='ml'?'L':'unit'),value:p.stock+' '+p.unit,sub:low?'Low stock':'Receive stock ↗',initial:p.name.trim().slice(0,1).toUpperCase(),low,action:'Receive stock for',onClick:()=>{openSheet('restock');$('restockProduct').value=p.id}})}}
-function renderCustomers(){const f=$('customerSearch').value.toLowerCase().trim(),h=$('customers');const rows=state.customers.filter(c=>c.name.toLowerCase().includes(f)&&(creditFilter==='all'||c.balance>0));h.replaceChildren();if(!rows.length){showRows('customers',[],loaded?'No customers found':'Connect to load customers.');return}for(const c of rows){const ratio=c.credit_limit?Math.min(1,c.balance/c.credit_limit):0;recordRow(h,{name:c.name,detail:tr('Limit')+' '+money(c.credit_limit),value:money(c.balance),sub:c.balance>0?'Collect ↗':'Settled',initial:c.name.trim().split(/\s+/).slice(0,2).map(n=>n[0]).join('').toUpperCase(),low:ratio>=.8,ratio,action:'View repayment for',onClick:()=>{openSheet('repay');$('repayCustomer').value=c.id}})}}
+function renderProducts(){const f=$('productSearch').value.toLowerCase().trim(),h=$('products');const rows=state.products.filter(p=>p.name.toLowerCase().includes(f)&&(stockFilter==='all'||p.stock<=p.threshold));h.replaceChildren();if(!rows.length){showRows('products',[],loaded?'No matching products':'Connect to load your catalogue.');return}for(const p of rows){const low=p.stock<=p.threshold;recordRow(h,{name:p.name,detail:money(p.price)+' / '+(p.unit==='g'?'kg':p.unit==='ml'?'L':'unit'),value:p.stock+' '+p.unit,sub:low?'Low stock':'Receive stock',arrow:!low,initial:p.name.trim().slice(0,1).toUpperCase(),low,action:'Receive stock for',onClick:()=>{openSheet('restock');selectRestockProduct(p.id)}})}}
+function renderCustomers(){const f=$('customerSearch').value.toLowerCase().trim(),h=$('customers');const rows=state.customers.filter(c=>c.name.toLowerCase().includes(f)&&(creditFilter==='all'||c.balance>0));h.replaceChildren();if(!rows.length){showRows('customers',[],loaded?'No customers found':'Connect to load customers.');return}for(const c of rows){const ratio=c.credit_limit?Math.min(1,c.balance/c.credit_limit):0;recordRow(h,{name:c.name,detail:tr('Limit')+' '+money(c.credit_limit),value:money(c.balance),sub:c.balance>0?'Collect credit':'Settled',arrow:c.balance>0,initial:c.name.trim().split(/\s+/).slice(0,2).map(n=>n[0]).join('').toUpperCase(),low:ratio>=.8,ratio,action:'View repayment for',onClick:()=>{openSheet('repay');$('repayCustomer').value=c.id}})}}
 document.querySelectorAll('[data-stock-filter]').forEach(b=>b.onclick=()=>{stockFilter=b.dataset.stockFilter;document.querySelectorAll('[data-stock-filter]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b))});renderProducts()});
 document.querySelectorAll('[data-credit-filter]').forEach(b=>b.onclick=()=>{creditFilter=b.dataset.creditFilter;document.querySelectorAll('[data-credit-filter]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b))});renderCustomers()});
 function renderHistory(){const f=$('historySearch').value.toLowerCase().trim();const names=new Map([...state.products,...state.customers].map(x=>[x.id,x.name]));const data=[...state.sales.map(x=>[x.sale.customer+' · '+x.sale.items.map(i=>i.name).join(', ')+' · Sale',money(x.sale.total)]),...state.movements.map(x=>[(names.get(x.entity_id)||'Record')+' · '+x.kind,x.kind==='repayment'?money(x.amount):'+'+x.amount])];showRows('history',data.filter(x=>x.join(' ').toLowerCase().includes(f)),loaded?'No matching transactions':'Connect to view history.')}
@@ -35,7 +84,15 @@ function render(){const k=summary,h=$('metrics');h.replaceChildren();for(const [
 const stock=$('stockMetrics');stock.replaceChildren();cardMetric(stock,'Products',loaded?state.products.length:'—','Your catalogue');cardMetric(stock,'Low stock',k?k.low_stock.length:'—','At or below threshold');cardMetric(stock,'Recent deliveries',loaded?state.movements.filter(x=>x.kind==='restock').length:'—','Stock receipts');
 $('productCount').textContent=loaded?state.products.length+' items':'Unavailable';$('customerCount').textContent=loaded?state.customers.length+' customers':'Unavailable';$('outstanding').textContent=k?money(k.outstanding):'—';$('customerTotal').textContent=loaded?state.customers.length+' customers':'— customers';$('repaymentTotal').textContent=k?money(k.repayments)+' repaid':'— repaid';
 renderProducts();renderCustomers();renderHistory();const events=state.events.map(e=>[e.product+' · remaining '+e.remaining,'Reorder +'+e.suggested_quantity]);showRows('events',events,loaded?'No reorder drafts':'Connect to view reorder drafts.');showRows('homeEvents',events.slice(0,3),loaded?'You’re all caught up':'Connect to view alerts.');showRows('lowStock',(k?.low_stock||[]).map(p=>[p.name,p.stock+' '+p.unit]),loaded?'No low-stock products':'Connect to view stock.');
-fill($('saleCustomer'),state.customers,'Walk-in customer');fill($('restockProduct'),state.products,'Select product');fill($('repayCustomer'),state.customers,'Select customer');for(const sel of $('items').querySelectorAll('select'))fill(sel,state.products,'Product');if(!$('items').children.length)itemRow();
+fill($('saleCustomer'),state.customers,'Walk-in customer');
+fill($('restockProduct'),state.products,'Select product');
+showQuantityUnit($('restockProduct').value,$('restockQuantity'));
+fill($('repayCustomer'),state.customers,'Select customer');
+for(const select of $('items').querySelectorAll('select')){
+    fill(select,state.products,'Product');
+    showQuantityUnit(select.value,select.closest('.item').querySelector('.quantity-field'));
+}
+if(!$('items').children.length)itemRow();
 const a=$('agentMetrics');a.replaceChildren();const times=telemetry.map(x=>x.server_end_to_draft_ms??x.elapsed_ms).filter(Number.isFinite).sort((a,b)=>a-b);cardMetric(a,'AI events',loaded?telemetry.length:'—','Recent recorded events');cardMetric(a,'Median',times.length?Math.round(times[Math.ceil(times.length*.5)-1])+' ms':'—','Mixed server metrics');cardMetric(a,'P95',times.length?Math.round(times[Math.ceil(times.length*.95)-1])+' ms':'—','Mixed server metrics');showRows('trace',telemetry.slice(0,12).map(t=>[t.kind==='gemini_live_turn'?'Gemini Live turn':'ADK command',Number.isFinite(t.server_end_to_draft_ms??t.elapsed_ms)?Math.round(t.server_end_to_draft_ms??t.elapsed_ms)+' ms':'Recorded']),'No measured AI executions yet.');$('rawTrace').textContent=JSON.stringify(telemetry,null,2)}
 let workflows=[],alerts=null;
 function renderIntelligence(){const count=(alerts?.low_stock?.count||0)+(alerts?.near_credit_limit_count||0);$('briefingHint').textContent=!loaded?'Stock, sales and credit insights':count?count+' stock or credit signal'+(count===1?'':'s')+' to review':'No stock or credit risk signals';const h=$('workflowList');h.replaceChildren();if(!workflows.length){h.textContent=tr('No agent workflows recorded yet.')}for(const w of workflows.slice(0,12)){const d=document.createElement('div');d.className='trace-card';const title=document.createElement('strong');title.textContent=({voice:'Voice request',text:'Typed request',briefing:'Business briefing',scheduled:'Daily briefing',document:'Invoice review'})[w.channel]||'Assistant request';title.textContent+=' · '+(w.status==='completed'?'Complete':'Needs attention');d.append(title);const sub=document.createElement('p');sub.textContent=w.steps.length+' tool steps · '+(w.draft_kind?'Reviewable '+w.draft_kind:'Read-only / no draft');d.append(sub);for(const s of w.steps){const row=document.createElement('div');row.className='step-line';const label=document.createElement('span'),time=document.createElement('small');label.textContent=userTool(s.tool);time.textContent=(s.status==='ok'?'Done':'Check')+' · '+Math.round(s.elapsed_ms)+' ms';row.append(label,time);d.append(row)}h.append(d)}
