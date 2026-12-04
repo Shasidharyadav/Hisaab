@@ -101,6 +101,14 @@ class Store:
             result={'transaction_id':draft_id,'status':'committed','sale':current,'events':events,'execution_ms':round((time.perf_counter()-start)*1000,2)}
             c.execute('INSERT INTO sale VALUES(?,?,?)',(draft_id,json.dumps(result),time.time())); c.execute('UPDATE draft SET result=? WHERE id=?',(json.dumps(result),draft_id))
         return result
+    def cancel(self,draft_id,token):
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            d=c.execute('SELECT * FROM draft WHERE id=?',(draft_id,)).fetchone()
+            if not d or not isinstance(token,str) or not hmac.compare_digest(token,d['token']): raise Conflict('Invalid draft confirmation.')
+            if d['result']: raise Conflict('Already committed.')
+            c.execute('DELETE FROM draft WHERE id=?',(draft_id,))
+        return {'status':'cancelled'}
     def movement(self,kind,entity_id,amount,request_id,approved):
         if approved is not True: raise Conflict('Explicit confirmation required.')
         integer(amount,1)

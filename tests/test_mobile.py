@@ -1,0 +1,101 @@
+"""Browser regression test against actual API and a fresh disposable database."""
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+import pytest
+pytest.importorskip('playwright.sync_api')
+from playwright.sync_api import sync_playwright, expect
+
+@pytest.fixture
+def server(tmp_path):
+    import socket
+    with socket.socket() as s:
+        s.bind(('127.0.0.1',0))
+        port=s.getsockname()[1]
+    env=dict(os.environ, HISAAB_DB=str(tmp_path/'browser.sqlite3'))
+    env.pop('GOOGLE_CLOUD_PROJECT',None)
+    p=subprocess.Popen([sys.executable,'-m','uvicorn','app.main:app','--host','127.0.0.1','--port',str(port)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    url=f'http://127.0.0.1:{port}'
+    try:
+        for _ in range(100):
+            try:
+                with urllib.request.urlopen(url+'/api/config',timeout=.2): break
+            except OSError: time.sleep(.1)
+        else: raise RuntimeError('Application failed to start')
+        yield url
+    finally:
+        p.terminate()
+        try:p.wait(timeout=10)
+        except subprocess.TimeoutExpired:p.kill()
+
+def test_mobile_business_flow(server,tmp_path):
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        context=browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,device_scale_factor=2)
+        page=context.new_page()
+        errors=[]
+        page.on('pageerror',lambda error:errors.append(str(error)))
+        page.goto(server)
+        expect(page.locator('#onboarding')).to_be_visible()
+        expect(page.locator('#metrics')).to_contain_text('₹0')
+        page.locator('[data-nav=stock]').click()
+        expect(page.locator('#page-stock')).to_be_visible()
+        product=page.locator('#product')
+        product.locator('[name=name]').fill('QA rice')
+        product.locator('[name=unit]').select_option('g')
+        product.locator('[name=price]').fill('60')
+        product.locator('[name=stock]').fill('5000')
+        product.locator('[name=threshold]').fill('1000')
+        product.locator('button.primary').click()
+        expect(page.locator('#products')).to_contain_text('QA rice')
+        page.locator('[data-nav=credit]').click()
+        customer=page.locator('#customer')
+        customer.locator('[name=name]').fill('QA buyer')
+        customer.locator('[name=limit]').fill('1000')
+        customer.locator('button.primary').click()
+        expect(page.locator('#customers')).to_contain_text('QA buyer')
+        page.locator('[data-nav=voice]').click()
+        page.locator('#saleCustomer').select_option(label='QA buyer')
+        page.locator('#items select').first.select_option(label='QA rice')
+        page.locator('#items input').first.fill('2000')
+        page.locator('#cash').fill('100')
+        page.locator('#sale button.primary').click()
+        expect(page.locator('#draft')).to_contain_text('₹120')
+        expect(page.locator('#approve')).to_be_enabled()
+        page.locator('#cancel').click()
+        expect(page.locator('#draft')).to_contain_text('No pending sale')
+        page.locator('#sale button.primary').click()
+        expect(page.locator('#approve')).to_be_enabled()
+        page.locator('#approve').click()
+        expect(page.locator('#draft')).to_contain_text('No pending sale')
+        page.locator('[data-nav=credit]').click()
+        expect(page.locator('#customers')).to_contain_text('₹20')
+        page.locator('#repayCustomer').select_option(label='QA buyer')
+        page.locator('#repay [name=amount]').fill('10')
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#repay button.primary').click()
+        expect(page.locator('#customers')).to_contain_text('₹10')
+        page.locator('[data-nav=stock]').click()
+        expect(page.locator('#products')).to_contain_text('3000 g')
+        page.locator('[data-nav=activity]').click()
+        expect(page.locator('#history')).to_contain_text('QA buyer')
+        page.locator('[data-nav=home]').click()
+        expect(page.locator('#metrics')).to_contain_text('₹120')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+        page.reload()
+        expect(page.locator('#metrics')).to_contain_text('₹120')
+        assert page.request.get(server+'/manifest.webmanifest').ok
+        assert page.request.get(server+'/assets/icon-192.png').ok
+        assert not errors, errors
+        # Only test fixtures in an isolated temporary database, never application seed data.
+        out=os.environ.get('HISAAB_SCREENSHOTS')
+        if out:
+            from pathlib import Path
+            Path(out).mkdir(parents=True,exist_ok=True)
+            page.screenshot(path=str(Path(out)/'home.png'),full_page=True)
+            for tab in ['voice','stock','credit','activity']:
+                page.locator('[data-nav='+tab+']').click()
+                page.screenshot(path=str(Path(out)/(tab+'.png')),full_page=True)
+        browser.close()

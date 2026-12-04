@@ -28,6 +28,8 @@ class Draft(BaseModel):
 class Confirm(BaseModel):
     approved:StrictBool
     confirmation_token:str
+class Cancel(BaseModel):
+    confirmation_token:str
 class Movement(BaseModel):
     entity_id:str
     amount:StrictInt
@@ -40,6 +42,10 @@ def call(fn,*args):
     except Conflict as e: raise HTTPException(409,str(e))
 @app.get('/')
 def home(): return FileResponse(BASE/'static/index.html')
+@app.get('/manifest.webmanifest',include_in_schema=False)
+def manifest(): return FileResponse(BASE/'static/manifest.webmanifest',media_type='application/manifest+json')
+@app.get('/sw.js',include_in_schema=False)
+def service_worker(): return FileResponse(BASE/'static/sw.js',media_type='application/javascript',headers={'Cache-Control':'no-cache','Service-Worker-Allowed':'/'})
 @app.get('/api/config')
 def config(): return {'cloud_configured':bool(os.getenv('GOOGLE_CLOUD_PROJECT')),'local_only':True}
 @app.get('/api/state')
@@ -56,6 +62,8 @@ def customer(req:Customer): return call(store.add_customer,req.name,req.credit_l
 def draft(req:Draft): return call(store.prepare,req.model_dump())
 @app.post('/api/drafts/{draft_id}/commit')
 def commit(draft_id:str,req:Confirm): return call(store.commit,draft_id,req.approved,req.confirmation_token)
+@app.post('/api/drafts/{draft_id}/cancel')
+def cancel(draft_id:str,req:Cancel): return call(store.cancel,draft_id,req.confirmation_token)
 @app.post('/api/movements/{kind}')
 def movement(kind:str,req:Movement): return call(store.movement,kind,req.entity_id,req.amount,req.request_id,req.approved)
 @app.post('/api/agent/command')

@@ -47,3 +47,8 @@ def test_invalid_inputs(data):
     s,*_=data; r=req(data); r['items'][0]['quantity']=-1
     with pytest.raises(Conflict): s.prepare(r)
     with pytest.raises(Conflict): s.add_product('Bad','unit',-1,0,0)
+
+def test_cancel_invalidates_confirmation(data):
+    s,*_=data; d=s.prepare(req(data)); s.cancel(d['draft_id'],d['confirmation_token'])
+    with pytest.raises(Conflict): confirm(s,d)
+    assert not s.snapshot()['sales']
