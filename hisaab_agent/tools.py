@@ -19,14 +19,18 @@ DOMAINS={
  'proactive':('Proactive','Identify stock, credit and operational issues for owner review.'),
 }
 class ToolRegistry:
-    def __init__(self,store,channel='text',memory=None,max_calls=24,read_only=False):
-        self.store=store; self.channel=channel;self.memory=memory or {};self.max_calls=max_calls;self.read_only=read_only
+    def __init__(self,store,channel='text',memory=None,max_calls=24,read_only=False,progress=None):
+        self.progress=progress;self.store=store; self.channel=channel;self.memory=memory or {};self.max_calls=max_calls;self.read_only=read_only
         self.trace=[];self.draft=None;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
         self.calls=0;self.model_calls=0;self.agents=[];self.context={};self.functions=self._build()
+    def emit(self,event):
+        if self.progress:
+            try:self.progress(event)
+            except Exception:pass
     def reserve_model_call(self,agent):
         with self.lock:
             if self.model_calls>=12:raise Conflict('Shared model-call budget exhausted.')
-            self.model_calls+=1;self.agents.append(str(agent))
+            self.model_calls+=1;self.agents.append(str(agent));self.emit({'agent':str(agent),'status':'running'})
     def invoke(self,key,args):
         with self.lock:
             if key not in self.functions:return {'error':'Unknown tool'}
@@ -38,7 +42,7 @@ class ToolRegistry:
                 result=fn(**args);status='error' if result.get('error') else 'ok'
             except (Conflict,ValueError,TypeError,KeyError,OverflowError,AttributeError) as e:
                 status='error';result={'error':str(e)[:300]}
-            self.trace.append({'step':self.calls,'agent':agent,'tool':key,'status':status,'elapsed_ms':round((time.perf_counter()-start)*1000,2)})
+            self.trace.append({'step':self.calls,'agent':agent,'tool':key,'status':status,'elapsed_ms':round((time.perf_counter()-start)*1000,2)});self.emit(dict(self.trace[-1]))
             return result
     def _snapshot(self):return self.store.snapshot()
     def _find(self,kind,id):

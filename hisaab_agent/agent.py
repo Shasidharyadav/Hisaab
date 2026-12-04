@@ -32,17 +32,17 @@ def make_agent(registry):
     return Agent(name='hisaab_orchestrator',model=model,description='Coordinates governed business workflows',
         instruction=POLICY+""" Use the fewest necessary tools. Delegate complex questions to relevant specialists, passing exact IDs and findings. For a usual-items sale consult customer_agent for history before preparing. For combined sale and procurement, consult stock and reorder analysis. Use authoritative tool totals. No tool commits financial records. Respond concisely in the user's language.""",
         tools=[wrapped[k] for k in direct]+specialists,before_model_callback=budget)
-async def run_command(store,text,channel='text',read_only=False):
+async def run_command(store,text,channel='text',read_only=False,progress=None):
     if os.getenv('HISAAB_RUNTIME_RESOURCE'):
         from hisaab_agent.managed import run_managed
-        return await run_managed(store,text,channel,read_only)
+        return await run_managed(store,text,channel,read_only,progress=progress)
     from google.adk.runners import Runner
     from google.adk.sessions import InMemorySessionService
     from google.adk.agents.run_config import RunConfig
     from google.genai import types
     os.environ.setdefault('GOOGLE_GENAI_USE_VERTEXAI','true')
     memory=await asyncio.to_thread(store.load_agent_context)
-    registry=ToolRegistry(store,channel,memory,read_only=read_only)
+    registry=ToolRegistry(store,channel,memory,read_only=read_only,progress=progress)
     start=time.perf_counter();replies=[];usage=[]
     try:
         agent=make_agent(registry);sessions=InMemorySessionService();sid=str(uuid.uuid4())

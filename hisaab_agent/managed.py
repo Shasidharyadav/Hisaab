@@ -30,9 +30,9 @@ async def remote_plan(resource,prompt):
         if sum(map(len,chunks))>16000:raise Conflict('Managed plan too large.')
     return parse_plan(''.join(chunks))
 
-async def run_managed(store,text,channel,read_only=False):
+async def run_managed(store,text,channel,read_only=False,progress=None):
     memory=await asyncio.to_thread(store.load_agent_context)
-    registry=ToolRegistry(store,channel,memory,read_only=read_only)
+    registry=ToolRegistry(store,channel,memory,read_only=read_only,progress=progress)
     start=time.perf_counter()
     try:
         registry.reserve_model_call('hisaab_managed_planner')
