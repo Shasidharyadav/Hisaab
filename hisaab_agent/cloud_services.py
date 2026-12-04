@@ -1,3 +1,4 @@
+from app.observability import observed
 """Optional, bounded Google providers. All results are advisory; no commits."""
 import base64,binascii,os,re,time
 from app.core import Conflict
@@ -11,6 +12,7 @@ def pcm16(encoded):
     if not 3200<=len(raw)<=16000*2*30 or len(raw)%2:raise Conflict('Record 0.1–30 seconds of mono PCM16 at 16 kHz.')
     return raw
 
+@observed('provider','chirp3')
 def recognize(raw,language='auto'):
     from google.cloud import speech_v2
     from google.cloud.speech_v2.types import cloud_speech as s
@@ -29,6 +31,7 @@ def recognize(raw,language='auto'):
         return {'transcript':text[:4000],'provider':'chirp_3','status':'review_transcript'}
     finally:client.transport.close()
 
+@observed('provider','cloud_tts')
 def speak(text,language):
     from google.cloud import texttospeech as t
     if not re.fullmatch(r'[a-z]{2,3}-[A-Z]{2}',language):raise Conflict('Choose a supported speech language.')
@@ -39,6 +42,7 @@ def speak(text,language):
         return bytes(response.audio_content)
     finally:client.transport.close()
 
+@observed('provider','document_ai')
 def invoice_entities(raw,mime):
     from google.cloud import documentai
     name=os.environ['HISAAB_INVOICE_PROCESSOR']
@@ -63,6 +67,7 @@ def invoice_entities(raw,mime):
         return {'supplier':fields.get('supplier_name'),'invoice_number':(fields.get('invoice_id') or '')[:80] or None,'date':(fields.get('invoice_date') or '')[:40] or None,'currency':(fields.get('currency') or '')[:12] or None,'total':(fields.get('total_amount') or '')[:40] or None,'lines':lines,'uncertainties':uncertainties[:30]}
     finally:client.transport.close()
 
+@observed('provider','vision_ocr')
 def vision_text(raw):
     from google.cloud import vision
     client=vision.ImageAnnotatorClient()
