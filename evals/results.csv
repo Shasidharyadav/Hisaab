@@ -1,0 +1,1 @@
+trial_id,case_id,speaker_id,language,noise_condition,snr_db,model,speech_end_ms,first_audio_ms,draft_ready_ms,confirmation_ms,commit_end_ms,intent_slots_exact,task_success,unauthorized_writes,duplicate_writes,input_audio_tokens,output_audio_tokens,input_text_tokens,output_text_tokens,runtime_ms,cost_usd,failure_notes
