@@ -1,3 +1,4 @@
+from app.observability import observed
 """Tenant-scoped Firestore implementation. All financial mutations use transactions."""
 import datetime as dt, hashlib, hmac, json, secrets, time, uuid
 from google.cloud import firestore
@@ -41,14 +42,17 @@ class FirestoreStore:
             tx.create(unique,{'id':p['id']});tx.create(ref,p);tx.set(self.totals(),totals)
             return p
         return self.tx(work)
+    @observed('database','snapshot')
     def snapshot(self):
         def list_data(kind): return [s.to_dict() for s in self.col(kind).order_by('name').limit(1000).stream()]
         def recent(kind): return [s.to_dict()['payload'] for s in self.col(kind).order_by('created',direction=firestore.Query.DESCENDING).limit(100).stream()]
         return {'products':list_data('products'),'customers':list_data('customers'),'sales':recent('sales'),'events':recent('outbox'),'movements':recent('movements')}
+    @observed('database','summary')
     def summary(self):
         totals=get(self.totals()) or ZERO.copy()
         products=[s.to_dict() for s in self.col('products').limit(1000).stream()]
         return {**totals,'low_stock':[p for p in products if p['stock']<=p['threshold']]}
+    @observed('database','prepare')
     def prepare(self,req):
         did=str(uuid.uuid4());token=secrets.token_urlsafe(32);start=time.perf_counter()
         def work(tx):
@@ -59,6 +63,7 @@ class FirestoreStore:
         return {'draft_id':did,'confirmation_token':token,'preview':p,'prepare_ms':round((time.perf_counter()-start)*1000,2)}
     def _authorized(self,d,token):
         if not d or d['actor']!=self.actor or not isinstance(token,str) or not hmac.compare_digest(d['token_hash'],digest(token)): raise Conflict('Invalid confirmation.')
+    @observed('approval','commit')
     def commit(self,draft_id,approved,token):
         if approved is not True: raise Conflict('Explicit confirmation required.')
         dr=self.ref('drafts',draft_id); sr=self.ref('sales',draft_id);start=time.perf_counter()
@@ -86,6 +91,7 @@ class FirestoreStore:
             tx.update(dr,{'status':'committed'});tx.set(self.totals(),totals)
             return result
         return self.tx(work)
+    @observed('approval','cancel')
     def cancel(self,draft_id,token):
         ref=self.ref('drafts',draft_id)
         def work(tx):
@@ -94,6 +100,7 @@ class FirestoreStore:
             tx.update(ref,{'status':'cancelled'})
             return {'status':'cancelled'}
         return self.tx(work)
+    @observed('approval','movement')
     def movement(self,kind,entity_id,amount,request_id,approved):
         if approved is not True: raise Conflict('Explicit confirmation required.')
         integer(amount,1); rid=uid(request_id); entity_id=uid(entity_id)
@@ -121,6 +128,7 @@ class FirestoreStore:
         self.col('telemetry').document().create({'payload':payload,'created':firestore.SERVER_TIMESTAMP,'delete_at':now()+dt.timedelta(days=30)})
     def telemetry(self):
         return [s.to_dict()['payload'] for s in self.col('telemetry').order_by('created',direction=firestore.Query.DESCENDING).limit(100).stream()]
+    @observed('database','consume_ai_quota')
     def consume_ai_quota(self,kind,limit):
         key=now().strftime('%Y%m%d')+'-'+kind
         ref=self.col('quota').document(key)
@@ -130,6 +138,7 @@ class FirestoreStore:
             tx.set(ref,{'count':count+1,'delete_at':now()+dt.timedelta(days=3)})
         self.tx(work)
 
+    @observed('database','prepare_action')
     def prepare_action(self,kind,entity_id,amount):
         did=str(uuid.uuid4());token=secrets.token_urlsafe(32);req={'kind':kind,'entity_id':uid(entity_id),'amount':integer(amount,1)}
         def work(tx):
@@ -138,6 +147,7 @@ class FirestoreStore:
             return p
         p=self.tx(work)
         return {'kind':'movement','draft_id':did,'confirmation_token':token,'preview':p}
+    @observed('approval','commit_action')
     def commit_action(self,did,approved,token):
         if approved is not True:raise Conflict('Explicit confirmation required.')
         dr=self.ref('action_drafts',did);mr=self.ref('movements',did)
@@ -159,6 +169,7 @@ class FirestoreStore:
             tx.update(target,{field:p['new_value']});tx.create(mr,{'request':req,'payload':result,'actor':self.actor,'token_hash':d['token_hash'],'created':firestore.SERVER_TIMESTAMP});tx.update(dr,{'status':'committed'});tx.set(self.totals(),totals)
             return result
         return self.tx(work)
+    @observed('approval','cancel_action')
     def cancel_action(self,did,token):
         ref=self.ref('action_drafts',did)
         def work(tx):

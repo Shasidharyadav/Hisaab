@@ -1,3 +1,4 @@
+from app.observability import observed
 """Persistent, single-shop transaction engine. Money is integer paise; quantity is integer grams/ml/units."""
 import json, sqlite3, uuid, time, secrets, hmac, hashlib
 from contextlib import closing
@@ -47,9 +48,11 @@ class Store:
             with closing(self.connect()) as c,c: c.execute('INSERT INTO customer VALUES(:id,:name,:balance,:credit_limit)',p)
         except sqlite3.IntegrityError as e: raise Conflict('Customer name already exists.') from e
         return p
+    @observed('database','snapshot')
     def snapshot(self):
         with closing(self.connect()) as c:
             return {'products':[dict(x) for x in c.execute('SELECT * FROM product ORDER BY name')],'customers':[dict(x) for x in c.execute('SELECT * FROM customer ORDER BY name')],'sales':[json.loads(x['payload']) for x in c.execute('SELECT * FROM sale ORDER BY created DESC LIMIT 100')],'events':[json.loads(x['payload']) for x in c.execute('SELECT * FROM outbox ORDER BY rowid DESC LIMIT 100')],'movements':[json.loads(x['payload']) for x in c.execute('SELECT * FROM movement ORDER BY created DESC LIMIT 100')]}
+    @observed('database','summary')
     def summary(self):
         with closing(self.connect()) as c:
             sales=[json.loads(x[0])['sale'] for x in c.execute('SELECT payload FROM sale')]
@@ -57,12 +60,14 @@ class Store:
             return {'sale_count':len(sales),'total_sales':sum(x['total'] for x in sales),'cash_sales':sum(x['cash'] for x in sales),'credit_sales':sum(x['credit'] for x in sales),'repayments':paid,'outstanding':c.execute('SELECT COALESCE(SUM(balance),0) FROM customer').fetchone()[0],'low_stock':[dict(x) for x in c.execute('SELECT * FROM product WHERE stock<=threshold')]}
     def _preview(self,c,req):
         return preview(lambda kind,id: c.execute('SELECT * FROM '+('customer' if kind=='customers' else 'product')+' WHERE id=?',(id,)).fetchone(),req)
+    @observed('database','prepare')
     def prepare(self,req):
         start=time.perf_counter()
         with closing(self.connect()) as c,c:
             c.execute('BEGIN IMMEDIATE'); preview=self._preview(c,req); did=str(uuid.uuid4()); token=secrets.token_urlsafe(32)
             c.execute('INSERT INTO draft VALUES(?,?,?,NULL,?,?)',(did,json.dumps(req),json.dumps(preview),token,time.time()+600))
         return {'draft_id':did,'confirmation_token':token,'preview':preview,'prepare_ms':round((time.perf_counter()-start)*1000,2)}
+    @observed('approval','commit')
     def commit(self,draft_id,approved,token):
         if approved is not True: raise Conflict('Explicit confirmation required.')
         start=time.perf_counter()
@@ -85,6 +90,7 @@ class Store:
             result={'transaction_id':draft_id,'status':'committed','sale':current,'events':events,'execution_ms':round((time.perf_counter()-start)*1000,2)}
             c.execute('INSERT INTO sale VALUES(?,?,?)',(draft_id,json.dumps(result),time.time())); c.execute('UPDATE draft SET result=? WHERE id=?',(json.dumps(result),draft_id))
         return result
+    @observed('approval','cancel')
     def cancel(self,draft_id,token):
         with closing(self.connect()) as c,c:
             c.execute('BEGIN IMMEDIATE')
@@ -93,6 +99,7 @@ class Store:
             if d['result']: raise Conflict('Already committed.')
             c.execute('DELETE FROM draft WHERE id=?',(draft_id,))
         return {'status':'cancelled'}
+    @observed('approval','movement')
     def movement(self,kind,entity_id,amount,request_id,approved):
         if approved is not True: raise Conflict('Explicit confirmation required.')
         integer(amount,1)
@@ -122,6 +129,7 @@ class Store:
     def telemetry(self):
         with closing(self.connect()) as c: return [json.loads(x[0]) for x in c.execute('SELECT payload FROM telemetry ORDER BY created DESC LIMIT 100')]
 
+    @observed('database','prepare_action')
     def prepare_action(self,kind,entity_id,amount):
         token=secrets.token_urlsafe(32);did=str(uuid.uuid4())
         with closing(self.connect()) as c,c:
@@ -131,6 +139,7 @@ class Store:
         return {'kind':'movement','draft_id':did,'confirmation_token':token,'preview':p}
     def _action_auth(self,row,token):
         if not row or not isinstance(token,str) or not hmac.compare_digest(row['token_hash'],hashlib.sha256(token.encode()).hexdigest()):raise Conflict('Invalid confirmation.')
+    @observed('approval','commit_action')
     def commit_action(self,did,approved,token):
         if approved is not True:raise Conflict('Explicit confirmation required.')
         with closing(self.connect()) as c,c:
@@ -147,6 +156,7 @@ class Store:
             c.execute('INSERT INTO movement VALUES(?,?,?,?,?)',(did,kind,json.dumps(req,sort_keys=True),json.dumps(result),time.time()))
             c.execute("UPDATE action_draft SET status='committed',result=? WHERE id=?",(json.dumps(result),did))
         return result
+    @observed('approval','cancel_action')
     def cancel_action(self,did,token):
         with closing(self.connect()) as c,c:
             c.execute('BEGIN IMMEDIATE');d=c.execute('SELECT * FROM action_draft WHERE id=?',(did,)).fetchone();self._action_auth(d,token)

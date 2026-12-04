@@ -6,6 +6,7 @@ store selected by the authenticated gateway. Model-visible results omit secrets.
 from collections import Counter, defaultdict
 import threading, time, uuid
 from app.core import Conflict, integer
+from app.observability import emit,span
 
 DOMAINS={
  'sales':('Sales','Prepare bills and analyze recent sales. No discounts or returns without supported policy.'),
@@ -22,7 +23,7 @@ class ToolRegistry:
     def __init__(self,store,channel='text',memory=None,max_calls=24,read_only=False,progress=None):
         self.progress=progress;self.store=store; self.channel=channel;self.memory=memory or {};self.max_calls=max_calls;self.read_only=read_only
         self.trace=[];self.draft=None;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
-        self.calls=0;self.model_calls=0;self.agents=[];self.context={};self.functions=self._build()
+        self.calls=0;self.model_calls=0;self.semantic_used=False;self.unconfirmed_suggestions=set();self.agents=[];self.context={};self.functions=self._build()
     def emit(self,event):
         if self.progress:
             try:self.progress(event)
@@ -39,10 +40,13 @@ class ToolRegistry:
             agent,fn=self.functions[key];start=time.perf_counter()
             try:
                 if self.read_only and key.startswith('prepare_'):raise Conflict('Read-only workflow.')
-                result=fn(**args);status='error' if result.get('error') else 'ok'
+                with span('tool.'+key):
+                    result=fn(**args)
+                status='error' if result.get('error') else 'ok'
             except (Conflict,ValueError,TypeError,KeyError,OverflowError,AttributeError) as e:
                 status='error';result={'error':str(e)[:300]}
             self.trace.append({'step':self.calls,'agent':agent,'tool':key,'status':status,'elapsed_ms':round((time.perf_counter()-start)*1000,2)});self.emit(dict(self.trace[-1]))
+            emit('agent_tool',operation=key,channel=self.channel,status=status,elapsed_ms=self.trace[-1]['elapsed_ms'])
             return result
     def _snapshot(self):return self.store.snapshot()
     def _find(self,kind,id):
@@ -58,7 +62,20 @@ class ToolRegistry:
         exact=[x for x in matches if x['name'].casefold()==q]
         selected=exact or matches
         if len(selected)==1:self.context['last_'+('customer_id' if kind=='customers' else 'product_id')]=selected[0]['id']
-        return {'matches':selected[:20],'count':len(selected),'ambiguous':len(selected)!=1}
+        result={'matches':selected[:20],'count':len(selected),'ambiguous':len(selected)!=1}
+        if not selected and kind=='products' and not self.semantic_used and hasattr(self.store,'col'):
+            from hisaab_agent.cloud_services import enabled
+            if enabled('SEMANTIC'):
+                self.semantic_used=True
+                try:
+                    from hisaab_agent.semantic import suggestions
+                    self.store.consume_ai_quota('semantic',20)
+                    result['suggestions']=suggestions(self.store,query,rows)
+                    self.unconfirmed_suggestions.update(p['id'] for p in result['suggestions'])
+                    result['requires_clarification']=True
+                except Exception:
+                    result['suggestions_unavailable']=True
+        return result
     def _replace_draft(self,d):
         if self.draft:
             try:
@@ -95,6 +112,7 @@ class ToolRegistry:
             return {'customer_id':customer_id,'balance':c['balance'],'limit':c['credit_limit'],'requested':q,'headroom':max(0,c['credit_limit']-c['balance']),'allowed':c['balance']+q<=c['credit_limit']}
         def prepare_sale(customer_id:str,items:list[dict],cash_paise:int|None=None)->dict:
             """Create a reviewable sale; items have exact product_id and positive integer quantity in g/ml/unit. Empty customer ID means walk-in; null cash means full cash."""
+            if any(i.get('product_id') in self.unconfirmed_suggestions for i in items):raise Conflict('Ask the owner to confirm the suggested product in a new request.')
             d=self.store.prepare({'customer_id':customer_id or None,'items':items,'cash_paise':cash_paise})
             if customer_id:self.context['last_customer_id']=customer_id
             self.context['last_product_ids']=[x['product_id'] for x in d['preview']['items']][:12]
@@ -106,6 +124,7 @@ class ToolRegistry:
         def prepare_restock(product_id:str,quantity:int)->dict:
             """Create a reviewable received-stock operation in catalogue units, not a supplier order."""
             get_product(product_id)
+            if product_id in self.unconfirmed_suggestions:raise Conflict('Ask the owner to confirm the suggested product in a new request.')
             return self._replace_draft(self.store.prepare_action('restock',product_id,integer(quantity,1)))
         def get_low_stock()->dict:
             """List actual products at or below the reorder threshold, maximum 50."""

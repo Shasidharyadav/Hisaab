@@ -111,3 +111,21 @@ def test_native_websocket_auth_boundary(client,monkeypatch):
     for headers in ({'Authorization':'Bearer a','Origin':'https://evil.example'},{'Authorization':'Bearer invalid'}):
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect('/ws/live',headers=headers): pass
+
+
+def test_diagnostics_owner_scope(client):
+    assert client.get('/api/diagnostics').status_code==401
+    sign_in(client)
+    data=client.get('/api/diagnostics')
+    assert data.status_code==200 and data.json()['scope']=='authenticated_shop'
+def test_new_cloud_endpoints_are_authenticated(client,monkeypatch):
+    monkeypatch.delenv('GOOGLE_CLOUD_PROJECT',raising=False)
+    speech={'data':'abc','language':'auto'}
+    spoken={'text':'Test','language':'en-IN'}
+    token={'token':'test-token-12345678901234567890'}
+    for path,body in [('agent/transcribe',speech),('agent/speak',spoken),('notifications/register',token),('notifications/unregister',token)]:
+        assert client.post('/api/'+path,json=body,headers=ORIGIN).status_code==401
+    sign_in(client)
+    assert client.post('/api/agent/transcribe',json=speech,headers=ORIGIN).status_code==503
+    assert client.post('/api/agent/speak',json=spoken,headers=ORIGIN).status_code==503
+    assert client.post('/api/notifications/register',json=token,headers=ORIGIN).status_code==503

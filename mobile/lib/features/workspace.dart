@@ -7,6 +7,7 @@ import '../core/api.dart';
 import '../core/models.dart';
 import '../core/live.dart';
 import '../core/design.dart';
+import '../core/notifications.dart';
 import '../core/i18n.dart';
 
 class Workspace extends StatefulWidget{
@@ -16,27 +17,30 @@ class Workspace extends StatefulWidget{
 class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  Api get api=>widget.api;
  late final LiveVoice live;
+ late final ShopNotifications notifications;
+ bool notificationsOn=false;
  final email=TextEditingController(),password=TextEditingController(),query=TextEditingController(),instruction=TextEditingController();
  Json? session,summary,draft;
- Json state={},alerts={};
+ Json state={},alerts={},capabilities={};
+ String speechLanguage='en-IN';
  List<Json> workflows=[],conversation=[];
  String voiceStatus='Ready when you are',reply='',error='',briefing='';
  bool initial=true,busy=false,lowOnly=false,dueOnly=false,cloud=false;
  int page=0,generation=0;
  List<Json> get products=>rows(state['products']);
  List<Json> get customers=>rows(state['customers']);
- @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);live=LiveVoice(api,onVoice, (s){if(mounted)setState(()=>voiceStatus=s);});unawaited(restore());}
- @override void dispose(){WidgetsBinding.instance.removeObserver(this);unawaited(live.dispose());for(final c in [email,password,query,instruction]){c.dispose();}super.dispose();}
+ @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);notifications=ShopNotifications(api);live=LiveVoice(api,onVoice, (s){if(mounted)setState(()=>voiceStatus=s);});unawaited(restore());}
+ @override void dispose(){WidgetsBinding.instance.removeObserver(this);unawaited(live.dispose());unawaited(notifications.dispose());for(final c in [email,password,query,instruction]){c.dispose();}super.dispose();}
  @override void didChangeAppLifecycleState(AppLifecycleState s){if(s==AppLifecycleState.paused||s==AppLifecycleState.detached){unawaited(live.close());}}
  Future<void> restore() async {
-  try{if(await api.restore()){session=await api.call('session') as Json;await refresh();}}
+  try{if(await api.restore()){session=await api.call('session') as Json;await refresh();await renewNotifications();}}
   catch(e){session=null;error=e.toString();}
   finally{if(mounted)setState(()=>initial=false);}
  }
  Future<void> refresh() async{
   final g=generation;final list=await Future.wait([api.call('state'),api.call('summary'),api.call('agent/alerts'),api.call('agent/workflows'),api.call('agent/briefing'),api.call('config')]);
   if(!mounted||g!=generation)return;
-  setState((){state=list[0] as Json;summary=list[1] as Json;alerts=list[2] as Json;workflows=rows(list[3]);briefing=(list[4] as Map?)?['reply']?.toString()??'';cloud=(list[5] as Map)['cloud_configured']==true;});
+  setState((){state=list[0] as Json;summary=list[1] as Json;alerts=list[2] as Json;workflows=rows(list[3]);briefing=(list[4] as Map?)?['reply']?.toString()??'';cloud=(list[5] as Map)['cloud_configured']==true;capabilities=Map<String,dynamic>.from((list[5] as Map)['capabilities'] as Map? ?? {});});
  }
  Future<void> run(Future<void> Function() operation) async{
   if(busy)return;setState((){busy=true;error='';});
@@ -45,14 +49,18 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   finally{if(mounted)setState(()=>busy=false);}
  }
  Future<void> signOut() async{
-  generation++;await live.close();await api.logout();
-  if(!mounted)return;setState((){session=null;summary=null;state={};alerts={};workflows=[];conversation=[];draft=null;reply='';briefing='';page=0;password.clear();instruction.clear();query.clear();});
+  generation++;await live.close();try{await notifications.disable();}catch(_){}await api.logout();
+  if(!mounted)return;setState((){session=null;summary=null;state={};alerts={};capabilities={};notificationsOn=false;workflows=[];conversation=[];draft=null;reply='';briefing='';page=0;password.clear();instruction.clear();query.clear();});
  }
+ Future<void> renewNotifications()async{if(capabilities['notifications']!=true||session?['role']!='owner'||!notifications.configured)return;try{await notifications.renew('${session!['shop_id']}:${session!['uid']}');}catch(_){} }
+ Future<void> setNotifications(bool enable)async{await run(()async{if(enable){await notifications.enable('${session!['shop_id']}:${session!['uid']}');}else{await notifications.disable();}if(mounted)setState(()=>notificationsOn=enable);});}
  void go(int index){setState((){page=index;query.clear();});}
  void onVoice(Json message){
   if(!mounted||session==null)return;
   final type=message['type'];
-  if(type=='draft'){final d=message['data'] as Json;unawaited(acceptDraft(d));}
+  if(type=='fallback_ready'){setState((){});}
+  else if(type=='fallback_transcript'){setState(()=>instruction.text=message['text']?.toString()??'');}
+  else if(type=='draft'){final d=message['data'] as Json;unawaited(acceptDraft(d));}
   else if(type=='input_transcription'||type=='output_transcription'){
    final role=type=='input_transcription'?'You':'Hisaab';
    setState((){if(conversation.isNotEmpty&&conversation.last['role']==role){conversation.last['text']='${conversation.last['text']}${message['text']}';}else{conversation.add({'role':role,'text':message['text']});}if(conversation.length>80)conversation.removeAt(0);});
@@ -192,13 +200,29 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  ]);
  Widget voice()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   title('YOUR ASSISTANT','Speak freely.','Speak naturally in your language.'),voiceHero(full:true),
+  if(capabilities['speech']==true)Padding(padding:const EdgeInsets.only(top:8),child:OutlinedButton.icon(onPressed:busy||draft!=null||live.connecting||live.processing||(live.recording&&!live.fallbackRecording)?null:()async{if(live.fallbackRecording){await live.finish();}else{final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Review a voice recording'),content:const Text('Send a short recording to Google Speech-to-Text for transcription. Review the text before sending any business instruction.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Record'))]));if(ok!=true||!mounted)return;await live.startFallback();}if(mounted)setState((){});},icon:Icon(live.fallbackRecording?Icons.stop:Icons.record_voice_over_outlined),label:Text(live.fallbackRecording?'Finish transcript recording':'Record & review transcript'))),
   if(!cloud)const Padding(padding:EdgeInsets.only(top:10),child:LText('Cloud AI is not configured. Manual records remain available.',style:TextStyle(color:muted))),
   const Section('Or type your request'),Row(children:[Expanded(child:TextField(controller:instruction,maxLength:4000,decoration:InputDecoration(hintText:tr('Ask about stock, sales or credit'),counterText:''),onSubmitted:(_)=>send())),const SizedBox(width:8),IconButton.filled(onPressed:busy||draft!=null?null:send,icon:const Icon(Icons.arrow_forward))]),
   Wrap(spacing:6,children:['What is running low?','Who owes me?','Summarize my sales'].map((s)=>ActionChip(label:LText(s),onPressed:()=>instruction.text=tr(s))).toList()),
   const Section('Conversation'),if(conversation.isEmpty)const LText('Ready when you are.',style:TextStyle(color:muted)),
   ...conversation.reversed.take(24).toList().reversed.map((m)=>Align(alignment:m['role']=='You'?Alignment.centerRight:Alignment.centerLeft,child:Container(margin:const EdgeInsets.only(bottom:8),padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:m['role']=='You'?forest:soft,borderRadius:BorderRadius.circular(14)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[LText('${m['role']}',style:TextStyle(fontSize:10,fontWeight:FontWeight.w700,color:m['role']=='You'?accent:muted)),Text('${m['text']}',style:TextStyle(color:m['role']=='You'?Colors.white:ink))])))),
+  if(capabilities['tts']==true&&conversation.any((m)=>m['role']=='Hisaab'))Wrap(spacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[DropdownButton<String>(value:speechLanguage,items:const [DropdownMenuItem(value:'en-IN',child:Text('English')),DropdownMenuItem(value:'te-IN',child:Text('తెలుగు')),DropdownMenuItem(value:'hi-IN',child:Text('हिन्दी'))],onChanged:(v)=>setState(()=>speechLanguage=v!)),OutlinedButton.icon(onPressed:busy||live.recording||live.processing?null:()async{final text=conversation.lastWhere((m)=>m['role']=='Hisaab')['text'].toString();if(text.length>1000){setState(()=>error='Spoken replies are limited to 1000 characters.');return;}await live.speakReply(text,speechLanguage);if(mounted)setState((){});},icon:const Icon(Icons.volume_up_outlined),label:const Text('Read latest reply'))]),
   if(reply.isNotEmpty)Text(reply),Wrap(spacing:4,children:[TextButton(onPressed:()=>form('sale'),child:const LText('Manual sale')),TextButton(onPressed:invoiceMenu,child:const LText('Scan invoice'))])
  ]);
+ Future<void> showDiagnostics()async{
+  await run(()async{
+   final d=await api.call('diagnostics') as Json;if(!mounted||session==null)return;
+   final wf=d['workflows'] as Map;final latency=d['latency'] as Map;final tools=d['tools'] as Map;
+   String ms(dynamic value)=>value is num?'${value.round()} ms':'—';
+   await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(20,0,20,24),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    const Text('Engineering diagnostics',style:TextStyle(fontSize:24,fontWeight:FontWeight.w700)),const SizedBox(height:8),const Text('Recent measured shop samples. Not a service uptime guarantee.'),const SizedBox(height:16),
+    Row(children:[metric('Workflow completion',wf['completion_rate']==null?'—':'${((wf['completion_rate'] as num)*100).toStringAsFixed(1)}%'),metric('Workflows','${wf['samples']}')]),
+    for(final entry in {'typed_and_agent':'ADK','voice_first_audio':'Voice first audio','voice_draft':'Voice draft','speech_fallback':'Speech fallback'}.entries) ListTile(contentPadding:EdgeInsets.zero,title:Text('${entry.value} P95'),subtitle:Text('${latency[entry.key]['samples']} samples'),trailing:Text(ms(latency[entry.key]['p95_ms']))),
+    ListTile(contentPadding:EdgeInsets.zero,title:const Text('Tool errors'),trailing:Text('${tools['errors']} / ${tools['samples']}')),
+    const Text('Actual cost per transaction is unavailable until billing is reconciled.')
+   ]))));
+  });
+ }
  Widget activity()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   title('YOUR SHOP HISTORY','Activity.','Review what changed and why.'),
   Container(width:double.infinity,padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(20)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Row(children:[BrandMark(),SizedBox(width:10),Expanded(child:LText('Business briefing',style:TextStyle(fontWeight:FontWeight.w700,fontSize:18)))]),const SizedBox(height:10),const LText('Review stock, sales and customer credit using your shop records.',style:TextStyle(color:muted)),const SizedBox(height:12),FilledButton.icon(onPressed:busy?null:()=>run(()async{final r=await api.call('agent/briefing',{}) as Json;if(mounted)setState(()=>briefing=r['reply']?.toString()??'');await refresh();}),icon:const Icon(Icons.auto_awesome),label:const LText('Generate briefing'))])),
@@ -224,12 +248,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   if(!api.configured)const LText('Backend not configured. Build with HISAAB_API_URL set to your authorized HTTPS service.',style:TextStyle(color:Colors.red)),
   const SizedBox(height:12),TextField(controller:email,keyboardType:TextInputType.emailAddress,autofillHints:const [AutofillHints.email],decoration:InputDecoration(labelText:tr('Email'))),const SizedBox(height:12),TextField(controller:password,obscureText:true,autofillHints:const [AutofillHints.password],decoration:InputDecoration(labelText:tr('Password'))),const SizedBox(height:12),
   if(error.isNotEmpty)LText(error,style:const TextStyle(color:Colors.red)),
-  SizedBox(width:double.infinity,child:FilledButton(onPressed:busy||!api.configured?null:()=>run(()async{session=await api.login(email.text.trim(),password.text);password.clear();await refresh();}),child:LText(busy?'Signing in…':'Sign in')))
+  SizedBox(width:double.infinity,child:FilledButton(onPressed:busy||!api.configured?null:()=>run(()async{session=await api.login(email.text.trim(),password.text);password.clear();await refresh();await renewNotifications();}),child:LText(busy?'Signing in…':'Sign in')))
  ]))))));
  @override Widget build(BuildContext context){
   if(initial)return const Scaffold(body:Center(child:CircularProgressIndicator()));
   if(session==null)return loginScreen();
-  return Scaffold(appBar:AppBar(title:const Row(children:[BrandMark(),SizedBox(width:8),LText('hisaab.',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800,letterSpacing:-1.7))]),actions:[IconButton(tooltip:tr('Refresh'),onPressed:busy?null:()=>run(refresh),icon:const Icon(Icons.refresh)),PopupMenuButton<String>(onSelected:(v){if(v=='language'){unawaited(openLanguagePicker(context));}else if(v=='logout'&&!busy){unawaited(signOut());}else if(v=='memory'){unawaited(run(()async{await api.call('agent/context/clear',{});}));}},itemBuilder:(_)=>const [PopupMenuItem(value:'language',child:LText('Language')),PopupMenuItem(value:'memory',child:LText('Clear remembered context')),PopupMenuItem(value:'logout',child:LText('Sign out'))])]),
+  return Scaffold(appBar:AppBar(title:const Row(children:[BrandMark(),SizedBox(width:8),LText('hisaab.',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800,letterSpacing:-1.7))]),actions:[IconButton(tooltip:tr('Refresh'),onPressed:busy?null:()=>run(refresh),icon:const Icon(Icons.refresh)),PopupMenuButton<String>(onSelected:(v){if(v=='notify_on'&&!busy){unawaited(setNotifications(true));}else if(v=='notify_off'&&!busy){unawaited(setNotifications(false));}else if(v=='diagnostics'&&!busy){unawaited(showDiagnostics());}else if(v=='language'){unawaited(openLanguagePicker(context));}else if(v=='logout'&&!busy){unawaited(signOut());}else if(v=='memory'){unawaited(run(()async{await api.call('agent/context/clear',{});}));}},itemBuilder:(_)=>[if(capabilities['notifications']==true&&notifications.configured&&session?['role']=='owner')PopupMenuItem(value:'notify_on',child:Text(notificationsOn?'Refresh briefing notifications':'Enable briefing notifications')),if(notifications.configured)const PopupMenuItem(value:'notify_off',child:Text('Disable briefing notifications')),if(session?['role']=='owner')const PopupMenuItem(value:'diagnostics',child:Text('Engineering diagnostics')),const PopupMenuItem(value:'language',child:LText('Language')),const PopupMenuItem(value:'memory',child:LText('Clear remembered context')),const PopupMenuItem(value:'logout',child:LText('Sign out'))])]),
    body:SafeArea(child:RefreshIndicator(onRefresh:()=>run(refresh),child:ListView(key:PageStorageKey(page),padding:const EdgeInsets.fromLTRB(20,10,20,24),children:[if(machineTranslated)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Google machine translation · Check amounts and English approval labels.',style:TextStyle(fontSize:11,color:muted))),if(busy)const LinearProgressIndicator(minHeight:2),if(draft!=null)draftPanel(),if(error.isNotEmpty)Padding(padding:const EdgeInsets.only(bottom:8),child:LText(error,style:const TextStyle(color:Colors.red))),[home,stock,voice,credit,activity][page](),]))),
    bottomNavigationBar:SignatureNav(index:page,onSelect:go));
  }

@@ -57,6 +57,6 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build --build-arg INSTALL_MANAGED_RUNTIME=1 -t hisaab-ci .
       - run: |
-          docker run --rm --entrypoint python hisaab-ci -c "import firebase_admin; from google.cloud import firestore; import google.adk; import google.genai"
+          docker run --rm --entrypoint python hisaab-ci -c "import firebase_admin; from google.cloud import firestore; import google.adk; import google.genai; from google.cloud import speech_v2, texttospeech, documentai, vision, tasks_v2; from opentelemetry.exporter.cloud_trace import CloudTraceSpanExporter"
       - run: |
           docker run --rm --network none --entrypoint python -e HISAAB_MODE=local -e HISAAB_DB=/tmp/hisaab-ci.sqlite3 -v "$PWD/tests:/app/tests:ro" hisaab-ci -m pytest -q -p no:cacheprovider tests/test_adk_schema.py

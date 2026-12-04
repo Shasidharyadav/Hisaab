@@ -1,3 +1,4 @@
+from app.observability import observed
 """Optional Gemini Enterprise Agent Runtime planner adapter.
 
 Only an instruction and bounded remembered references are sent. All business
@@ -30,6 +31,7 @@ async def remote_plan(resource,prompt):
         if sum(map(len,chunks))>16000:raise Conflict('Managed plan too large.')
     return parse_plan(''.join(chunks))
 
+@observed('provider','managed_agent')
 async def run_managed(store,text,channel,read_only=False,progress=None):
     memory=await asyncio.to_thread(store.load_agent_context)
     registry=ToolRegistry(store,channel,memory,read_only=read_only,progress=progress)

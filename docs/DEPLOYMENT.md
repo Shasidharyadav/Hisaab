@@ -24,3 +24,5 @@ Default Cloud Run uses the nine-specialist coordinator. For optional managed pla
 
 ## Optional Google Cloud Translation
 Follow [LOCALIZATION.md](LOCALIZATION.md) to discover, budget, generate and publish shared UI language packs with a dedicated publisher identity. Set HISAAB_TRANSLATION_PACKS=1 after publishing. No Translate API secrets are needed on devices; the read-only runtime endpoints never generate paid translations.
+## Optional Google Cloud capabilities
+See [GOOGLE_CLOUD_CAPABILITIES.md](GOOGLE_CLOUD_CAPABILITIES.md) for per-service opt-in, provider prerequisites, cost controls, operator scripts, FCM native build configuration and isolated evaluation. All new providers are disabled by default.

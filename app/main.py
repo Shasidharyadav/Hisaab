@@ -10,6 +10,7 @@ from pydantic import BaseModel, StrictInt, StrictBool, Field, ConfigDict
 from starlette.concurrency import run_in_threadpool
 from app.core import Store, Conflict
 from app.security import Security, COOKIE, SESSION_SECONDS
+from app.observability import ObservabilityMiddleware,configure,shutdown,emit,shop_diagnostics
 BASE=Path(__file__).resolve().parents[1]
 log=logging.getLogger('hisaab')
 security=Security()
@@ -31,8 +32,8 @@ def mobile_bearer(request):
 
 @app.middleware('http')
 async def perimeter(request:Request,call_next):
-    rid=str(uuid.uuid4())
-    limit=3*1024*1024 if request.url.path in ('/api/agent/document','/api/mobile/voice') else 65536
+    rid=getattr(request.state,'request_id',None) or str(uuid.uuid4())
+    limit=3*1024*1024 if request.url.path in ('/api/agent/document','/api/mobile/voice','/api/agent/transcribe') else 65536
     native_login=request.url.path=='/api/mobile/login' and not request.headers.get('origin') and not request.cookies.get(COOKIE)
     if request.method not in ('GET','HEAD','OPTIONS') and security.production and not (security.origin_ok(request.headers.get('origin')) or mobile_bearer(request) or native_login):
         return JSONResponse({'detail':'Invalid origin'},status_code=403)
@@ -49,7 +50,7 @@ async def perimeter(request:Request,call_next):
         request._body=bytes(data)
     try: response=await call_next(request)
     except Exception:
-        log.exception('request failed id=%s route=%s',rid,request.url.path)
+        emit('provider',operation='gateway',status='error')
         response=JSONResponse({'detail':'Request failed','request_id':rid},status_code=500)
     response.headers['X-Request-ID']=rid
     response.headers['X-Content-Type-Options']='nosniff'
@@ -101,6 +102,14 @@ class Document(Input):
     data:str=Field(max_length=2800000)
 class Audio(Input):
     data:str=Field(max_length=2800000)
+class Speech(Input):
+    data:str=Field(max_length=1300000)
+    language:str=Field(default='auto',max_length=32)
+class SpokenReply(Input):
+    text:str=Field(min_length=1,max_length=1000)
+    language:str=Field(default='en-IN',max_length=16)
+class NotificationDevice(Input):
+    token:str=Field(min_length=20,max_length=4096)
 class Login(Input):
     email:str=Field(min_length=3,max_length=254)
     password:str=Field(min_length=1,max_length=128)
@@ -124,7 +133,7 @@ def service_worker(): return FileResponse(BASE/'static/sw.js',media_type='applic
 @app.get('/healthz')
 def health(): return {'status':'ok'}
 @app.get('/api/config')
-def config(): return {'cloud_configured':bool(os.getenv('GOOGLE_CLOUD_PROJECT')),'local_only':not security.production,'authentication_required':security.production}
+def config(): return {'cloud_configured':bool(os.getenv('GOOGLE_CLOUD_PROJECT')),'local_only':not security.production,'authentication_required':security.production,'capabilities':capabilities()}
 @app.get('/api/localization/languages')
 def localization_languages():
     from app.translations import cached_public,version
@@ -175,6 +184,57 @@ async def mobile_voice(req:Audio,store=Depends(store_for)):
     except Exception:raise HTTPException(502,'Voice transcription failed.')
     return {'transcript':transcript,'status':'review_transcript'}
 
+@app.get('/api/capabilities')
+def capabilities():
+    from hisaab_agent.cloud_services import enabled
+    return {k.lower():enabled(k) for k in ('SPEECH','TTS','DOCUMENT_AI','VISION','SEMANTIC','NOTIFICATIONS')}
+
+@app.post('/api/agent/transcribe')
+async def speech_fallback(req:Speech,store=Depends(store_for)):
+    import time
+    from hisaab_agent.cloud_services import enabled,pcm16,recognize,measured
+    if not enabled('SPEECH'):raise HTTPException(503,'Speech fallback is not configured.')
+    raw=call(pcm16,req.data)
+    if security.production:await run_in_threadpool(call,store.consume_ai_quota,'speech',min(security.text_limit,30))
+    start=time.perf_counter()
+    try:
+        result=await run_in_threadpool(recognize,raw,req.language)
+    except Conflict as e:raise HTTPException(409,str(e))
+    except Exception:
+        await run_in_threadpool(measured,store,'chirp3',start,'failed')
+        raise HTTPException(502,'Speech transcription failed.')
+    await run_in_threadpool(measured,store,'chirp3',start,'ok')
+    return result
+
+@app.post('/api/agent/speak')
+async def spoken_reply(req:SpokenReply,store=Depends(store_for)):
+    import base64,time
+    from hisaab_agent.cloud_services import enabled,speak,measured
+    if not enabled('TTS'):raise HTTPException(503,'Speech synthesis is not configured.')
+    if len(req.text.encode('utf-8'))>4500:raise HTTPException(400,'Shorten the text.')
+    if security.production:await run_in_threadpool(call,store.consume_ai_quota,'tts',min(security.text_limit,30))
+    start=time.perf_counter()
+    try:audio=await run_in_threadpool(speak,req.text,req.language)
+    except Conflict as e:raise HTTPException(409,str(e))
+    except Exception:
+        await run_in_threadpool(measured,store,'cloud_tts',start,'failed')
+        raise HTTPException(502,'Speech synthesis failed.')
+    await run_in_threadpool(measured,store,'cloud_tts',start,'ok')
+    return {'mime':'audio/mpeg','data':base64.b64encode(audio).decode()}
+
+@app.post('/api/notifications/register')
+def register_device(req:NotificationDevice,p=Depends(principal)):
+    from app.notifications import register
+    from hisaab_agent.cloud_services import enabled
+    if not security.production or not enabled('NOTIFICATIONS'):raise HTTPException(503,'Notifications are not configured.')
+    return call(register,security.store_for(p),p,req.token)
+
+@app.post('/api/notifications/unregister')
+def unregister_device(req:NotificationDevice,p=Depends(principal)):
+    from app.notifications import unregister
+    if not security.production:raise HTTPException(503,'Notifications are not configured.')
+    return call(unregister,security.store_for(p),p,req.token)
+
 @app.post('/api/logout')
 def logout():
     response=JSONResponse({'authenticated':False})
@@ -184,6 +244,11 @@ def logout():
 def state(store=Depends(store_for)): return store.snapshot()
 @app.get('/api/summary')
 def summary(store=Depends(store_for)): return store.summary()
+@app.get('/api/diagnostics')
+def diagnostics(p=Depends(principal)):
+    if security.production and p.role!='owner':raise HTTPException(403,'Owner access required.')
+    store=security.store_for(p) if security.production else local_store
+    return shop_diagnostics(store.telemetry(),store.workflows())
 @app.get('/api/telemetry')
 def telemetry(store=Depends(store_for)): return store.telemetry()
 @app.post('/api/products')
@@ -273,3 +338,13 @@ async def live(ws:WebSocket):
     except asyncio.TimeoutError:
         try: await ws.close(code=1000)
         except Exception: pass
+
+@app.on_event('startup')
+def start_observability():
+    configure();emit('startup')
+
+@app.on_event('shutdown')
+def stop_observability():
+    emit('shutdown');shutdown()
+
+app.add_middleware(ObservabilityMiddleware)
