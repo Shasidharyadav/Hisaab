@@ -159,3 +159,27 @@ def test_mobile_business_flow(server,tmp_path):
         page.locator('#uiLanguage').select_option('en')
         assert not errors, errors
         browser.close()
+
+def test_downloadable_language_pack(server):
+    import json
+    from pathlib import Path
+    arb=json.loads((Path(__file__).resolve().parents[1]/'mobile/lib/l10n/app_en.arb').read_text(encoding='utf-8'))
+    source=[v for k,v in arb.items() if not k.startswith('@')]
+    pack={'version':'a'*64,'code':'fr','name':'French','machine_translated':True,'messages':{v:'FR '+v for v in source}}
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        page=browser.new_page(viewport={'width':390,'height':844})
+        page.route('**/api/localization/languages',lambda route:route.fulfill(json={'version':'a'*64,'languages':[{'code':'fr','name':'French','machine_translated':True}]}))
+        page.route('**/api/localization/packs/fr',lambda route:route.fulfill(json=pack))
+        page.goto(server)
+        expect(page.locator('#uiLanguage option[value=fr]')).to_have_count(1)
+        page.locator('#uiLanguage').select_option('fr')
+        expect(page.locator('#page-home')).to_contain_text('FR New sale')
+        expect(page.locator('#translationWarning')).to_be_visible()
+        page.unroute('**/api/localization/packs/fr')
+        page.reload()
+        expect(page.locator('#uiLanguage')).to_have_value('fr')
+        expect(page.locator('#page-home')).to_contain_text('FR New sale')
+        page.locator('#uiLanguage').select_option('en')
+        expect(page.locator('#translationWarning')).not_to_be_visible()
+        browser.close()

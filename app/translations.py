@@ -4,6 +4,9 @@ import json
 import re
 from pathlib import Path
 from functools import lru_cache
+from threading import Lock
+from time import monotonic
+from collections import OrderedDict
 
 ROOT=Path(__file__).resolve().parents[1]
 CODE=re.compile(r'^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$',re.ASCII)
@@ -77,3 +80,21 @@ def translate_pack(client,parent,code,name,glossary=None):
         messages.update(zip(batch,(row.translated_text for row in rows),strict=True))
     if not valid_messages(messages):raise ValueError('Invalid translated pack')
     return {'version':version(),'code':code,'name':name[:120],'messages':messages,'machine_translated':True}
+
+# Short process cache avoids repeatedly reading public packs from Firestore.
+# Only version-matched, validated public content is cached. No credentials or shop data.
+_cache=OrderedDict()
+_lock=Lock()
+def cached_public(db,code=None):
+    key=(id(db),version(),code)
+    with _lock:
+        now=monotonic()
+        entry=_cache.get(key)
+        if entry and entry[0]>now:
+            _cache.move_to_end(key)
+            return entry[1]
+        value=list_packs(db) if code is None else read_pack(db,code)
+        _cache[key]=(now+(120 if value is not None else 30),value)
+        _cache.move_to_end(key)
+        while len(_cache)>256:_cache.popitem(last=False)
+        return value

@@ -127,21 +127,21 @@ def health(): return {'status':'ok'}
 def config(): return {'cloud_configured':bool(os.getenv('GOOGLE_CLOUD_PROJECT')),'local_only':not security.production,'authentication_required':security.production}
 @app.get('/api/localization/languages')
 def localization_languages():
-    from app.translations import list_packs,version
+    from app.translations import cached_public,version
     # Public before sign-in, read-only. Disabled by default.
     if not security.production or os.getenv('HISAAB_TRANSLATION_PACKS')!='1':
         return {'version':version(),'languages':[]}
-    try:return {'version':version(),'languages':list_packs(security.db)}
+    try:return {'version':version(),'languages':cached_public(security.db)}
     except Exception:
         log.warning('Language pack index unavailable')
         return {'version':version(),'languages':[]}
 
 @app.get('/api/localization/packs/{code}')
 def localization_pack(code:str):
-    from app.translations import read_pack,valid_code
+    from app.translations import cached_public,valid_code
     if not valid_code(code) or not security.production or os.getenv('HISAAB_TRANSLATION_PACKS')!='1':
         raise HTTPException(404,'Language pack unavailable')
-    try:p=read_pack(security.db,code)
+    try:p=cached_public(security.db,code)
     except Exception:raise HTTPException(503,'Language pack unavailable')
     if p is None:raise HTTPException(404,'Language pack unavailable')
     return p

@@ -25,3 +25,31 @@ def test_pack_validation_and_invalid_targets():
     assert not valid_messages({'arbitrary':'text'})
     assert not valid_messages(dict.fromkeys(source(),''))
     with pytest.raises(ValueError):translate_pack(Client(),'projects/test/locations/global','../x','Bad')
+
+def test_public_discovery_is_disabled_by_default(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    monkeypatch.delenv('HISAAB_TRANSLATION_PACKS',raising=False)
+    c=TestClient(main.app)
+    assert c.get('/api/localization/languages').json()['languages']==[]
+    assert c.get('/api/localization/packs/fr').status_code==404
+
+def test_public_routes_only_read_published_packs(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main,translations
+    monkeypatch.setenv('HISAAB_TRANSLATION_PACKS','1')
+    db=object()
+    monkeypatch.setattr(main,'security',N(production=True,origin='https://hisaab.example',db=db))
+    pack=translate_pack(Client(),'projects/test/locations/global','fr','French')
+    calls=[]
+    def public(actual,code=None):
+        assert actual is db
+        calls.append(code)
+        return [{'code':'fr','name':'French','machine_translated':True}] if code is None else pack if code=='fr' else None
+    monkeypatch.setattr(translations,'cached_public',public)
+    c=TestClient(main.app)
+    assert c.get('/api/localization/languages').json()['languages'][0]['code']=='fr'
+    assert c.get('/api/localization/packs/fr').json()==pack
+    assert c.get('/api/localization/packs/zz').status_code==404
+    assert c.get('/api/localization/packs/INVALID!').status_code==404
+    assert calls==[None,'fr','zz']
