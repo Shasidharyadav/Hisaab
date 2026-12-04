@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictInt, StrictBool, Field, ConfigDict
 from starlette.concurrency import run_in_threadpool
-from app.core import Store, Conflict
+from app.core import Store, Conflict, TransactionBusy
 from app.security import Security, COOKIE, SESSION_SECONDS, local_request_allowed
 from app.auth_guard import LoginLimit
 from app.observability import ObservabilityMiddleware,configure,shutdown,emit,shop_diagnostics
@@ -132,6 +132,8 @@ def owner_store(p=Depends(principal)):
 def call(fn,*args):
     try: return fn(*args)
     except Conflict as e: raise HTTPException(409,str(e))
+    except TransactionBusy as exc:
+        raise HTTPException(503, 'Records are busy. Check the outcome before retrying.') from exc
 
 @app.get('/')
 def home(): return FileResponse(BASE/'static/index.html')

@@ -1,8 +1,9 @@
 from app.observability import observed
 """Tenant-scoped Firestore implementation. All financial mutations use transactions."""
 import datetime as dt, hashlib, hmac, json, secrets, time, uuid
+from google.api_core.exceptions import Aborted
 from google.cloud import firestore
-from app.core import Conflict, integer, name, preview, action_preview, record_id as uid, versioned_preview
+from app.core import Conflict, TransactionBusy, integer, name, preview, action_preview, record_id as uid, versioned_preview
 
 ZERO={'sale_count':0,'total_sales':0,'cash_sales':0,'credit_sales':0,'repayments':0,'outstanding':0,'product_count':0,'customer_count':0}
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
@@ -17,7 +18,16 @@ class FirestoreStore:
     def col(self,kind): return self.shop.collection(kind)
     def ref(self,kind,id): return self.col(kind).document(uid(id))
     def totals(self): return self.col('meta').document('totals')
-    def tx(self,fn): return firestore.transactional(fn)(self.db.transaction(max_attempts=5))
+    def tx(self, fn):
+        try:
+            return firestore.transactional(fn)(self.db.transaction(max_attempts=5))
+        except Aborted as exc:
+            raise TransactionBusy() from exc
+        except ValueError as exc:
+            # The Firestore SDK wraps exhausted commit attempts in a ValueError.
+            if isinstance(exc.__cause__, Aborted):
+                raise TransactionBusy() from exc
+            raise
     def read(self,kind,id,tx=None): return get(self.ref(kind,id),tx)
     def _preview(self, tx, calculate, *args):
         def read(kind, entity_id):

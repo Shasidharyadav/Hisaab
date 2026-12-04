@@ -71,7 +71,7 @@ Production authenticates the cookie and origin, consumes a shop quota and limits
 
 ## Errors
 
-400 invalid command/local login attempt; 401 missing/invalid session; 403 invalid production origin; 409 business conflict (credit, stale state, invalid token, quota); 413 oversized body; 422 typed validation; 502 ADK failure; 503 missing cloud configuration; 500 unexpected failure with request ID when available. WebSocket policy violations close with code 1008 before accepting. Never retry a financial operation by inventing a fresh transaction ID.
+400 invalid command/local login attempt; 401 missing/invalid session; 403 invalid production origin; 409 business conflict (credit, stale state, invalid token, quota); 413 oversized body; 422 typed validation; 502 ADK failure; 503 unavailable cloud configuration or temporary database contention; 500 unexpected failure with request ID when available. WebSocket policy violations close with code 1008 before accepting. If a response is interrupted, check the transaction history and use the same draft ID and confirmation token for an explicit retry. The server returns the existing receipt if the original commit succeeded and returns a conflict if the draft is stale. A 503 contention response does not trigger another server-side transaction after the SDK’s transaction attempts are exhausted.
 
 ## Agent Core V2 endpoints
 - POST /api/actions/{id}/commit and /cancel: same confirmation contract for movement drafts.

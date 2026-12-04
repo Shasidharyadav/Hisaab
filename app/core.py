@@ -4,6 +4,12 @@ import json, sqlite3, uuid, time, secrets, hmac, hashlib
 from contextlib import closing
 
 class Conflict(ValueError): pass
+
+
+class TransactionBusy(RuntimeError):
+    """The database rejected a transaction after contention."""
+
+
 def integer(value, minimum=0):
     if type(value) is not int or not minimum <= value <= 10**12:
         raise Conflict('Invalid integer value.')
