@@ -83,7 +83,8 @@ async def bridge(ws,store):
             done,pending=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
             for t in done: t.result()
     except Exception:
-        try: await ws.send_json({'type':'error','text':'Live connection failed. Check Cloud project, model entitlement and ADC.'}); await ws.close()
+        emit('provider',operation='gemini_live_failure',status='error',channel='voice')
+        try: await ws.send_json({'type':'error','text':'Live connection failed. Check Cloud project, model entitlement and ADC.'}); await ws.close(code=1011)
         except Exception: pass
     finally:
         for task in tasks: task.cancel()

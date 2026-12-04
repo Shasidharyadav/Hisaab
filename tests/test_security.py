@@ -111,3 +111,10 @@ def test_native_websocket_auth_boundary(client,monkeypatch):
     for headers in ({'Authorization':'Bearer a','Origin':'https://evil.example'},{'Authorization':'Bearer invalid'}):
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect('/ws/live',headers=headers): pass
+
+
+def test_diagnostics_owner_scope(client):
+    assert client.get('/api/diagnostics').status_code==401
+    sign_in(client)
+    data=client.get('/api/diagnostics')
+    assert data.status_code==200 and data.json()['scope']=='authenticated_shop'
