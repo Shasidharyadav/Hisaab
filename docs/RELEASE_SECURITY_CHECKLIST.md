@@ -34,3 +34,7 @@ With separate owner and operator test users and a second isolated shop, verify:
 - Record the release SHA, date, test identity aliases, observed results, evidence links and unresolved findings; never include passwords, tokens, real records or raw private audio.
 
 Status: these are acceptance procedures, not evidence of cloud provisioning, backup restoration, penetration testing or performance certification.
+
+## Base image selection (2026-12-04)
+
+The previous OSV image audit reported 93 findings on unpatched Python slim, 63 after available Debian and pip updates (zero critical, zero fixes available at that scan), and 197 on a Distroless Python 3.13 candidate (four critical, 14 fixable). These are historical scanner findings, not unique CVE counts or proof of exploitability. The Distroless candidate was rejected. The release candidate returns to Python 3.12 slim-trixie, upgrades Debian packages during each fresh build, installs pinned ADK/GenAI dependencies into an isolated venv, removes pip and bundled installer wheels from runtime, and preserves the non-root localhost demo. The new image must be rescanned; do not infer its counts from prior scans. Keep the full scan as a blocking release check; do not suppress unfixed CVEs. Review remaining findings individually with upstream advisories and documented mitigation before authorizing a production release.

@@ -43,4 +43,11 @@ jobs:
       - name: Scan actual built image
         run: |
           docker save hisaab-audit > "$RUNNER_TEMP/hisaab-image.tar"
-          docker run --rm -v "$RUNNER_TEMP/hisaab-image.tar:/image.tar:ro" ghcr.io/google/osv-scanner:v2.7.1 scan image --archive /image.tar
+          set -o pipefail
+          docker run --rm -v "$RUNNER_TEMP/hisaab-image.tar:/image.tar:ro" ghcr.io/google/osv-scanner:v2.7.1 scan image --archive /image.tar 2>&1 | tee "$RUNNER_TEMP/hisaab-image-audit.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: container-security-report
+          path: ${{ runner.temp }}/hisaab-image-audit.txt
+          if-no-files-found: warn
