@@ -169,3 +169,84 @@ def test_local_demo_blocks_rebinding_and_cross_origin(monkeypatch,tmp_path):
     body={'name':'Test','unit':'unit','price':100,'stock':1,'threshold':0}
     assert c.post('/api/products',json=body,headers={'Origin':'http://evil.example'}).status_code==403
     assert c.post('/api/products',json=body,headers={'Origin':'http://localhost:8080'}).status_code==200
+
+
+def test_direct_local_startup_guards_http_and_websocket(monkeypatch,tmp_path):
+    from starlette.websockets import WebSocketDisconnect
+    from app.security import Security
+
+    monkeypatch.setenv('HISAAB_MODE','local')
+    monkeypatch.delenv('HISAAB_LOCAL_ORIGIN',raising=False)
+    monkeypatch.delenv('GOOGLE_CLOUD_PROJECT',raising=False)
+    monkeypatch.setattr(main,'security',Security())
+    monkeypatch.setattr(main,'local_store',Store(tmp_path/'direct-local.sqlite3'))
+    local=TestClient(main.app,base_url='http://127.0.0.1:8765')
+    allowed={'Origin':'http://127.0.0.1:8765'}
+    body={'name':'Test','unit':'unit','price':100,'stock':1,'threshold':0}
+    assert local.get('/api/state',headers={'Host':'outside.example'}).status_code==403
+    assert local.post('/api/products',json=body,headers={'Origin':'http://localhost:8765'}).status_code==403
+    assert local.post('/api/products',json=body,headers={'Sec-Fetch-Site':'cross-site'}).status_code==403
+    for invalid in ({'Host':'outside.example',**allowed},{'Origin':'http://localhost:8765'}):
+        with pytest.raises(WebSocketDisconnect):
+            with local.websocket_connect('ws://127.0.0.1:8765/ws/live',headers=invalid):
+                pass
+    with local.websocket_connect('ws://127.0.0.1:8765/ws/live',headers=allowed) as ws:
+        assert ws.receive_json()['type']=='error'  # Origin accepted, cloud unconfigured.
+    assert local.get('/api/state').json()['products']==[]
+    assert local.post('/api/products',json=body,headers=allowed).status_code==200
+
+
+@pytest.mark.parametrize('resource, method', [('drafts', 'commit'), ('actions', 'commit_action')])
+def test_lost_commit_response_replays_same_receipt(client, monkeypatch, resource, method):
+    sign_in(client)
+    store = main.security.shops['a']
+    product = store.add_product('Replay fixture', 'unit', 100, 3, 0)
+    if resource == 'drafts':
+        draft = store.prepare({'items': [{'product_id': product['id'], 'quantity': 1}]})
+        expected_stock = 2
+    else:
+        draft = store.prepare_action('restock', product['id'], 1)
+        expected_stock = 4
+    path = f"/api/{resource}/{draft['draft_id']}/commit"
+    approval = {'approved': True, 'confirmation_token': draft['confirmation_token']}
+    commit = getattr(store, method)
+    recorded = []
+
+    def commit_with_lost_response(*args):
+        receipt = commit(*args)
+        recorded.append(receipt)
+        if len(recorded) == 1:
+            raise RuntimeError('Injected failure after commit')
+        return receipt
+
+    monkeypatch.setattr(store, method, commit_with_lost_response)
+    assert client.post(path, headers=ORIGIN, json=approval).status_code == 500
+    retry = client.post(path, headers=ORIGIN, json=approval)
+    assert retry.status_code == 200
+    assert retry.json() == recorded[0]
+    assert len(recorded) == 2
+    snapshot = store.snapshot()
+    assert snapshot['products'][0]['stock'] == expected_stock
+    assert len(snapshot['sales']) + len(snapshot['movements']) == 1
+
+
+def test_financial_contention_returns_503_without_retry_or_detail_leak(client, monkeypatch):
+    from app.core import TransactionBusy
+
+    sign_in(client)
+    store = main.security.shops['a']
+    attempts = []
+
+    def busy(*args):
+        attempts.append(args)
+        raise TransactionBusy('internal provider details')
+
+    monkeypatch.setattr(store, 'commit', busy)
+    response = client.post(
+        '/api/drafts/example/commit', headers=ORIGIN,
+        json={'approved': True, 'confirmation_token': 'example'},
+    )
+    assert response.status_code == 503
+    assert response.json() == {'detail': 'Records are busy. Check the outcome before retrying.'}
+    assert len(attempts) == 1
+    assert store.snapshot()['sales'] == []

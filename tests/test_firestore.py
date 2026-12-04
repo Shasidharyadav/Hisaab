@@ -90,3 +90,35 @@ def test_distributed_login_quota_and_token_revocation(monkeypatch):
     assert one.revoked('test-session')
     assert not one.revoked('another-session')
     assert not any('test-session' in s.id for s in db.collection('revoked_sessions').stream())
+
+
+@pytest.mark.parametrize('wrapped', [False, True])
+def test_contention_is_translated_without_an_extra_transaction(shop, monkeypatch, wrapped):
+    from google.api_core.exceptions import Aborted
+    from app.core import TransactionBusy
+
+    calls = []
+
+    def transactional(_callback):
+        def run(transaction):
+            calls.append(transaction)
+            try:
+                raise Aborted('Synthetic contention')
+            except Aborted as exc:
+                if wrapped:
+                    raise ValueError('Synthetic SDK retry exhaustion') from exc
+                raise
+        return run
+
+    monkeypatch.setattr(firestore, 'transactional', transactional)
+    with pytest.raises(TransactionBusy):
+        shop.tx(lambda _transaction: None)
+    assert len(calls) == 1
+
+
+def test_unrelated_transaction_value_error_is_preserved(shop):
+    def invalid(_transaction):
+        raise ValueError('Unrelated application error')
+
+    with pytest.raises(ValueError, match='Unrelated application error'):
+        shop.tx(invalid)

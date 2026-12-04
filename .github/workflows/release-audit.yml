@@ -2,7 +2,8 @@ name: Release audit
 on:
   pull_request:
     branches: [develop, main]
-    paths: ['.github/workflows/release-audit.yml','mobile/pubspec.yaml','mobile/pubspec.lock','Dockerfile','.dockerignore','.github/dependabot.yml','requirements*.txt']
+  push:
+    branches: [develop, main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -81,7 +82,8 @@ jobs:
         run: |
           test -s "$RUNNER_TEMP/hisaab-image.tar"
           docker run --rm -v "$RUNNER_TEMP/hisaab-image.tar:/image.tar:ro" "$SCANNER" \
-            scan image --archive --all-vulns --format json /image.tar > "$RUNNER_TEMP/image-audit.json" 2> "$RUNNER_TEMP/image-audit.log"
+            scan image --archive --all-vulns --all-packages --format json /image.tar > "$RUNNER_TEMP/image-audit.json" 2> "$RUNNER_TEMP/image-audit.log"
+          jq -e '([.results[] | select(.source.type == "os") | .packages[]] | length > 0) and ([.results[] | .packages[] | select(.package.ecosystem == "PyPI")] | length > 0)' "$RUNNER_TEMP/image-audit.json" >/dev/null
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

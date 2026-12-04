@@ -156,3 +156,7 @@ time in repeated runs if it affects the release pipeline.
 [Alpine release support](https://alpinelinux.org/releases/)
 [Alpine libnsl](https://pkgs.alpinelinux.org/package/v3.24/community/x86_64/libnsl)
 [Python lifecycle](https://devguide.python.org/versions/)
+
+## Alpine follow-up
+
+Use the pinned Python 3.12 Alpine base selected after all three amd64 comparison variants passed full OSV scans and runtime smoke checks (run 47376551467). Earlier Debian scan results are historical. The actual candidate builds are audited separately for each variant with complete package inventories and CycloneDX SBOMs. A failed scan or empty OS/Python inventory blocks acceptance. The manual comparison workflow retains the rejected Debian comparator and does not suppress findings. ARM64 and live provider acceptance remain unverified; the pinned base is not a complete dependency lock. No production deployment is authorized by a green scan alone.

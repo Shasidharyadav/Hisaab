@@ -1,8 +1,5 @@
 name: Base image comparison
 on:
-  pull_request:
-    branches: [develop]
-    paths: ['.github/workflows/base-image-comparison.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,11 +27,11 @@ jobs:
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/comparison"
           recipe=Dockerfile
-          if [[ "$BASE_FAMILY" == alpine ]]; then
-            recipe="$RUNNER_TEMP/Alpine.Dockerfile"
+          if [[ "$BASE_FAMILY" == trixie ]]; then
+            recipe="$RUNNER_TEMP/Trixie.Dockerfile"
             {
-              printf '%s\n' 'FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS patched'
-              printf '%s\n' 'RUN apk upgrade --no-cache'
+              printf '%s\n' 'FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS patched'
+              printf '%s\n' 'RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*'
               sed -n '/^FROM patched AS build$/,$p' Dockerfile
             } > "$recipe"
             grep -qx 'FROM patched AS build' "$recipe"

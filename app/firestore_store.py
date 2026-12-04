@@ -1,13 +1,11 @@
 from app.observability import observed
 """Tenant-scoped Firestore implementation. All financial mutations use transactions."""
 import datetime as dt, hashlib, hmac, json, secrets, time, uuid
+from google.api_core.exceptions import Aborted
 from google.cloud import firestore
-from app.core import Conflict, integer, name, preview, action_preview
+from app.core import Conflict, TransactionBusy, integer, name, preview, action_preview, record_id as uid, versioned_preview
 
 ZERO={'sale_count':0,'total_sales':0,'cash_sales':0,'credit_sales':0,'repayments':0,'outstanding':0,'product_count':0,'customer_count':0}
-def uid(value):
-    try: return str(uuid.UUID(value))
-    except (ValueError,TypeError,AttributeError): raise Conflict('Invalid record ID.')
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
 def now(): return dt.datetime.now(dt.timezone.utc)
 def get(ref,tx=None):
@@ -20,8 +18,23 @@ class FirestoreStore:
     def col(self,kind): return self.shop.collection(kind)
     def ref(self,kind,id): return self.col(kind).document(uid(id))
     def totals(self): return self.col('meta').document('totals')
-    def tx(self,fn): return firestore.transactional(fn)(self.db.transaction(max_attempts=5))
+    def tx(self, fn):
+        try:
+            return firestore.transactional(fn)(self.db.transaction(max_attempts=5))
+        except Aborted as exc:
+            raise TransactionBusy() from exc
+        except ValueError as exc:
+            # The Firestore SDK wraps exhausted commit attempts in a ValueError.
+            if isinstance(exc.__cause__, Aborted):
+                raise TransactionBusy() from exc
+            raise
     def read(self,kind,id,tx=None): return get(self.ref(kind,id),tx)
+    def _preview(self, tx, calculate, *args):
+        def read(kind, entity_id):
+            snapshot = self.ref(kind, entity_id).get(transaction=tx)
+            return snapshot.to_dict(), snapshot.update_time
+
+        return versioned_preview(read, calculate, *args)
     def add_product(self,n,unit,price,stock,threshold):
         n=name(n)
         if unit not in ('g','ml','unit'): raise Conflict('Invalid stock unit.')
@@ -56,8 +69,8 @@ class FirestoreStore:
     def prepare(self,req):
         did=str(uuid.uuid4());token=secrets.token_urlsafe(32);start=time.perf_counter()
         def work(tx):
-            p=preview(lambda kind,id:self.read(kind,id,tx),req)
-            tx.create(self.ref('drafts',did),{'request':req,'preview':p,'actor':self.actor,'token_hash':digest(token),'expires':now()+dt.timedelta(minutes=10),'delete_at':now()+dt.timedelta(days=1),'status':'pending'})
+            p, versions = self._preview(tx, preview, req)
+            tx.create(self.ref('drafts',did),{'request':req,'preview':p,'versions':versions,'actor':self.actor,'token_hash':digest(token),'expires':now()+dt.timedelta(minutes=10),'delete_at':now()+dt.timedelta(days=1),'status':'pending'})
             return p
         p=self.tx(work)
         return {'draft_id':did,'confirmation_token':token,'preview':p,'prepare_ms':round((time.perf_counter()-start)*1000,2)}
@@ -74,8 +87,8 @@ class FirestoreStore:
                 return old_sale['payload']
             self._authorized(d,token)
             if d['status']!='pending' or d['expires']<now(): raise Conflict('Draft expired or discarded.')
-            p=preview(lambda kind,id:self.read(kind,id,tx),d['request'])
-            if p!=d['preview']: raise Conflict('Business state changed; prepare again.')
+            p, versions = self._preview(tx, preview, d['request'])
+            if versions != d.get('versions') or p!=d['preview']: raise Conflict('Business state changed; prepare again.')
             if p['issues']: raise Conflict('; '.join(p['issues']))
             totals=get(self.totals(),tx) or ZERO.copy()
             for k,v in [('sale_count',1),('total_sales',p['total']),('cash_sales',p['cash']),('credit_sales',p['credit']),('outstanding',p['credit'])]: totals[k]=integer(totals[k]+v)
@@ -85,7 +98,7 @@ class FirestoreStore:
                 if item['remaining']<=item['threshold']:
                     event={'event_id':draft_id+':'+item['product_id'],'type':'reorder_draft','product_id':item['product_id'],'product':item['name'],'remaining':item['remaining'],'suggested_quantity':max(item['threshold']*2-item['remaining'],1),'status':'awaiting_owner_review'}
                     tx.create(self.col('outbox').document(digest(event['event_id'])),{'payload':event,'created':firestore.SERVER_TIMESTAMP});events.append(event)
-            if p['customer_id']: tx.update(self.ref('customers',p['customer_id']),{'balance':p['new_balance']})
+            if p['credit'] and p['customer_id']: tx.update(self.ref('customers',p['customer_id']),{'balance':p['new_balance']})
             result={'transaction_id':draft_id,'status':'committed','sale':p,'events':events,'execution_ms':round((time.perf_counter()-start)*1000,2)}
             tx.create(sr,{'payload':result,'actor':self.actor,'token_hash':d['token_hash'],'created':firestore.SERVER_TIMESTAMP})
             tx.update(dr,{'status':'committed'});tx.set(self.totals(),totals)
@@ -142,8 +155,8 @@ class FirestoreStore:
     def prepare_action(self,kind,entity_id,amount):
         did=str(uuid.uuid4());token=secrets.token_urlsafe(32);req={'kind':kind,'entity_id':uid(entity_id),'amount':integer(amount,1)}
         def work(tx):
-            p=action_preview(lambda k,id:self.read(k,id,tx),**req)
-            tx.create(self.ref('action_drafts',did),{'request':req,'preview':p,'actor':self.actor,'token_hash':digest(token),'expires':now()+dt.timedelta(minutes=10),'delete_at':now()+dt.timedelta(days=1),'status':'pending'})
+            p, versions = self._preview(tx, action_preview, req['kind'], req['entity_id'], req['amount'])
+            tx.create(self.ref('action_drafts',did),{'request':req,'preview':p,'versions':versions,'actor':self.actor,'token_hash':digest(token),'expires':now()+dt.timedelta(minutes=10),'delete_at':now()+dt.timedelta(days=1),'status':'pending'})
             return p
         p=self.tx(work)
         return {'kind':'movement','draft_id':did,'confirmation_token':token,'preview':p}
@@ -158,8 +171,8 @@ class FirestoreStore:
                 self._authorized(m,token);return m['payload']
             self._authorized(d,token)
             if d['status']!='pending' or d['expires']<now():raise Conflict('Draft expired or discarded.')
-            req=d['request'];p=action_preview(lambda k,id:self.read(k,id,tx),**req)
-            if p!=d['preview'] or not p['can_confirm']:raise Conflict('State changed or invalid; prepare again.')
+            req=d['request'];p, versions = self._preview(tx, action_preview, req['kind'], req['entity_id'], req['amount'])
+            if versions != d.get('versions') or p!=d['preview'] or not p['can_confirm']:raise Conflict('State changed or invalid; prepare again.')
             totals=get(self.totals(),tx) or ZERO.copy()
             kind=req['kind'];entity=req['entity_id'];amount=req['amount']
             if kind=='repayment':
