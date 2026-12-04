@@ -52,6 +52,13 @@ def test_mobile_business_flow(server,tmp_path):
         product.locator('[name=threshold]').fill('1000')
         product.locator('button.primary').click()
         expect(page.locator('#products')).to_contain_text('QA rice')
+        page.locator('[data-stock-filter=low]').click()
+        expect(page.locator('#products')).not_to_contain_text('QA rice')
+        page.locator('[data-stock-filter=all]').click()
+        expect(page.locator('#products')).to_contain_text('QA rice')
+        page.get_by_role('button',name='Receive stock for QA rice').click()
+        expect(page.locator('#sheet-restock')).to_be_visible()
+        page.locator('#sheet-restock [data-close=restock]').click()
         page.locator('[data-nav=credit]').click()
         page.locator('#page-credit [data-sheet=customer]').click()
         customer=page.locator('#customer')
@@ -64,6 +71,7 @@ def test_mobile_business_flow(server,tmp_path):
         page.locator('#saleCustomer').select_option(label='QA buyer')
         page.locator('#items select').first.select_option(label='QA rice')
         page.locator('#items input').first.fill('2000')
+        expect(page.locator('#saleEstimate')).to_contain_text('₹120')
         page.locator('#cash').fill('100')
         page.locator('#sale button.primary').click()
         expect(page.locator('#draft')).to_contain_text('₹120')
@@ -108,6 +116,9 @@ def test_mobile_business_flow(server,tmp_path):
         expect(page.locator('#metrics')).to_contain_text('₹120')
         assert page.request.get(server+'/manifest.webmanifest').ok
         assert page.request.get(server+'/assets/icon-192.png').ok
+        page.locator('[data-prompt]').first.click()
+        expect(page.locator('#instruction')).to_have_value('What stock is running low?')
+        page.locator('[data-nav=home]').click()
         assert page.locator('.nav-item svg').count()==5
         assert 'undefined' not in page.locator('.bottom-nav').inner_text()
         assert not errors, errors

@@ -17,3 +17,6 @@ Ordinary screens use familiar shop language. Provider configuration details and 
 
 ## Verification
 Browser CI checks real product/customer creation, sale review/discard/commit, receipt, repayment draft/commit, persistence and layout at 320, 390, 430 and 1024 px. Screenshot artifacts use a 390x844 viewport, not stitched full-page captures with misplaced fixed navigation. Fixtures are isolated QA records. Real microphone, provider progress, PWA installation and device accessibility need cloud/physical-device testing.
+
+## Signature refinement
+Compact asymmetrical voice instrument with editorial serif headings, functional prompt suggestions (prefill only; user sends), an above-the-fold text composer, current business signal counts, actionable stock and credit rows, filters and credit-limit meters. Sales show a clearly labelled estimated total; server remains authoritative. Receipts provide an explicit copy-reference action. All data remains actual; no invented chart, sales trend or AI progress. No changes to financial authority or storage.
