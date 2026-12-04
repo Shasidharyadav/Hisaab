@@ -97,3 +97,13 @@ def test_image_boundary():
     with pytest.raises(Conflict):decode_image('abc','image/jpeg')
     with pytest.raises(Conflict):decode_image(base64.b64encode(b'invalid').decode(),'image/png')
     with pytest.raises(Conflict):decode_image(base64.b64encode(b'%PDF').decode(),'application/pdf')
+
+def test_progress_only_observed_metadata(data):
+    s,p,c=data;events=[];r=ToolRegistry(s,progress=events.append)
+    r.reserve_model_call('inventory_agent')
+    r.invoke('prepare_restock',{'product_id':p['id'],'quantity':12})
+    assert events[0]=={'agent':'inventory_agent','status':'running'}
+    assert events[1]['tool']=='prepare_restock' and events[1]['status']=='ok'
+    assert set(events[1])=={'step','agent','tool','status','elapsed_ms'}
+    assert r.draft['confirmation_token'] not in json.dumps(events)
+    assert s.snapshot()['products'][0]['stock']==5000

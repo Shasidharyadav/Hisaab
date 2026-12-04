@@ -61,6 +61,7 @@ Agent Core V2 connects Gemini Live to the same ADK coordinator used for text. Ni
 | [Developer setup](docs/DEVELOPER_GUIDE.md) | Local, cloud-enabled development, tests, troubleshooting |
 | [Database](docs/DATA_MODEL.md) | SQLite/Firestore schemas, consistency, isolation, retention |
 | [API & audio protocol](docs/API.md) | API routes, units, authorization, errors, WebSocket events |
+| [Design system](docs/DESIGN_SYSTEM.md) | Voice-first product design and mobile interaction rules |
 | [Mobile experience](docs/MOBILE.md) | Screens, onboarding, installation, offline behavior |
 | [Security](docs/SECURITY.md) | Threat model, implemented controls, release gaps |
 | [Deployment](docs/DEPLOYMENT.md) | Cloud provisioning, runtime configuration, release gate |

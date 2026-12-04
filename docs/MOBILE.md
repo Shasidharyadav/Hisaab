@@ -29,3 +29,6 @@ The app shell is cached; API responses containing customer data are not cached. 
 Mobile Chromium browser flow passed CI on PR #3. Native Android/iOS installation, real phone microphone/audio, accessibility audit, bad-network replay, session expiry and reconnect need acceptance testing. Production sign-in and Firestore code exist; actual Firebase provider login and real project testing are pending.
 
 V2 adds movement draft approval, invoice image review, proactive signals, latest briefing, agent tool timeline and explicit memory clearing. See AGENT_CORE_V2.md.
+
+## Premium interaction redesign
+See [Design system](DESIGN_SYSTEM.md). Home is voice-first; stock and customer entry, manual sale, invoice review and transaction approval use focused bottom sheets. All movement approvals in the mobile UI now use expiring drafts, and receipts render only after the actual commit. Voice and typed workflows stream safe observed progress; technical details live behind a disclosure.

@@ -76,3 +76,7 @@ def test_agent_routes_auth(client):
     assert client.get('/api/agent/workflows').json()==[]
     assert client.get('/api/agent/context').json()=={}
     assert client.get('/api/agent/alerts').json()['near_credit_limit']==[]
+
+def test_review_and_stream_require_session(client):
+    assert client.post('/api/actions',json={'kind':'restock','entity_id':'x','amount':1},headers=ORIGIN).status_code==401
+    assert client.post('/api/agent/command/stream',json={'text':'test'},headers=ORIGIN).status_code==401

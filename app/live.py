@@ -11,7 +11,7 @@ async def bridge(ws,store):
         from google import genai
         from google.genai import types
         client=genai.Client(vertexai=True,project=os.environ['GOOGLE_CLOUD_PROJECT'],location=os.getenv('GOOGLE_CLOUD_LOCATION','us-central1'))
-        from hisaab_agent.agent import run_command
+        from hisaab_agent.progress import workflow_events
         config={'response_modalities':['AUDIO'],'input_audio_transcription':{},'output_audio_transcription':{},
             'system_instruction':'You are Hisaab. Delegate every business request to run_business_workflow with the complete instruction and relevant conversation context. Never invent shop data. Read returned facts or draft summary in the user’s language. Ask for clarification. Only the owner commits in the app.',
             'tools':[{'function_declarations':[{'name':'run_business_workflow','description':'Invoke the same ADK orchestrator as typed commands. Returns facts or a reviewable draft; never commits.','parameters':{'type':'OBJECT','properties':{'instruction':{'type':'STRING'}},'required':['instruction']}}]}]}
@@ -43,7 +43,12 @@ async def bridge(ws,store):
                                         if not isinstance(instruction,str) or not 1<=len(instruction.strip())<=4000:raise Conflict('Clarify instruction.')
                                         if workflow_count>=4:raise Conflict('Workflow budget reached; start a new session.')
                                         workflow_count+=1
-                                        outcome=await asyncio.wait_for(run_command(store,instruction,channel='voice'),timeout=60)
+                                        outcome=None
+                                        async for event in workflow_events(store,instruction,channel='voice'):
+                                            if event['type']=='progress':await ws.send_json({'type':'workflow_progress','data':event['data']})
+                                            elif event['type']=='result':outcome=event['data']
+                                            elif event['type']=='error':raise Conflict(event['message'])
+                                        if outcome is None:raise Conflict('Workflow ended without a result.')
                                         draft=outcome['draft'];result={'reply':outcome['reply'],'workflow_id':outcome['workflow']['workflow_id']}
                                         if outcome.get('observations'):
                                             serialized=json.dumps(outcome['observations'],ensure_ascii=False)
