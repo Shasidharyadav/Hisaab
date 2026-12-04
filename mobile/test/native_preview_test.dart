@@ -83,7 +83,7 @@ void main(){
     for(final name in ['Stock','Speak','Credit','Activity','Home']){
       await tester.tap(find.text(name).last);
       await tester.pumpAndSettle();
-      expect(tester.takeException(),isNull);
+      expect(tester.takeException(),isNull,reason:'320px layout on $name');
     }
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
