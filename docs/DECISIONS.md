@@ -20,3 +20,21 @@ These are design rationales for the current implementation, not claims that a co
 ## Change process
 
 For a change to architecture, record context, alternatives, selected decision, consequences, rollback and acceptance evidence in this file. Do not describe roadmap proposals as shipped features.
+
+## Draft freshness follows the observed entity version
+
+A sale or movement draft stores the versions of reviewed stock and customer records
+alongside the calculated preview. Commit checks these versions inside the same
+transaction as the financial writes. This rejects a draft even when later
+transactions restore the original stock or balance. Firestore uses the document
+update timestamp from the transactional read. SQLite uses stock and balance
+triggers and additive metadata tables, preserving the existing financial tables and
+receipts. Canonical UUIDs are grouped before quantity and price calculation so
+equivalent input spellings refer to one product.
+
+At rollout, pending drafts created by the previous implementation require a new
+review. Committed receipts remain replayable. Drain older application revisions
+before accepting approvals so requests consistently apply the new freshness
+check. Rollback to code before this change restores the previous approval
+behavior. SQLite revision metadata for expired drafts follows the existing draft
+retention gap.

@@ -4,6 +4,12 @@ import json, sqlite3, uuid, time, secrets, hmac, hashlib
 from contextlib import closing
 
 class Conflict(ValueError): pass
+
+
+class TransactionBusy(RuntimeError):
+    """The database rejected a transaction after contention."""
+
+
 def integer(value, minimum=0):
     if type(value) is not int or not minimum <= value <= 10**12:
         raise Conflict('Invalid integer value.')
@@ -12,6 +18,23 @@ def name(value):
     value=value.strip()
     if not value or len(value)>120: raise Conflict('Name must contain 1–120 characters.')
     return value
+def record_id(value):
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, TypeError, AttributeError):
+        raise Conflict('Invalid record ID.') from None
+
+def versioned_preview(read, calculate, *args):
+    versions = {}
+
+    def tracked_read(kind, entity_id):
+        row, version = read(kind, entity_id)
+        if row is not None:
+            versions[f'{kind}:{entity_id}'] = version
+        return row
+
+    return calculate(tracked_read, *args), versions
+
 class Store:
     def __init__(self,path):
         self.path=str(path)
@@ -26,7 +49,19 @@ class Store:
             CREATE TABLE IF NOT EXISTS action_draft(id TEXT PRIMARY KEY, request TEXT NOT NULL, preview TEXT NOT NULL, token_hash TEXT NOT NULL, expires REAL NOT NULL, status TEXT NOT NULL, result TEXT);
             CREATE TABLE IF NOT EXISTS agent_context(id TEXT PRIMARY KEY, payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS workflow(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);
-            CREATE TABLE IF NOT EXISTS briefing(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);''')
+            CREATE TABLE IF NOT EXISTS briefing(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS entity_revision(kind TEXT NOT NULL, entity_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(kind,entity_id));
+            CREATE TABLE IF NOT EXISTS draft_versions(id TEXT PRIMARY KEY, versions TEXT NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS product_stock_revision AFTER UPDATE OF stock ON product WHEN NEW.stock != OLD.stock
+            BEGIN
+                INSERT INTO entity_revision VALUES('products', NEW.id, 1)
+                ON CONFLICT(kind,entity_id) DO UPDATE SET revision=revision+1;
+            END;
+            CREATE TRIGGER IF NOT EXISTS customer_balance_revision AFTER UPDATE OF balance ON customer WHEN NEW.balance != OLD.balance
+            BEGIN
+                INSERT INTO entity_revision VALUES('customers', NEW.id, 1)
+                ON CONFLICT(kind,entity_id) DO UPDATE SET revision=revision+1;
+            END;''')
             c.commit()
     def connect(self):
         c=sqlite3.connect(self.path,timeout=10); c.row_factory=sqlite3.Row; return c
@@ -58,15 +93,31 @@ class Store:
             sales=[json.loads(x[0])['sale'] for x in c.execute('SELECT payload FROM sale')]
             paid=sum(json.loads(x[0])['amount'] for x in c.execute("SELECT payload FROM movement WHERE kind='repayment'"))
             return {'sale_count':len(sales),'total_sales':sum(x['total'] for x in sales),'cash_sales':sum(x['cash'] for x in sales),'credit_sales':sum(x['credit'] for x in sales),'repayments':paid,'outstanding':c.execute('SELECT COALESCE(SUM(balance),0) FROM customer').fetchone()[0],'low_stock':[dict(x) for x in c.execute('SELECT * FROM product WHERE stock<=threshold')]}
-    def _preview(self,c,req):
-        return preview(lambda kind,id: c.execute('SELECT * FROM '+('customer' if kind=='customers' else 'product')+' WHERE id=?',(id,)).fetchone(),req)
+    def _preview(self, c, calculate, *args):
+        def read(kind, entity_id):
+            table = 'customer' if kind == 'customers' else 'product'
+            row = c.execute(f'SELECT * FROM {table} WHERE id=?', (entity_id,)).fetchone()
+            version = c.execute(
+                'SELECT revision FROM entity_revision WHERE kind=? AND entity_id=?', (kind, entity_id)
+            ).fetchone()
+            return row, version['revision'] if version else 0
+
+        return versioned_preview(read, calculate, *args)
+    def _matches_versions(self, c, draft_id, versions):
+        row = c.execute('SELECT versions FROM draft_versions WHERE id=?', (draft_id,)).fetchone()
+        return row is not None and json.loads(row['versions']) == versions
+
     @observed('database','prepare')
     def prepare(self,req):
         start=time.perf_counter()
         with closing(self.connect()) as c,c:
-            c.execute('BEGIN IMMEDIATE'); preview=self._preview(c,req); did=str(uuid.uuid4()); token=secrets.token_urlsafe(32)
-            c.execute('INSERT INTO draft VALUES(?,?,?,NULL,?,?)',(did,json.dumps(req),json.dumps(preview),token,time.time()+600))
-        return {'draft_id':did,'confirmation_token':token,'preview':preview,'prepare_ms':round((time.perf_counter()-start)*1000,2)}
+            c.execute('BEGIN IMMEDIATE')
+            proposed, versions = self._preview(c, preview, req)
+            did=str(uuid.uuid4()); token=secrets.token_urlsafe(32)
+            c.execute('INSERT INTO draft VALUES(?,?,?,NULL,?,?)',
+                      (did,json.dumps(req),json.dumps(proposed),token,time.time()+600))
+            c.execute('INSERT INTO draft_versions VALUES(?,?)', (did, json.dumps(versions)))
+        return {'draft_id':did,'confirmation_token':token,'preview':proposed,'prepare_ms':round((time.perf_counter()-start)*1000,2)}
     @observed('approval','commit')
     def commit(self,draft_id,approved,token):
         if approved is not True: raise Conflict('Explicit confirmation required.')
@@ -74,14 +125,14 @@ class Store:
         with closing(self.connect()) as c,c:
             c.execute('BEGIN IMMEDIATE')
             d=c.execute('SELECT * FROM draft WHERE id=?',(draft_id,)).fetchone()
-            if not d or not isinstance(token,str) or not hmac.compare_digest(token,d['token']): raise Conflict('Invalid confirmation.')
+            if not d or not isinstance(token,str) or not hmac.compare_digest(token.encode(),d['token'].encode()): raise Conflict('Invalid confirmation.')
             if d['result']: return json.loads(d['result'])
             if d['expires']<time.time(): raise Conflict('Draft expired; prepare again.')
-            old=json.loads(d['preview']); current=self._preview(c,json.loads(d['request']))
-            if current!=old: raise Conflict('Business state changed; prepare and confirm a new draft.')
+            current, versions = self._preview(c, preview, json.loads(d['request']))
+            if not self._matches_versions(c, draft_id, versions) or current != json.loads(d['preview']): raise Conflict('Business state changed; prepare and confirm a new draft.')
             if current['issues']: raise Conflict('; '.join(current['issues']))
             for p in current['items']: c.execute('UPDATE product SET stock=? WHERE id=?',(p['remaining'],p['product_id']))
-            if current['customer_id']: c.execute('UPDATE customer SET balance=? WHERE id=?',(current['new_balance'],current['customer_id']))
+            if current['credit'] and current['customer_id']: c.execute('UPDATE customer SET balance=? WHERE id=?',(current['new_balance'],current['customer_id']))
             events=[]
             for p in current['items']:
                 if p['remaining']<=p['threshold']:
@@ -89,15 +140,17 @@ class Store:
                     c.execute('INSERT INTO outbox VALUES(?,?)',(event['event_id'],json.dumps(event))); events.append(event)
             result={'transaction_id':draft_id,'status':'committed','sale':current,'events':events,'execution_ms':round((time.perf_counter()-start)*1000,2)}
             c.execute('INSERT INTO sale VALUES(?,?,?)',(draft_id,json.dumps(result),time.time())); c.execute('UPDATE draft SET result=? WHERE id=?',(json.dumps(result),draft_id))
+            c.execute('DELETE FROM draft_versions WHERE id=?', (draft_id,))
         return result
     @observed('approval','cancel')
     def cancel(self,draft_id,token):
         with closing(self.connect()) as c,c:
             c.execute('BEGIN IMMEDIATE')
             d=c.execute('SELECT * FROM draft WHERE id=?',(draft_id,)).fetchone()
-            if not d or not isinstance(token,str) or not hmac.compare_digest(token,d['token']): raise Conflict('Invalid draft confirmation.')
+            if not d or not isinstance(token,str) or not hmac.compare_digest(token.encode(),d['token'].encode()): raise Conflict('Invalid draft confirmation.')
             if d['result']: raise Conflict('Already committed.')
             c.execute('DELETE FROM draft WHERE id=?',(draft_id,))
+            c.execute('DELETE FROM draft_versions WHERE id=?', (draft_id,))
         return {'status':'cancelled'}
     @observed('approval','movement')
     def movement(self,kind,entity_id,amount,request_id,approved):
@@ -134,8 +187,12 @@ class Store:
         token=secrets.token_urlsafe(32);did=str(uuid.uuid4())
         with closing(self.connect()) as c,c:
             c.execute('BEGIN IMMEDIATE')
-            p=action_preview(lambda k,id:c.execute('SELECT * FROM '+('customer' if k=='customers' else 'product')+' WHERE id=?',(id,)).fetchone(),kind,entity_id,amount)
-            c.execute('INSERT INTO action_draft VALUES(?,?,?,?,?,?,NULL)',(did,json.dumps({'kind':kind,'entity_id':entity_id,'amount':amount}),json.dumps(p),hashlib.sha256(token.encode()).hexdigest(),time.time()+600,'pending'))
+            p, versions = self._preview(c, action_preview, kind, entity_id, amount)
+            request = {'kind':kind,'entity_id':p['entity_id'],'amount':amount}
+            c.execute('INSERT INTO action_draft VALUES(?,?,?,?,?,?,NULL)',
+                      (did,json.dumps(request),json.dumps(p),hashlib.sha256(token.encode()).hexdigest(),
+                       time.time()+600,'pending'))
+            c.execute('INSERT INTO draft_versions VALUES(?,?)', (did, json.dumps(versions)))
         return {'kind':'movement','draft_id':did,'confirmation_token':token,'preview':p}
     def _action_auth(self,row,token):
         if not row or not isinstance(token,str) or not hmac.compare_digest(row['token_hash'],hashlib.sha256(token.encode()).hexdigest()):raise Conflict('Invalid confirmation.')
@@ -147,14 +204,15 @@ class Store:
             if d['result']:return json.loads(d['result'])
             if d['status']!='pending' or d['expires']<time.time():raise Conflict('Draft expired or discarded.')
             req=json.loads(d['request']);old=json.loads(d['preview'])
-            p=action_preview(lambda k,id:c.execute('SELECT * FROM '+('customer' if k=='customers' else 'product')+' WHERE id=?',(id,)).fetchone(),**req)
-            if p!=old or not p['can_confirm']:raise Conflict('State changed or invalid; prepare again.')
+            p, versions = self._preview(c, action_preview, req['kind'], req['entity_id'], req['amount'])
+            if not self._matches_versions(c, did, versions) or p!=old or not p['can_confirm']:raise Conflict('State changed or invalid; prepare again.')
             kind=req['kind'];entity=req['entity_id']
             if kind=='repayment':c.execute('UPDATE customer SET balance=? WHERE id=?',(p['new_value'],entity))
             else:c.execute('UPDATE product SET stock=? WHERE id=?',(p['new_value'],entity))
             result={'id':did,'kind':kind,'entity_id':entity,'amount':req['amount'],'new_value':p['new_value'],'status':'committed'}
             c.execute('INSERT INTO movement VALUES(?,?,?,?,?)',(did,kind,json.dumps(req,sort_keys=True),json.dumps(result),time.time()))
             c.execute("UPDATE action_draft SET status='committed',result=? WHERE id=?",(json.dumps(result),did))
+            c.execute('DELETE FROM draft_versions WHERE id=?', (did,))
         return result
     @observed('approval','cancel_action')
     def cancel_action(self,did,token):
@@ -162,6 +220,7 @@ class Store:
             c.execute('BEGIN IMMEDIATE');d=c.execute('SELECT * FROM action_draft WHERE id=?',(did,)).fetchone();self._action_auth(d,token)
             if d['status']=='committed':raise Conflict('Already committed.')
             c.execute("UPDATE action_draft SET status='cancelled' WHERE id=?",(did,))
+            c.execute('DELETE FROM draft_versions WHERE id=?', (did,))
         return {'status':'cancelled'}
     def load_agent_context(self):
         with closing(self.connect()) as c:
@@ -186,6 +245,7 @@ class Store:
 def action_preview(read,kind,entity_id,amount):
     amount=integer(amount,1)
     if kind not in ('repayment','restock'):raise Conflict('Unsupported operation.')
+    entity_id=record_id(entity_id)
     row=read('customers' if kind=='repayment' else 'products',entity_id)
     if not row:raise Conflict('Unknown record.')
     before=row['balance'] if kind=='repayment' else row['stock']
@@ -196,13 +256,13 @@ def action_preview(read,kind,entity_id,amount):
     return {'kind':kind,'entity_id':entity_id,'name':row['name'],'unit':'paise' if kind=='repayment' else row['unit'],'amount':amount,'prior_value':before,'new_value':after,'issues':issues,'can_confirm':not issues}
 
 def preview(read,req):
-    cid=req.get('customer_id')
+    cid=record_id(req['customer_id']) if req.get('customer_id') else None
     customer=read('customers',cid) if cid else None
     if cid and not customer: raise Conflict('Unknown customer: clarify first.')
     quantities={}
     if not isinstance(req.get('items'),list) or not 1<=len(req['items'])<=100: raise Conflict('Choose 1–100 line items.')
     for item in req['items']:
-        q=integer(item['quantity'],1); pid=item['product_id']
+        q=integer(item['quantity'],1); pid=record_id(item['product_id'])
         quantities[pid]=integer(quantities.get(pid,0)+q,1)
     if not quantities or len(quantities)>100: raise Conflict('Choose 1–100 products.')
     rows=[]; total=0; issues=[]

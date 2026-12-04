@@ -30,7 +30,7 @@ def test_public_discovery_is_disabled_by_default(monkeypatch):
     from fastapi.testclient import TestClient
     from app import main
     monkeypatch.delenv('HISAAB_TRANSLATION_PACKS',raising=False)
-    c=TestClient(main.app)
+    c=TestClient(main.app, base_url="http://localhost")
     assert c.get('/api/localization/languages').json()['languages']==[]
     assert c.get('/api/localization/packs/fr').status_code==404
 
@@ -47,7 +47,7 @@ def test_public_routes_only_read_published_packs(monkeypatch):
         calls.append(code)
         return [{'code':'fr','name':'French','machine_translated':True}] if code is None else pack if code=='fr' else None
     monkeypatch.setattr(translations,'cached_public',public)
-    c=TestClient(main.app)
+    c=TestClient(main.app, base_url="http://localhost")
     assert c.get('/api/localization/languages').json()['languages'][0]['code']=='fr'
     assert c.get('/api/localization/packs/fr').json()==pack
     assert c.get('/api/localization/packs/zz').status_code==404
