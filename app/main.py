@@ -10,6 +10,7 @@ from pydantic import BaseModel, StrictInt, StrictBool, Field, ConfigDict
 from starlette.concurrency import run_in_threadpool
 from app.core import Store, Conflict
 from app.security import Security, COOKIE, SESSION_SECONDS
+from app.observability import ObservabilityMiddleware,configure,shutdown,emit,shop_diagnostics
 BASE=Path(__file__).resolve().parents[1]
 log=logging.getLogger('hisaab')
 security=Security()
@@ -31,7 +32,7 @@ def mobile_bearer(request):
 
 @app.middleware('http')
 async def perimeter(request:Request,call_next):
-    rid=str(uuid.uuid4())
+    rid=getattr(request.state,'request_id',None) or str(uuid.uuid4())
     limit=3*1024*1024 if request.url.path in ('/api/agent/document','/api/mobile/voice') else 65536
     native_login=request.url.path=='/api/mobile/login' and not request.headers.get('origin') and not request.cookies.get(COOKIE)
     if request.method not in ('GET','HEAD','OPTIONS') and security.production and not (security.origin_ok(request.headers.get('origin')) or mobile_bearer(request) or native_login):
@@ -49,7 +50,7 @@ async def perimeter(request:Request,call_next):
         request._body=bytes(data)
     try: response=await call_next(request)
     except Exception:
-        log.exception('request failed id=%s route=%s',rid,request.url.path)
+        emit('provider',operation='gateway',status='error')
         response=JSONResponse({'detail':'Request failed','request_id':rid},status_code=500)
     response.headers['X-Request-ID']=rid
     response.headers['X-Content-Type-Options']='nosniff'
@@ -184,6 +185,11 @@ def logout():
 def state(store=Depends(store_for)): return store.snapshot()
 @app.get('/api/summary')
 def summary(store=Depends(store_for)): return store.summary()
+@app.get('/api/diagnostics')
+def diagnostics(p=Depends(principal)):
+    if security.production and p.role!='owner':raise HTTPException(403,'Owner access required.')
+    store=security.store_for(p) if security.production else local_store
+    return shop_diagnostics(store.telemetry(),store.workflows())
 @app.get('/api/telemetry')
 def telemetry(store=Depends(store_for)): return store.telemetry()
 @app.post('/api/products')
@@ -273,3 +279,13 @@ async def live(ws:WebSocket):
     except asyncio.TimeoutError:
         try: await ws.close(code=1000)
         except Exception: pass
+
+@app.on_event('startup')
+def start_observability():
+    configure();emit('startup')
+
+@app.on_event('shutdown')
+def stop_observability():
+    emit('shutdown');shutdown()
+
+app.add_middleware(ObservabilityMiddleware)

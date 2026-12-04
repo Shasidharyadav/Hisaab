@@ -6,6 +6,7 @@ store selected by the authenticated gateway. Model-visible results omit secrets.
 from collections import Counter, defaultdict
 import threading, time, uuid
 from app.core import Conflict, integer
+from app.observability import emit,span
 
 DOMAINS={
  'sales':('Sales','Prepare bills and analyze recent sales. No discounts or returns without supported policy.'),
@@ -39,10 +40,13 @@ class ToolRegistry:
             agent,fn=self.functions[key];start=time.perf_counter()
             try:
                 if self.read_only and key.startswith('prepare_'):raise Conflict('Read-only workflow.')
-                result=fn(**args);status='error' if result.get('error') else 'ok'
+                with span('tool.'+key):
+                    result=fn(**args)
+                status='error' if result.get('error') else 'ok'
             except (Conflict,ValueError,TypeError,KeyError,OverflowError,AttributeError) as e:
                 status='error';result={'error':str(e)[:300]}
             self.trace.append({'step':self.calls,'agent':agent,'tool':key,'status':status,'elapsed_ms':round((time.perf_counter()-start)*1000,2)});self.emit(dict(self.trace[-1]))
+            emit('agent_tool',operation=key,channel=self.channel,status=status,elapsed_ms=self.trace[-1]['elapsed_ms'])
             return result
     def _snapshot(self):return self.store.snapshot()
     def _find(self,kind,id):

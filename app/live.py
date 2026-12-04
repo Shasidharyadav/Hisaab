@@ -4,6 +4,8 @@ No financial commit tool is available to the model.
 import asyncio,os,json,time
 from starlette.concurrency import run_in_threadpool
 from app.core import Conflict
+from app.observability import observed,emit,model_usage
+@observed('provider','gemini_live_session')
 async def bridge(ws,store):
     await ws.accept()
     tasks=[]
@@ -76,7 +78,7 @@ async def bridge(ws,store):
                                 metric={'kind':'gemini_live_turn','model':os.environ['GEMINI_LIVE_MODEL'],'server_end_to_first_audio_ms':first_audio,'server_end_to_draft_ms':first_draft,'session_input_audio_seconds':sent_bytes/32000,'session_elapsed_ms':round((time.perf_counter()-started)*1000,2)}
                                 usage=getattr(message,'usage_metadata',None)
                                 if usage: metric['provider_usage']=usage.model_dump(mode='json',exclude_none=True)
-                                await run_in_threadpool(store.record_telemetry,metric); await ws.send_json({'type':'turn_complete','metric':metric})
+                                emit('provider',operation='gemini_live_turn',channel='voice',first_audio_ms=first_audio,first_draft_ms=first_draft,audio_seconds=sent_bytes/32000,**model_usage([usage.model_dump(mode='json',exclude_none=True)] if usage else []));await run_in_threadpool(store.record_telemetry,metric); await ws.send_json({'type':'turn_complete','metric':metric})
             tasks=[asyncio.create_task(receive_client()),asyncio.create_task(receive_model())]
             done,pending=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
             for t in done: t.result()

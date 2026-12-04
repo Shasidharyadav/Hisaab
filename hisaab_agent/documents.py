@@ -1,3 +1,4 @@
+from app.observability import observed
 """Real Gemini multimodal invoice review; no image persistence or execution."""
 import asyncio,base64,binascii,os
 from pydantic import BaseModel,Field,ConfigDict
@@ -26,6 +27,7 @@ def decode_image(encoded,mime):
     valid=(mime=='image/jpeg' and raw.startswith(b'\xff\xd8\xff')) or (mime=='image/png' and raw.startswith(b'\x89PNG\r\n\x1a\n')) or (mime=='image/webp' and raw[:4]==b'RIFF' and raw[8:12]==b'WEBP')
     if not valid:raise Conflict('Image does not match its media type.')
     return raw
+@observed('provider','document_review')
 async def review_document(store,raw,mime):
     from google import genai
     from google.genai import types

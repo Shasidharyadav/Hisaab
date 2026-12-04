@@ -1,3 +1,4 @@
+from app.observability import observed
 """Native recorded speech review. No business actions until transcript is submitted."""
 import base64,binascii,os
 from app.core import Conflict
@@ -6,6 +7,7 @@ def decode_recording(encoded):
     except (ValueError,binascii.Error):raise Conflict('Invalid recording.')
     if not 12<=len(raw)<=2*1024*1024 or raw[4:8]!=b'ftyp':raise Conflict('Use a short M4A recording up to 2 MiB.')
     return raw
+@observed('provider','mobile_transcribe')
 async def transcribe(raw):
     from google import genai
     from google.genai import types
