@@ -56,3 +56,34 @@ dependencies. The base pin alone provides a stable starting image. Full
 dependency locks, signed provenance and arm64 scans remain release work.
 
 For a Cloudflare-proxied staging hostname, use the [Cloudflare edge security runbook](CLOUDFLARE_EDGE_SECURITY.md).
+
+## Debian advisory cross-check
+
+On 2026-12-04, all 79 distinct source-package and CVE pairs from the
+[three image reports](https://github.com/Shasidharyadav/Hisaab/actions/runs/47370891613)
+were matched against Debian's trixie security tracker dataset. The tracker
+reported 77 open and 2 undetermined. It listed no fixed trixie version for
+those pairs. Debian assigned 26 `unimportant` and left 53 urgencies unassigned.
+These are vendor classifications. Keep the OSV severity and blocking scan
+results alongside them.
+[Debian security tracker dataset](https://security-tracker.debian.org/tracker/data/json)
+
+- `CVE-2019-1010022` in glibc is open with Debian urgency `unimportant`. The
+  image scanner rates it critical. Keep both classifications and verify
+  runtime applicability before release.
+  [Debian advisory](https://security-tracker.debian.org/tracker/CVE-2019-1010022)
+- `CVE-2025-8941` in pam and `CVE-2026-119586` in SQLite are undetermined for
+  trixie. Treat applicability as unresolved and check updated vendor status
+  before authorizing a release.
+  [PAM advisory](https://security-tracker.debian.org/tracker/CVE-2025-8941)
+  [SQLite advisory](https://security-tracker.debian.org/tracker/CVE-2026-119586)
+
+A local comparison candidate used the official Python 3.12 Alpine index
+`sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89`.
+The experiment retained the application build and replaced Debian patching
+with `apk upgrade --no-cache`. The first build hit the managed proxy's TLS
+trust settings. A temporary trusted CA mount resolved that issue. The retry
+reached runtime assembly, but the Docker VFS storage filled during a COPY.
+There is no completed candidate image, scan, size comparison, or cloud SDK
+compatibility result. Repeat the same experiment on a runner with sufficient
+disk before considering a base change.
