@@ -1,0 +1,131 @@
+"""Tenant-scoped Firestore implementation. All financial mutations use transactions."""
+import datetime as dt, hashlib, hmac, json, secrets, time, uuid
+from google.cloud import firestore
+from app.core import Conflict, integer, name, preview
+
+ZERO={'sale_count':0,'total_sales':0,'cash_sales':0,'credit_sales':0,'repayments':0,'outstanding':0,'product_count':0,'customer_count':0}
+def uid(value):
+    try: return str(uuid.UUID(value))
+    except (ValueError,TypeError,AttributeError): raise Conflict('Invalid record ID.')
+def digest(value): return hashlib.sha256(value.encode()).hexdigest()
+def now(): return dt.datetime.now(dt.timezone.utc)
+def get(ref,tx=None):
+    s=ref.get(transaction=tx)
+    return s.to_dict() if s.exists else None
+
+class FirestoreStore:
+    def __init__(self,db,shop_id,actor):
+        self.db=db; self.shop=db.collection('shops').document(uid(shop_id)); self.actor=actor
+    def col(self,kind): return self.shop.collection(kind)
+    def ref(self,kind,id): return self.col(kind).document(uid(id))
+    def totals(self): return self.col('meta').document('totals')
+    def tx(self,fn): return firestore.transactional(fn)(self.db.transaction(max_attempts=5))
+    def read(self,kind,id,tx=None): return get(self.ref(kind,id),tx)
+    def add_product(self,n,unit,price,stock,threshold):
+        n=name(n)
+        if unit not in ('g','ml','unit'): raise Conflict('Invalid stock unit.')
+        for x in (price,stock,threshold): integer(x)
+        if price==0: raise Conflict('Price must be positive.')
+        p={'id':str(uuid.uuid4()),'name':n,'unit':unit,'price':price,'stock':stock,'threshold':threshold,'basis':1 if unit=='unit' else 1000}
+        return self._add('products',p,'product_count')
+    def add_customer(self,n,limit):
+        p={'id':str(uuid.uuid4()),'name':name(n),'balance':0,'credit_limit':integer(limit)}
+        return self._add('customers',p,'customer_count')
+    def _add(self,kind,p,counter):
+        unique=self.col('names').document(digest(kind+':'+p['name'].casefold())); ref=self.ref(kind,p['id'])
+        def work(tx):
+            if get(unique,tx): raise Conflict('Name already exists.')
+            totals=get(self.totals(),tx) or ZERO.copy()
+            if totals[counter]>=1000: raise Conflict('Prototype catalogue limit reached (1000 records per type).')
+            totals[counter]+=1
+            tx.create(unique,{'id':p['id']});tx.create(ref,p);tx.set(self.totals(),totals)
+            return p
+        return self.tx(work)
+    def snapshot(self):
+        def list_data(kind): return [s.to_dict() for s in self.col(kind).order_by('name').limit(1000).stream()]
+        def recent(kind): return [s.to_dict()['payload'] for s in self.col(kind).order_by('created',direction=firestore.Query.DESCENDING).limit(100).stream()]
+        return {'products':list_data('products'),'customers':list_data('customers'),'sales':recent('sales'),'events':recent('outbox'),'movements':recent('movements')}
+    def summary(self):
+        totals=get(self.totals()) or ZERO.copy()
+        products=[s.to_dict() for s in self.col('products').limit(1000).stream()]
+        return {**totals,'low_stock':[p for p in products if p['stock']<=p['threshold']]}
+    def prepare(self,req):
+        did=str(uuid.uuid4());token=secrets.token_urlsafe(32);start=time.perf_counter()
+        def work(tx):
+            p=preview(lambda kind,id:self.read(kind,id,tx),req)
+            tx.create(self.ref('drafts',did),{'request':req,'preview':p,'actor':self.actor,'token_hash':digest(token),'expires':now()+dt.timedelta(minutes=10),'delete_at':now()+dt.timedelta(days=1),'status':'pending'})
+            return p
+        p=self.tx(work)
+        return {'draft_id':did,'confirmation_token':token,'preview':p,'prepare_ms':round((time.perf_counter()-start)*1000,2)}
+    def _authorized(self,d,token):
+        if not d or d['actor']!=self.actor or not isinstance(token,str) or not hmac.compare_digest(d['token_hash'],digest(token)): raise Conflict('Invalid confirmation.')
+    def commit(self,draft_id,approved,token):
+        if approved is not True: raise Conflict('Explicit confirmation required.')
+        dr=self.ref('drafts',draft_id); sr=self.ref('sales',draft_id);start=time.perf_counter()
+        def work(tx):
+            d=get(dr,tx); old_sale=get(sr,tx)
+            if old_sale:
+                self._authorized(old_sale,token)
+                return old_sale['payload']
+            self._authorized(d,token)
+            if d['status']!='pending' or d['expires']<now(): raise Conflict('Draft expired or discarded.')
+            p=preview(lambda kind,id:self.read(kind,id,tx),d['request'])
+            if p!=d['preview']: raise Conflict('Business state changed; prepare again.')
+            if p['issues']: raise Conflict('; '.join(p['issues']))
+            totals=get(self.totals(),tx) or ZERO.copy()
+            for k,v in [('sale_count',1),('total_sales',p['total']),('cash_sales',p['cash']),('credit_sales',p['credit']),('outstanding',p['credit'])]: totals[k]=integer(totals[k]+v)
+            events=[]
+            for item in p['items']:
+                tx.update(self.ref('products',item['product_id']),{'stock':item['remaining']})
+                if item['remaining']<=item['threshold']:
+                    event={'event_id':draft_id+':'+item['product_id'],'type':'reorder_draft','product_id':item['product_id'],'product':item['name'],'remaining':item['remaining'],'suggested_quantity':max(item['threshold']*2-item['remaining'],1),'status':'awaiting_owner_review'}
+                    tx.create(self.col('outbox').document(digest(event['event_id'])),{'payload':event,'created':firestore.SERVER_TIMESTAMP});events.append(event)
+            if p['customer_id']: tx.update(self.ref('customers',p['customer_id']),{'balance':p['new_balance']})
+            result={'transaction_id':draft_id,'status':'committed','sale':p,'events':events,'execution_ms':round((time.perf_counter()-start)*1000,2)}
+            tx.create(sr,{'payload':result,'actor':self.actor,'token_hash':d['token_hash'],'created':firestore.SERVER_TIMESTAMP})
+            tx.update(dr,{'status':'committed'});tx.set(self.totals(),totals)
+            return result
+        return self.tx(work)
+    def cancel(self,draft_id,token):
+        ref=self.ref('drafts',draft_id)
+        def work(tx):
+            d=get(ref,tx);self._authorized(d,token)
+            if d['status']=='committed': raise Conflict('Already committed.')
+            tx.update(ref,{'status':'cancelled'})
+            return {'status':'cancelled'}
+        return self.tx(work)
+    def movement(self,kind,entity_id,amount,request_id,approved):
+        if approved is not True: raise Conflict('Explicit confirmation required.')
+        integer(amount,1); rid=uid(request_id); entity_id=uid(entity_id)
+        if kind not in ('repayment','restock'): raise Conflict('Unsupported operation.')
+        request={'kind':kind,'entity_id':entity_id,'amount':amount}
+        mr=self.ref('movements',rid); target=self.ref('customers' if kind=='repayment' else 'products',entity_id)
+        def work(tx):
+            previous=get(mr,tx)
+            if previous:
+                if previous['request']!=request or previous['actor']!=self.actor: raise Conflict('Request ID already used.')
+                return previous['payload']
+            row=get(target,tx)
+            if not row: raise Conflict('Unknown record.')
+            totals=get(self.totals(),tx) or ZERO.copy()
+            if kind=='repayment':
+                if amount>row['balance']: raise Conflict('Repayment exceeds outstanding balance.')
+                new=row['balance']-amount;field='balance'
+                totals['repayments']=integer(totals['repayments']+amount);totals['outstanding']=integer(totals['outstanding']-amount)
+            else: new=integer(row['stock']+amount);field='stock'
+            result={'id':rid,'kind':kind,'entity_id':entity_id,'amount':amount,'new_value':new,'status':'committed'}
+            tx.update(target,{field:new});tx.create(mr,{'request':request,'payload':result,'actor':self.actor,'created':firestore.SERVER_TIMESTAMP});tx.set(self.totals(),totals)
+            return result
+        return self.tx(work)
+    def record_telemetry(self,payload):
+        self.col('telemetry').document().create({'payload':payload,'created':firestore.SERVER_TIMESTAMP,'delete_at':now()+dt.timedelta(days=30)})
+    def telemetry(self):
+        return [s.to_dict()['payload'] for s in self.col('telemetry').order_by('created',direction=firestore.Query.DESCENDING).limit(100).stream()]
+    def consume_ai_quota(self,kind,limit):
+        key=now().strftime('%Y%m%d')+'-'+kind
+        ref=self.col('quota').document(key)
+        def work(tx):
+            count=(get(ref,tx) or {}).get('count',0)
+            if count>=limit: raise Conflict('Daily AI quota reached for this shop.')
+            tx.set(ref,{'count':count+1,'delete_at':now()+dt.timedelta(days=3)})
+        self.tx(work)

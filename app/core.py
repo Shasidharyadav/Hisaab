@@ -52,27 +52,7 @@ class Store:
             paid=sum(json.loads(x[0])['amount'] for x in c.execute("SELECT payload FROM movement WHERE kind='repayment'"))
             return {'sale_count':len(sales),'total_sales':sum(x['total'] for x in sales),'cash_sales':sum(x['cash'] for x in sales),'credit_sales':sum(x['credit'] for x in sales),'repayments':paid,'outstanding':c.execute('SELECT COALESCE(SUM(balance),0) FROM customer').fetchone()[0],'low_stock':[dict(x) for x in c.execute('SELECT * FROM product WHERE stock<=threshold')]}
     def _preview(self,c,req):
-        cid=req.get('customer_id')
-        customer=c.execute('SELECT * FROM customer WHERE id=?',(cid,)).fetchone() if cid else None
-        if cid and not customer: raise Conflict('Unknown customer: clarify first.')
-        quantities={}
-        for item in req['items']:
-            q=integer(item['quantity'],1); pid=item['product_id']
-            quantities[pid]=integer(quantities.get(pid,0)+q,1)
-        if not quantities or len(quantities)>100: raise Conflict('Choose 1–100 products.')
-        rows=[]; total=0; issues=[]
-        for pid,q in sorted(quantities.items()):
-            p=c.execute('SELECT * FROM product WHERE id=?',(pid,)).fetchone()
-            if not p: raise Conflict('Unknown product: clarify first.')
-            amount=(p['price']*q+p['basis']//2)//p['basis']; total=integer(total+amount)
-            if q>p['stock']: issues.append(f"Insufficient stock: {p['name']}")
-            rows.append({'product_id':pid,'name':p['name'],'unit':p['unit'],'quantity':q,'price':p['price'],'basis':p['basis'],'available':p['stock'],'amount':amount,'remaining':p['stock']-q,'threshold':p['threshold']})
-        cash=total if req.get('cash_paise') is None else integer(req['cash_paise'])
-        if cash>total: raise Conflict('Cash allocation exceeds total.')
-        credit=total-cash; balance=(customer['balance'] if customer else 0)+credit
-        if credit and not customer: issues.append('Select a customer for credit.')
-        if customer and balance>customer['credit_limit']: issues.append('Credit limit exceeded')
-        return {'customer_id':cid,'customer':customer['name'] if customer else 'Walk-in','items':rows,'total':total,'cash':cash,'credit':credit,'prior_balance':customer['balance'] if customer else 0,'new_balance':balance,'credit_limit':customer['credit_limit'] if customer else 0,'issues':issues,'can_confirm':not issues}
+        return preview(lambda kind,id: c.execute('SELECT * FROM '+('customer' if kind=='customers' else 'product')+' WHERE id=?',(id,)).fetchone(),req)
     def prepare(self,req):
         start=time.perf_counter()
         with closing(self.connect()) as c,c:
@@ -137,3 +117,27 @@ class Store:
         with closing(self.connect()) as c,c: c.execute('INSERT INTO telemetry VALUES(?,?,?)',(str(uuid.uuid4()),json.dumps(payload),time.time()))
     def telemetry(self):
         with closing(self.connect()) as c: return [json.loads(x[0]) for x in c.execute('SELECT payload FROM telemetry ORDER BY created DESC LIMIT 100')]
+
+def preview(read,req):
+    cid=req.get('customer_id')
+    customer=read('customers',cid) if cid else None
+    if cid and not customer: raise Conflict('Unknown customer: clarify first.')
+    quantities={}
+    if not isinstance(req.get('items'),list) or not 1<=len(req['items'])<=100: raise Conflict('Choose 1–100 line items.')
+    for item in req['items']:
+        q=integer(item['quantity'],1); pid=item['product_id']
+        quantities[pid]=integer(quantities.get(pid,0)+q,1)
+    if not quantities or len(quantities)>100: raise Conflict('Choose 1–100 products.')
+    rows=[]; total=0; issues=[]
+    for pid,q in sorted(quantities.items()):
+        p=read('products',pid)
+        if not p: raise Conflict('Unknown product: clarify first.')
+        amount=(p['price']*q+p['basis']//2)//p['basis']; total=integer(total+amount)
+        if q>p['stock']: issues.append(f"Insufficient stock: {p['name']}")
+        rows.append({'product_id':pid,'name':p['name'],'unit':p['unit'],'quantity':q,'price':p['price'],'basis':p['basis'],'available':p['stock'],'amount':amount,'remaining':p['stock']-q,'threshold':p['threshold']})
+    cash=total if req.get('cash_paise') is None else integer(req['cash_paise'])
+    if cash>total: raise Conflict('Cash allocation exceeds total.')
+    credit=total-cash; balance=(customer['balance'] if customer else 0)+credit
+    if credit and not customer: issues.append('Select a customer for credit.')
+    if customer and balance>customer['credit_limit']: issues.append('Credit limit exceeded')
+    return {'customer_id':cid,'customer':customer['name'] if customer else 'Walk-in','items':rows,'total':total,'cash':cash,'credit':credit,'prior_balance':customer['balance'] if customer else 0,'new_balance':balance,'credit_limit':customer['credit_limit'] if customer else 0,'issues':issues,'can_confirm':not issues}

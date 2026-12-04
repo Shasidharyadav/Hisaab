@@ -28,3 +28,32 @@ jobs:
           name: mobile-ui-preview
           path: screenshots/
           if-no-files-found: ignore
+  firestore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt 'google-cloud-firestore>=2.20,<3'
+      - run: |
+          docker run --rm -d --name firestore-test -p 8081:8081 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators gcloud beta emulators firestore start --host-port=0.0.0.0:8081 --project=hisaab-test --quiet
+          for i in $(seq 1 90); do
+            if curl -fsS http://localhost:8081/ >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          docker logs firestore-test
+          exit 1
+      - run: python -m pytest -q tests/test_firestore.py
+        env:
+          FIRESTORE_EMULATOR_HOST: localhost:8081
+          GOOGLE_CLOUD_PROJECT: hisaab-test
+      - if: always()
+        run: docker logs firestore-test || true
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t hisaab-ci .
+      - run: |
+          docker run --rm --entrypoint python hisaab-ci -c "import firebase_admin; from google.cloud import firestore; import google.adk; import google.genai"
