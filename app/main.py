@@ -40,6 +40,10 @@ def call(fn,*args):
     except Conflict as e: raise HTTPException(409,str(e))
 @app.get('/')
 def home(): return FileResponse(BASE/'static/index.html')
+@app.get('/manifest.webmanifest',include_in_schema=False)
+def manifest(): return FileResponse(BASE/'static/manifest.webmanifest',media_type='application/manifest+json')
+@app.get('/sw.js',include_in_schema=False)
+def service_worker(): return FileResponse(BASE/'static/sw.js',media_type='application/javascript',headers={'Cache-Control':'no-cache','Service-Worker-Allowed':'/'})
 @app.get('/api/config')
 def config(): return {'cloud_configured':bool(os.getenv('GOOGLE_CLOUD_PROJECT')),'local_only':True}
 @app.get('/api/state')
