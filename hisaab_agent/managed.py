@@ -1,4 +1,4 @@
-from app.observability import observed
+from app.observability import observed,record_telemetry_safely
 """Optional Gemini Enterprise Agent Runtime planner adapter.
 
 Only an instruction and bounded remembered references are sent. All business
@@ -43,7 +43,7 @@ async def run_managed(store,text,channel,read_only=False,progress=None):
         outcome=await asyncio.to_thread(execute_plan,registry,plan)
         record=await asyncio.to_thread(registry.finish)
         elapsed=round((time.perf_counter()-start)*1000,2)
-        await asyncio.to_thread(store.record_telemetry,{'kind':'managed_plan','channel':channel,'elapsed_ms':elapsed,'workflow_id':record['workflow_id']})
+        await asyncio.to_thread(record_telemetry_safely,store,{'kind':'managed_plan','channel':channel,'elapsed_ms':elapsed,'workflow_id':record['workflow_id']})
         # Structured observations are authoritative. Do not invent a natural-language answer.
         if outcome['clarification']:reply=outcome['clarification']
         elif registry.draft:reply='A validated draft is ready for owner review.'

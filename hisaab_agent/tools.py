@@ -43,8 +43,10 @@ class ToolRegistry:
                 with span('tool.'+key):
                     result=fn(**args)
                 status='error' if result.get('error') else 'ok'
-            except (Conflict,ValueError,TypeError,KeyError,OverflowError,AttributeError) as e:
+            except Conflict as e:
                 status='error';result={'error':str(e)[:300]}
+            except (ValueError,TypeError,KeyError,OverflowError,AttributeError):
+                status='error';result={'error':'Invalid tool arguments; clarify the request.'}
             self.trace.append({'step':self.calls,'agent':agent,'tool':key,'status':status,'elapsed_ms':round((time.perf_counter()-start)*1000,2)});self.emit(dict(self.trace[-1]))
             emit('agent_tool',operation=key,channel=self.channel,status=status,elapsed_ms=self.trace[-1]['elapsed_ms'])
             return result

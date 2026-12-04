@@ -1,4 +1,4 @@
-from app.observability import observed
+from app.observability import observed,record_telemetry_safely
 """Optional, bounded Google providers. All results are advisory; no commits."""
 import base64,binascii,os,re,time
 from app.core import Conflict
@@ -79,4 +79,4 @@ def vision_text(raw):
 
 def measured(store,kind,start,status):
     # No transcripts, document contents or financial data in provider telemetry.
-    store.record_telemetry({'kind':kind,'elapsed_ms':round((time.perf_counter()-start)*1000,2),'status':status})
+    record_telemetry_safely(store,{'kind':kind,'elapsed_ms':round((time.perf_counter()-start)*1000,2),'status':status})

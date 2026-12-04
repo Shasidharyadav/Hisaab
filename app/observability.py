@@ -160,3 +160,9 @@ def shop_diagnostics(telemetry,workflows):
     for row in telemetry:
         if row.get('kind')=='adk_command':usage.update(model_usage(row.get('provider_usage_events',[])))
     return {'scope':'authenticated_shop','sample_limits':{'telemetry':100,'workflows':50},'telemetry_samples':len(telemetry),'workflows':{'samples':len(workflows),'completed':done,'not_completed':len(workflows)-done,'completion_rate':done/len(workflows) if workflows else None},'tools':{'samples':len(steps),'errors':sum(s.get('status')!='ok' for s in steps),'latency':distribution([s.get('elapsed_ms') for s in steps])},'latency':groups,'reported_adk_token_counts':dict(usage),'cost_per_transaction':None,'cost_status':'Requires reconciled billing and unique committed transaction denominator','scope_note':'Recent bounded samples, not fleet uptime or an SLO.'}
+
+def record_telemetry_safely(store,payload):
+    """Best-effort metrics never invalidate a completed business workflow."""
+    try:store.record_telemetry(payload)
+    except Exception:
+        emit('database',operation='record_telemetry',status='error')
