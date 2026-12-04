@@ -21,3 +21,6 @@ No actual cloud resources are created by this repository or CI. Do not mark this
 
 ## Agent Core V2 deployment
 Default Cloud Run uses the nine-specialist coordinator. For optional managed planning build with INSTALL_MANAGED_RUNTIME=1, deploy using scripts/deploy_agent_runtime.py, configure the full resource name, and verify IAM/streaming responses. For scheduled briefings configure a separate Cloud Run Job with the explicitly provisioned shop ID and Scheduler trigger. Configure additional Firestore TTL fields as described in DATA_MODEL.md. See AGENT_CORE_V2.md. No scheduler/runtime resources are provisioned by CI.
+
+## Optional Google Cloud Translation
+Follow [LOCALIZATION.md](LOCALIZATION.md) to discover, budget, generate and publish shared UI language packs with a dedicated publisher identity. Set HISAAB_TRANSLATION_PACKS=1 after publishing. No Translate API secrets are needed on devices; the read-only runtime endpoints never generate paid translations.

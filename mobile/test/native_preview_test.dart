@@ -37,7 +37,7 @@ void main(){
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final output=Platform.environment['HISAAB_NATIVE_SCREENSHOTS'];
-    if(output!=null){
+    {
       final sdk=Platform.environment['FLUTTER_ROOT'];
       if(sdk!=null){final icon=File('$sdk/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf');if(icon.existsSync()){final loader=FontLoader('MaterialIcons')..addFont(Future.value(ByteData.sublistView(icon.readAsBytesSync())));await tester.runAsync(loader.load);}}
       final font=File('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf');
@@ -45,7 +45,7 @@ void main(){
         final loader=FontLoader('Roboto')..addFont(Future.value(ByteData.sublistView(font.readAsBytesSync())));
         await tester.runAsync(loader.load);
       }
-      Directory(output).createSync(recursive:true);
+      if(output!=null)Directory(output).createSync(recursive:true);
     }
     final key=GlobalKey();
     await tester.pumpWidget(RepaintBoundary(key:key,child:HisaabApp(api:PreviewApi())));

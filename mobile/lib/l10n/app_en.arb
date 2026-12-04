@@ -1,0 +1,711 @@
+{
+  "@@locale": "en",
+  "m000": "Home",
+  "@m000": {
+    "description": "Home"
+  },
+  "m001": "Stock",
+  "@m001": {
+    "description": "Stock"
+  },
+  "m002": "Speak",
+  "@m002": {
+    "description": "Speak"
+  },
+  "m003": "Credit",
+  "@m003": {
+    "description": "Credit"
+  },
+  "m004": "Activity",
+  "@m004": {
+    "description": "Activity"
+  },
+  "m005": "Language",
+  "@m005": {
+    "description": "Language"
+  },
+  "m006": "Choose your language",
+  "@m006": {
+    "description": "Choose your language"
+  },
+  "m007": "Continue",
+  "@m007": {
+    "description": "Continue"
+  },
+  "m008": "Your shop,\nin your hands.",
+  "@m008": {
+    "description": "Your shop,\nin your hands."
+  },
+  "m009": "Your business, one conversation at a time.",
+  "@m009": {
+    "description": "Your business, one conversation at a time."
+  },
+  "m010": "YOUR SHOP",
+  "@m010": {
+    "description": "YOUR SHOP"
+  },
+  "m011": "YOUR ASSISTANT",
+  "@m011": {
+    "description": "YOUR ASSISTANT"
+  },
+  "m012": "HISAAB ASSISTANT",
+  "@m012": {
+    "description": "HISAAB ASSISTANT"
+  },
+  "m013": "Just ask Hisaab.",
+  "@m013": {
+    "description": "Just ask Hisaab."
+  },
+  "m014": "Sales, stock, credit.\nIn your own words.",
+  "@m014": {
+    "description": "Sales, stock, credit.\nIn your own words."
+  },
+  "m015": "Type instead",
+  "@m015": {
+    "description": "Type instead"
+  },
+  "m016": "New sale",
+  "@m016": {
+    "description": "New sale"
+  },
+  "m017": "Scan bill",
+  "@m017": {
+    "description": "Scan bill"
+  },
+  "m018": "Collect credit",
+  "@m018": {
+    "description": "Collect credit"
+  },
+  "m019": "Receive stock",
+  "@m019": {
+    "description": "Receive stock"
+  },
+  "m020": "At a glance",
+  "@m020": {
+    "description": "At a glance"
+  },
+  "m021": "All-time",
+  "@m021": {
+    "description": "All-time"
+  },
+  "m022": "Total sales",
+  "@m022": {
+    "description": "Total sales"
+  },
+  "m023": "Cash collected",
+  "@m023": {
+    "description": "Cash collected"
+  },
+  "m024": "Outstanding",
+  "@m024": {
+    "description": "Outstanding"
+  },
+  "m025": "Outstanding credit",
+  "@m025": {
+    "description": "Outstanding credit"
+  },
+  "m026": "Needs attention",
+  "@m026": {
+    "description": "Needs attention"
+  },
+  "m027": "Business briefing",
+  "@m027": {
+    "description": "Business briefing"
+  },
+  "m028": "What is running low?",
+  "@m028": {
+    "description": "What is running low?"
+  },
+  "m029": "Who owes me?",
+  "@m029": {
+    "description": "Who owes me?"
+  },
+  "m030": "Summarize my sales",
+  "@m030": {
+    "description": "Summarize my sales"
+  },
+  "m031": "INVENTORY",
+  "@m031": {
+    "description": "INVENTORY"
+  },
+  "m032": "Stockroom.",
+  "@m032": {
+    "description": "Stockroom."
+  },
+  "m033": "Know what is on your shelves.",
+  "@m033": {
+    "description": "Know what is on your shelves."
+  },
+  "m034": "Products",
+  "@m034": {
+    "description": "Products"
+  },
+  "m035": "Product",
+  "@m035": {
+    "description": "Product"
+  },
+  "m036": "Low stock",
+  "@m036": {
+    "description": "Low stock"
+  },
+  "m037": "All products",
+  "@m037": {
+    "description": "All products"
+  },
+  "m038": "Find a product",
+  "@m038": {
+    "description": "Find a product"
+  },
+  "m039": "Catalogue",
+  "@m039": {
+    "description": "Catalogue"
+  },
+  "m040": "Add product",
+  "@m040": {
+    "description": "Add product"
+  },
+  "m041": "Product name",
+  "@m041": {
+    "description": "Product name"
+  },
+  "m042": "Unit",
+  "@m042": {
+    "description": "Unit"
+  },
+  "m043": "Piece",
+  "@m043": {
+    "description": "Piece"
+  },
+  "m044": "Gram",
+  "@m044": {
+    "description": "Gram"
+  },
+  "m045": "Millilitre",
+  "@m045": {
+    "description": "Millilitre"
+  },
+  "m046": "Price",
+  "@m046": {
+    "description": "Price"
+  },
+  "m047": "Opening stock",
+  "@m047": {
+    "description": "Opening stock"
+  },
+  "m048": "Low-stock threshold",
+  "@m048": {
+    "description": "Low-stock threshold"
+  },
+  "m049": "Quantity",
+  "@m049": {
+    "description": "Quantity"
+  },
+  "m050": "CUSTOMER LEDGER",
+  "@m050": {
+    "description": "CUSTOMER LEDGER"
+  },
+  "m051": "Credit book.",
+  "@m051": {
+    "description": "Credit book."
+  },
+  "m052": "Track what customers owe you.",
+  "@m052": {
+    "description": "Track what customers owe you."
+  },
+  "m053": "Customer",
+  "@m053": {
+    "description": "Customer"
+  },
+  "m054": "Customers",
+  "@m054": {
+    "description": "Customers"
+  },
+  "m055": "All customers",
+  "@m055": {
+    "description": "All customers"
+  },
+  "m056": "Add customer",
+  "@m056": {
+    "description": "Add customer"
+  },
+  "m057": "Customer name",
+  "@m057": {
+    "description": "Customer name"
+  },
+  "m058": "Find a customer",
+  "@m058": {
+    "description": "Find a customer"
+  },
+  "m059": "Credit limit (₹)",
+  "@m059": {
+    "description": "Credit limit (₹)"
+  },
+  "m060": "Record repayment",
+  "@m060": {
+    "description": "Record repayment"
+  },
+  "m061": "Amount (₹)",
+  "@m061": {
+    "description": "Amount (₹)"
+  },
+  "m062": "Settled",
+  "@m062": {
+    "description": "Settled"
+  },
+  "m063": "Speak freely.",
+  "@m063": {
+    "description": "Speak freely."
+  },
+  "m064": "Speak naturally in your language.",
+  "@m064": {
+    "description": "Speak naturally in your language."
+  },
+  "m065": "Ready when you are",
+  "@m065": {
+    "description": "Ready when you are"
+  },
+  "m066": "Tap to speak",
+  "@m066": {
+    "description": "Tap to speak"
+  },
+  "m067": "Start recording",
+  "@m067": {
+    "description": "Start recording"
+  },
+  "m068": "Finish recording",
+  "@m068": {
+    "description": "Finish recording"
+  },
+  "m069": "Listening…",
+  "@m069": {
+    "description": "Listening…"
+  },
+  "m070": "Connecting…",
+  "@m070": {
+    "description": "Connecting…"
+  },
+  "m071": "Working on your request",
+  "@m071": {
+    "description": "Working on your request"
+  },
+  "m072": "End session",
+  "@m072": {
+    "description": "End session"
+  },
+  "m073": "Stop audio",
+  "@m073": {
+    "description": "Stop audio"
+  },
+  "m074": "Or type your request",
+  "@m074": {
+    "description": "Or type your request"
+  },
+  "m075": "Ask about stock, sales or credit",
+  "@m075": {
+    "description": "Ask about stock, sales or credit"
+  },
+  "m076": "Conversation",
+  "@m076": {
+    "description": "Conversation"
+  },
+  "m077": "Clear",
+  "@m077": {
+    "description": "Clear"
+  },
+  "m078": "Manual sale",
+  "@m078": {
+    "description": "Manual sale"
+  },
+  "m079": "Scan invoice",
+  "@m079": {
+    "description": "Scan invoice"
+  },
+  "m080": "Take photo",
+  "@m080": {
+    "description": "Take photo"
+  },
+  "m081": "Choose image",
+  "@m081": {
+    "description": "Choose image"
+  },
+  "m082": "Invoice review",
+  "@m082": {
+    "description": "Invoice review"
+  },
+  "m083": "YOUR SHOP HISTORY",
+  "@m083": {
+    "description": "YOUR SHOP HISTORY"
+  },
+  "m084": "Activity.",
+  "@m084": {
+    "description": "Activity."
+  },
+  "m085": "Review what changed and why.",
+  "@m085": {
+    "description": "Review what changed and why."
+  },
+  "m086": "Transactions",
+  "@m086": {
+    "description": "Transactions"
+  },
+  "m087": "Assistant activity",
+  "@m087": {
+    "description": "Assistant activity"
+  },
+  "m088": "Generate briefing",
+  "@m088": {
+    "description": "Generate briefing"
+  },
+  "m089": "Refresh",
+  "@m089": {
+    "description": "Refresh"
+  },
+  "m090": "Review",
+  "@m090": {
+    "description": "Review"
+  },
+  "m091": "REVIEW REQUIRED",
+  "@m091": {
+    "description": "REVIEW REQUIRED"
+  },
+  "m092": "Confirm & record",
+  "@m092": {
+    "description": "Confirm & record"
+  },
+  "m093": "Discard",
+  "@m093": {
+    "description": "Discard"
+  },
+  "m094": "Transaction recorded",
+  "@m094": {
+    "description": "Transaction recorded"
+  },
+  "m095": "Cash",
+  "@m095": {
+    "description": "Cash"
+  },
+  "m096": "Sale",
+  "@m096": {
+    "description": "Sale"
+  },
+  "m097": "Repayment",
+  "@m097": {
+    "description": "Repayment"
+  },
+  "m098": "Stock receipt",
+  "@m098": {
+    "description": "Stock receipt"
+  },
+  "m099": "Copy reference",
+  "@m099": {
+    "description": "Copy reference"
+  },
+  "m100": "Done",
+  "@m100": {
+    "description": "Done"
+  },
+  "m101": "Cancel",
+  "@m101": {
+    "description": "Cancel"
+  },
+  "m102": "Save",
+  "@m102": {
+    "description": "Save"
+  },
+  "m103": "Add",
+  "@m103": {
+    "description": "Add"
+  },
+  "m104": "Add item",
+  "@m104": {
+    "description": "Add item"
+  },
+  "m105": "Remove item",
+  "@m105": {
+    "description": "Remove item"
+  },
+  "m106": "Walk-in",
+  "@m106": {
+    "description": "Walk-in"
+  },
+  "m107": "Email",
+  "@m107": {
+    "description": "Email"
+  },
+  "m108": "Password",
+  "@m108": {
+    "description": "Password"
+  },
+  "m109": "Welcome back.",
+  "@m109": {
+    "description": "Welcome back."
+  },
+  "m110": "Sign in to your shop.",
+  "@m110": {
+    "description": "Sign in to your shop."
+  },
+  "m111": "Sign in",
+  "@m111": {
+    "description": "Sign in"
+  },
+  "m112": "Sign out",
+  "@m112": {
+    "description": "Sign out"
+  },
+  "m113": "Your workspace",
+  "@m113": {
+    "description": "Your workspace"
+  },
+  "m114": "Clear remembered context",
+  "@m114": {
+    "description": "Clear remembered context"
+  },
+  "m115": "Saved recordings",
+  "@m115": {
+    "description": "Saved recordings"
+  },
+  "m116": "No customers yet.",
+  "@m116": {
+    "description": "No customers yet."
+  },
+  "m117": "No recorded transactions.",
+  "@m117": {
+    "description": "No recorded transactions."
+  },
+  "m118": "No assistant workflows recorded.",
+  "@m118": {
+    "description": "No assistant workflows recorded."
+  },
+  "m119": "No products yet. Add your catalogue.",
+  "@m119": {
+    "description": "No products yet. Add your catalogue."
+  },
+  "m120": "Add your first product",
+  "@m120": {
+    "description": "Add your first product"
+  },
+  "m121": "Set up your catalogue.",
+  "@m121": {
+    "description": "Set up your catalogue."
+  },
+  "m122": "You",
+  "@m122": {
+    "description": "You"
+  },
+  "m123": "Before",
+  "@m123": {
+    "description": "Before"
+  },
+  "m124": "After",
+  "@m124": {
+    "description": "After"
+  },
+  "m125": "Limit",
+  "@m125": {
+    "description": "Limit"
+  },
+  "m126": "Reference",
+  "@m126": {
+    "description": "Reference"
+  },
+  "m127": "Close",
+  "@m127": {
+    "description": "Close"
+  },
+  "m128": "Send",
+  "@m128": {
+    "description": "Send"
+  },
+  "m129": "Recent",
+  "@m129": {
+    "description": "Recent"
+  },
+  "m130": "View all",
+  "@m130": {
+    "description": "View all"
+  },
+  "m131": "Name",
+  "@m131": {
+    "description": "Name"
+  },
+  "m132": "Estimated total",
+  "@m132": {
+    "description": "Estimated total"
+  },
+  "m133": "Cash received (₹)",
+  "@m133": {
+    "description": "Cash received (₹)"
+  },
+  "m134": "Review sale",
+  "@m134": {
+    "description": "Review sale"
+  },
+  "m135": "Review transaction",
+  "@m135": {
+    "description": "Review transaction"
+  },
+  "m136": "Offline",
+  "@m136": {
+    "description": "Offline"
+  },
+  "m137": "Checking",
+  "@m137": {
+    "description": "Checking"
+  },
+  "m138": "Assistant available",
+  "@m138": {
+    "description": "Assistant available"
+  },
+  "m139": "Select a product and positive quantity.",
+  "@m139": {
+    "description": "Select a product and positive quantity."
+  },
+  "m140": "Enter a valid rupee amount.",
+  "@m140": {
+    "description": "Enter a valid rupee amount."
+  },
+  "m141": "Enter a valid whole quantity.",
+  "@m141": {
+    "description": "Enter a valid whole quantity."
+  },
+  "m142": "Enter a name.",
+  "@m142": {
+    "description": "Enter a name."
+  },
+  "m143": "Choose a record.",
+  "@m143": {
+    "description": "Choose a record."
+  },
+  "m144": "Enter a positive amount.",
+  "@m144": {
+    "description": "Enter a positive amount."
+  },
+  "m145": "No matching products",
+  "@m145": {
+    "description": "No matching products"
+  },
+  "m146": "No customers found",
+  "@m146": {
+    "description": "No customers found"
+  },
+  "m147": "Check the details before you record anything.",
+  "@m147": {
+    "description": "Check the details before you record anything."
+  },
+  "m148": "Review extracted details against your original. No records change.",
+  "@m148": {
+    "description": "Review extracted details against your original. No records change."
+  },
+  "m149": "Send this image to Gemini for extraction. Only share documents you are authorized to use. No business record will change.",
+  "@m149": {
+    "description": "Send this image to Gemini for extraction. Only share documents you are authorized to use. No business record will change."
+  },
+  "m150": "Credit limit",
+  "@m150": {
+    "description": "Credit limit"
+  },
+  "m151": "New outstanding",
+  "@m151": {
+    "description": "New outstanding"
+  },
+  "m152": "Leave blank for full cash",
+  "@m152": {
+    "description": "Leave blank for full cash"
+  },
+  "m153": "Server verifies on review",
+  "@m153": {
+    "description": "Server verifies on review"
+  },
+  "m154": "Reorder suggestions",
+  "@m154": {
+    "description": "Reorder suggestions"
+  },
+  "m155": "No stock or credit risk signals.",
+  "@m155": {
+    "description": "No stock or credit risk signals."
+  },
+  "m156": "Cloud AI is not configured. Manual records remain available.",
+  "@m156": {
+    "description": "Cloud AI is not configured. Manual records remain available."
+  },
+  "m157": "Local workspace",
+  "@m157": {
+    "description": "Local workspace"
+  },
+  "m158": "Received",
+  "@m158": {
+    "description": "Received"
+  },
+  "m159": "Added to ledger",
+  "@m159": {
+    "description": "Added to ledger"
+  },
+  "m160": "Near credit limit",
+  "@m160": {
+    "description": "Near credit limit"
+  },
+  "m161": "Price per kg (₹)",
+  "@m161": {
+    "description": "Price per kg (₹)"
+  },
+  "m162": "Price per litre (₹)",
+  "@m162": {
+    "description": "Price per litre (₹)"
+  },
+  "m163": "Price per piece (₹)",
+  "@m163": {
+    "description": "Price per piece (₹)"
+  },
+  "m164": "Repayment received",
+  "@m164": {
+    "description": "Repayment received"
+  },
+  "m165": "Stock received",
+  "@m165": {
+    "description": "Stock received"
+  },
+  "m166": "Draft discarded. No records changed.",
+  "@m166": {
+    "description": "Draft discarded. No records changed."
+  },
+  "m167": "Review stock, sales and customer credit using your shop records.",
+  "@m167": {
+    "description": "Review stock, sales and customer credit using your shop records."
+  },
+  "m168": "App access and privacy",
+  "@m168": {
+    "description": "App access and privacy"
+  },
+  "m169": "Assistant connection",
+  "@m169": {
+    "description": "Assistant connection"
+  },
+  "m170": "Install on this phone",
+  "@m170": {
+    "description": "Install on this phone"
+  },
+  "m171": "Hisaab prepares. You approve.",
+  "@m171": {
+    "description": "Hisaab prepares. You approve."
+  },
+  "m172": "You review every sale before it is recorded.",
+  "@m172": {
+    "description": "You review every sale before it is recorded."
+  },
+  "m173": "Save this recording locally for later review and processing? It will not commit anything.",
+  "@m173": {
+    "description": "Save this recording locally for later review and processing? It will not commit anything."
+  },
+  "m174": "Send this invoice image to the assistant for review? Only upload documents you are authorized to share.",
+  "@m174": {
+    "description": "Send this invoice image to the assistant for review? Only upload documents you are authorized to share."
+  },
+  "m175": "Clear remembered product and customer references? Business records remain unchanged.",
+  "@m175": {
+    "description": "Clear remembered product and customer references? Business records remain unchanged."
+  },
+  "m176": "What stock is running low?",
+  "@m176": {
+    "description": "What stock is running low?"
+  }
+}

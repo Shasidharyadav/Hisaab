@@ -116,6 +116,7 @@ def test_mobile_business_flow(server,tmp_path):
         expect(page.locator('#metrics')).to_contain_text('₹120')
         assert page.request.get(server+'/manifest.webmanifest').ok
         assert page.request.get(server+'/assets/icon-192.png').ok
+        page.evaluate('window.scrollTo(0,0)')
         page.locator('[data-prompt]').first.click()
         expect(page.locator('#instruction')).to_have_value('What stock is running low?')
         page.locator('[data-nav=home]').click()
@@ -142,4 +143,43 @@ def test_mobile_business_flow(server,tmp_path):
             for tab in ['home','stock','voice','credit','activity']:
                 page.locator('[data-nav='+tab+']').click()
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1'), (width,tab)
+        page.set_viewport_size({'width':390,'height':844})
+        for code,translated in [('te','కొత్త అమ్మకం'),('hi','नई बिक्री'),('ta','புதிய விற்பனை'),('kn','ಹೊಸ ಮಾರಾಟ'),('ml','പുതിയ വിൽപ്പന'),('mr','नवीन विक्री'),('bn','নতুন বিক্রি'),('gu','નવું વેચાણ'),('pa','ਨਵੀਂ ਵਿਕਰੀ')]:
+            page.locator('#uiLanguage').select_option(code)
+            page.locator('[data-nav=home]').click()
+            expect(page.locator('#page-home')).to_contain_text(translated)
+            expect(page.locator('#metrics')).to_contain_text('₹120')
+            page.locator('[data-nav=stock]').click()
+            expect(page.locator('#products')).to_contain_text('QA rice')
+        page.locator('#uiLanguage').select_option('te')
+        page.reload()
+        expect(page.locator('#uiLanguage')).to_have_value('te')
+        page.locator('[data-nav=home]').click()
+        expect(page.locator('#page-home')).to_contain_text('కొత్త అమ్మకం')
+        page.locator('#uiLanguage').select_option('en')
+        assert not errors, errors
+        browser.close()
+
+def test_downloadable_language_pack(server):
+    import json
+    from pathlib import Path
+    arb=json.loads((Path(__file__).resolve().parents[1]/'mobile/lib/l10n/app_en.arb').read_text(encoding='utf-8'))
+    source=[v for k,v in arb.items() if not k.startswith('@')]
+    pack={'version':'a'*64,'code':'fr','name':'French','machine_translated':True,'messages':{v:'FR '+v for v in source}}
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        page=browser.new_page(viewport={'width':390,'height':844})
+        page.route('**/api/localization/languages',lambda route:route.fulfill(json={'version':'a'*64,'languages':[{'code':'fr','name':'French','machine_translated':True}]}))
+        page.route('**/api/localization/packs/fr',lambda route:route.fulfill(json=pack))
+        page.goto(server)
+        expect(page.locator('#uiLanguage option[value=fr]')).to_have_count(1)
+        page.locator('#uiLanguage').select_option('fr')
+        expect(page.locator('#page-home')).to_contain_text('FR New sale')
+        expect(page.locator('#translationWarning')).to_be_visible()
+        page.unroute('**/api/localization/packs/fr')
+        page.reload()
+        expect(page.locator('#uiLanguage')).to_have_value('fr')
+        expect(page.locator('#page-home')).to_contain_text('FR New sale')
+        page.locator('#uiLanguage').select_option('en')
+        expect(page.locator('#translationWarning')).not_to_be_visible()
         browser.close()

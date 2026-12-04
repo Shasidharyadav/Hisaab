@@ -125,6 +125,27 @@ def service_worker(): return FileResponse(BASE/'static/sw.js',media_type='applic
 def health(): return {'status':'ok'}
 @app.get('/api/config')
 def config(): return {'cloud_configured':bool(os.getenv('GOOGLE_CLOUD_PROJECT')),'local_only':not security.production,'authentication_required':security.production}
+@app.get('/api/localization/languages')
+def localization_languages():
+    from app.translations import cached_public,version
+    # Public before sign-in, read-only. Disabled by default.
+    if not security.production or os.getenv('HISAAB_TRANSLATION_PACKS')!='1':
+        return {'version':version(),'languages':[]}
+    try:return {'version':version(),'languages':cached_public(security.db)}
+    except Exception:
+        log.warning('Language pack index unavailable')
+        return {'version':version(),'languages':[]}
+
+@app.get('/api/localization/packs/{code}')
+def localization_pack(code:str):
+    from app.translations import cached_public,valid_code
+    if not valid_code(code) or not security.production or os.getenv('HISAAB_TRANSLATION_PACKS')!='1':
+        raise HTTPException(404,'Language pack unavailable')
+    try:p=cached_public(security.db,code)
+    except Exception:raise HTTPException(503,'Language pack unavailable')
+    if p is None:raise HTTPException(404,'Language pack unavailable')
+    return p
+
 @app.get('/api/session')
 def session(p=Depends(principal)): return {'authenticated':True,'shop_id':p.shop_id if p else 'local','uid':p.uid if p else 'local','role':p.role if p else 'owner'}
 @app.post('/api/login')
