@@ -23,11 +23,18 @@ async def validation_error(request,exc):
     return JSONResponse({'detail':[{'loc':list(e['loc']),'msg':e['msg'],'type':e['type']} for e in exc.errors()]},status_code=422)
 
 
+def mobile_bearer(request):
+    value=request.headers.get('authorization','')
+    if not value.startswith('Bearer ') or len(value)>8192:return None
+    if request.headers.get('origin') or request.cookies.get(COOKIE):return None
+    return value[7:] or None
+
 @app.middleware('http')
 async def perimeter(request:Request,call_next):
     rid=str(uuid.uuid4())
-    limit=3*1024*1024 if request.url.path=='/api/agent/document' else 65536
-    if request.method not in ('GET','HEAD','OPTIONS') and security.production and not security.origin_ok(request.headers.get('origin')):
+    limit=3*1024*1024 if request.url.path in ('/api/agent/document','/api/mobile/voice') else 65536
+    native_login=request.url.path=='/api/mobile/login' and not request.headers.get('origin') and not request.cookies.get(COOKIE)
+    if request.method not in ('GET','HEAD','OPTIONS') and security.production and not (security.origin_ok(request.headers.get('origin')) or mobile_bearer(request) or native_login):
         return JSONResponse({'detail':'Invalid origin'},status_code=403)
     if request.method not in ('GET','HEAD','OPTIONS'):
         try:
@@ -92,13 +99,15 @@ class Command(Input):
 class Document(Input):
     mime:str=Field(max_length=30)
     data:str=Field(max_length=2800000)
+class Audio(Input):
+    data:str=Field(max_length=2800000)
 class Login(Input):
     email:str=Field(min_length=3,max_length=254)
     password:str=Field(min_length=1,max_length=128)
 
 def principal(request:Request):
     if not security.production: return None
-    try: return security.authenticate(request.cookies.get(COOKIE))
+    try: return security.authenticate(mobile_bearer(request) or request.cookies.get(COOKIE))
     except (PermissionError,Conflict): raise HTTPException(401,'Sign in required')
 def store_for(p=Depends(principal)):
     return security.store_for(p) if security.production else local_store
@@ -126,6 +135,25 @@ def login(req:Login):
     response=JSONResponse({'authenticated':True})
     response.set_cookie(COOKIE,cookie,max_age=SESSION_SECONDS,secure=True,httponly=True,samesite='strict',path='/')
     return response
+@app.post('/api/mobile/login')
+def mobile_login(req:Login,request:Request):
+    if not security.production:raise HTTPException(400,'Mobile sign-in requires production configuration.')
+    if request.headers.get('origin') or request.cookies.get(COOKIE):raise HTTPException(403,'Native client required')
+    try:token=security.login(req.email,req.password)
+    except PermissionError:raise HTTPException(401,'Sign-in failed')
+    return {'token':token,'expires_in':SESSION_SECONDS}
+
+@app.post('/api/mobile/voice')
+async def mobile_voice(req:Audio,store=Depends(store_for)):
+    if not os.getenv('GOOGLE_CLOUD_PROJECT'):raise HTTPException(503,'Assistant is not configured.')
+    from hisaab_agent.mobile_voice import decode_recording,transcribe
+    raw=call(decode_recording,req.data)
+    if security.production:await run_in_threadpool(call,store.consume_ai_quota,'text',security.text_limit)
+    try:
+        transcript=await asyncio.wait_for(transcribe(raw),timeout=30)
+    except Exception:raise HTTPException(502,'Voice transcription failed.')
+    return {'transcript':transcript,'status':'review_transcript'}
+
 @app.post('/api/logout')
 def logout():
     response=JSONResponse({'authenticated':False})

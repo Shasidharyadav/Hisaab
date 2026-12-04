@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "Hisaab",
+    "slug": "hisaab",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "hisaab",
+    "ios": {
+      "bundleIdentifier": "com.teamkeystone.hisaab",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Record your spoken business instructions.",
+        "NSCameraUsageDescription": "Photograph invoices for review.",
+        "NSPhotoLibraryUsageDescription": "Choose an invoice to review.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.teamkeystone.hisaab",
+      "versionCode": 1,
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA"
+      ],
+      "allowBackup": false
+    },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Hisaab to record spoken business instructions.",
+          "enableBackgroundRecording": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Choose an invoice for review.",
+          "cameraPermission": "Photograph an invoice for review.",
+          "microphonePermission": false
+        }
+      ],
+      "expo-secure-store"
+    ]
+  }
+}
