@@ -21,13 +21,15 @@ class LiveVoice {
   Timer? _timer;
   bool _playerOpen=false,_playing=false,_disposed=false,_closing=false;
   bool recording=false,processing=false,connecting=false;
-  Future<void> _output(List<int> bytes) async {
-    if(_disposed||recording||_closing)return;
+  int _epoch=0;
+  Future<void> _audio=Future.value();
+  Future<void> _output(List<int> bytes,int epoch) async {
+    if(_disposed||recording||_closing||epoch!=_epoch)return;
     if(!_playerOpen){await player.openPlayer();_playerOpen=true;}
     if(!_playing){await player.startPlayerFromStream(codec:Codec.pcm16,interleaved:true,numChannels:1,sampleRate:24000,bufferSize:4096);_playing=true;}
     await player.feedUint8FromStream(Uint8List.fromList(bytes));
   }
-  Future<void> stopAudio() async {if(_playing){_playing=false;await player.stopPlayer();}}
+  Future<void> stopAudio() async {_epoch++;await _audio.catchError((Object _){});if(_playing){_playing=false;await player.stopPlayer();}}
   Future<void> start() async {
     if(_disposed||recording||connecting||processing||_closing)return;
     connecting=true;status('Connecting…');
@@ -38,7 +40,7 @@ class LiveVoice {
         final ready=Completer<void>();
         final socket=await api.connectLive();if(_disposed||_closing){await socket.close();return;}_socket=socket;
         _socketSub=socket.listen((data){
-          if(data is List<int>){unawaited(_output(data).catchError((Object e){status('Audio playback unavailable.');}));return;}
+          if(data is List<int>){final epoch=_epoch;_audio=_audio.then((_)=>_output(data,epoch)).catchError((Object e){if(!_disposed)status('Audio playback unavailable.');});return;}
           if(data is! String)return;
           try{
             final m=jsonDecode(data) as Json;

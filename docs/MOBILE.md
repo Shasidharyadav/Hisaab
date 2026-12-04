@@ -32,3 +32,6 @@ V2 adds movement draft approval, invoice image review, proactive signals, latest
 
 ## Premium interaction redesign
 See [Design system](DESIGN_SYSTEM.md). Home is voice-first; stock and customer entry, manual sale, invoice review and transaction approval use focused bottom sheets. All movement approvals in the mobile UI now use expiring drafts, and receipts render only after the actual commit. Voice and typed workflows stream safe observed progress; technical details live behind a disclosure.
+
+## Native clients
+A separate Flutter/Dart client is located in [mobile/](../mobile/README.md). Its native Android/iOS screens share the same API and approval policies. This is not a wrapper of the PWA. Native build and physical-device acceptance status is tracked separately.

@@ -16,7 +16,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  Api get api=>widget.api;
  late final LiveVoice live;
  final email=TextEditingController(),password=TextEditingController(),query=TextEditingController(),instruction=TextEditingController();
- Json? session,summary,draft,receipt;
+ Json? session,summary,draft;
  Json state={},alerts={};
  List<Json> workflows=[],conversation=[];
  String voiceStatus='Ready when you are',reply='',error='',briefing='';
@@ -26,7 +26,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  List<Json> get customers=>rows(state['customers']);
  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);live=LiveVoice(api,onVoice, (s){if(mounted)setState(()=>voiceStatus=s);});unawaited(restore());}
  @override void dispose(){WidgetsBinding.instance.removeObserver(this);unawaited(live.dispose());for(final c in [email,password,query,instruction]){c.dispose();}super.dispose();}
- @override void didChangeAppLifecycleState(AppLifecycleState s){if(s==AppLifecycleState.paused||s==AppLifecycleState.detached||s==AppLifecycleState.inactive){unawaited(live.close());}}
+ @override void didChangeAppLifecycleState(AppLifecycleState s){if(s==AppLifecycleState.paused||s==AppLifecycleState.detached){unawaited(live.close());}}
  Future<void> restore() async {
   try{if(await api.restore()){session=await api.call('session') as Json;await refresh();}}
   catch(e){session=null;error=e.toString();}
@@ -45,7 +45,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  }
  Future<void> signOut() async{
   generation++;await live.close();await api.logout();
-  if(!mounted)return;setState((){session=null;summary=null;state={};alerts={};workflows=[];conversation=[];draft=null;receipt=null;reply='';briefing='';page=0;password.clear();instruction.clear();query.clear();});
+  if(!mounted)return;setState((){session=null;summary=null;state={};alerts={};workflows=[];conversation=[];draft=null;reply='';briefing='';page=0;password.clear();instruction.clear();query.clear();});
  }
  void go(int index){setState((){page=index;query.clear();});}
  void onVoice(Json message){
@@ -62,6 +62,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  String stepLabel(Map s)=>(s['tool']??s['agent']??'Checking request').toString().replaceAll('_',' ');
  Future<void> acceptDraft(Json d) async{
   if(!mounted||session==null)return;
+  if(busy&&draft!=null){try{await api.call('${draftPath(d)}/cancel',{'confirmation_token':d['confirmation_token']});}catch(_){}return;}
   if(draft!=null&&draft!['draft_id']!=d['draft_id']){
    try{await api.call('${draftPath(draft!)}/cancel',{'confirmation_token':draft!['confirmation_token']});}
    catch(_){try{await api.call('${draftPath(d)}/cancel',{'confirmation_token':d['confirmation_token']});}catch(_){}if(mounted)setState(()=>error='Previous draft could not be discarded. Review it first.');return;}
@@ -73,7 +74,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   await run(()async{
    final result=await api.call('${draftPath(d)}/commit',{'approved':true,'confirmation_token':d['confirmation_token']}) as Json;
    if(!mounted)return;
-   setState((){draft=null;receipt=result;});
+   setState((){draft=null;});
    await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(24,0,24,24),child:Column(mainAxisSize:MainAxisSize.min,children:[
      const CircleAvatar(radius:30,backgroundColor:accent,child:Icon(Icons.check,color:forest,size:32)),
      const SizedBox(height:14),Text('Transaction recorded',style:Theme.of(ctx).textTheme.titleLarge),
@@ -211,7 +212,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  @override Widget build(BuildContext context){
   if(initial)return const Scaffold(body:Center(child:CircularProgressIndicator()));
   if(session==null)return loginScreen();
-  return Scaffold(appBar:AppBar(title:const Text('hisaab.',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800,letterSpacing:-1.7)),actions:[IconButton(tooltip:'Refresh',onPressed:busy?null:()=>run(refresh),icon:const Icon(Icons.refresh)),PopupMenuButton<String>(onSelected:(v){if(v=='logout'){unawaited(signOut());}else if(v=='memory'){unawaited(run(()async{await api.call('agent/context/clear',{});}));}},itemBuilder:(_)=>const [PopupMenuItem(value:'memory',child:Text('Clear remembered context')),PopupMenuItem(value:'logout',child:Text('Sign out'))])]),
+  return Scaffold(appBar:AppBar(title:const Text('hisaab.',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800,letterSpacing:-1.7)),actions:[IconButton(tooltip:'Refresh',onPressed:busy?null:()=>run(refresh),icon:const Icon(Icons.refresh)),PopupMenuButton<String>(onSelected:(v){if(v=='logout'&&!busy){unawaited(signOut());}else if(v=='memory'){unawaited(run(()async{await api.call('agent/context/clear',{});}));}},itemBuilder:(_)=>const [PopupMenuItem(value:'memory',child:Text('Clear remembered context')),PopupMenuItem(value:'logout',child:Text('Sign out'))])]),
    body:SafeArea(child:RefreshIndicator(onRefresh:()=>run(refresh),child:ListView(key:PageStorageKey(page),padding:const EdgeInsets.fromLTRB(20,10,20,24),children:[if(busy)const LinearProgressIndicator(minHeight:2),if(draft!=null)draftPanel(),if(error.isNotEmpty)Padding(padding:const EdgeInsets.only(bottom:8),child:Text(error,style:const TextStyle(color:Colors.red))),[home,stock,voice,credit,activity][page](),]))),
    bottomNavigationBar:NavigationBar(backgroundColor:Colors.white,indicatorColor:accent,selectedIndex:page,onDestinationSelected:go,destinations:const [NavigationDestination(icon:Icon(Icons.home_outlined),label:'Home'),NavigationDestination(icon:Icon(Icons.inventory_2_outlined),label:'Stock'),NavigationDestination(icon:Icon(Icons.mic),label:'Speak'),NavigationDestination(icon:Icon(Icons.account_balance_wallet_outlined),label:'Credit'),NavigationDestination(icon:Icon(Icons.insights_outlined),label:'Activity')]));
  }
