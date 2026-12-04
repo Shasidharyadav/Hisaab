@@ -587,5 +587,125 @@
   "m146": "No customers found",
   "@m146": {
     "description": "No customers found"
+  },
+  "m147": "Check the details before you record anything.",
+  "@m147": {
+    "description": "Check the details before you record anything."
+  },
+  "m148": "Review extracted details against your original. No records change.",
+  "@m148": {
+    "description": "Review extracted details against your original. No records change."
+  },
+  "m149": "Send this image to Gemini for extraction. Only share documents you are authorized to use. No business record will change.",
+  "@m149": {
+    "description": "Send this image to Gemini for extraction. Only share documents you are authorized to use. No business record will change."
+  },
+  "m150": "Credit limit",
+  "@m150": {
+    "description": "Credit limit"
+  },
+  "m151": "New outstanding",
+  "@m151": {
+    "description": "New outstanding"
+  },
+  "m152": "Leave blank for full cash",
+  "@m152": {
+    "description": "Leave blank for full cash"
+  },
+  "m153": "Server verifies on review",
+  "@m153": {
+    "description": "Server verifies on review"
+  },
+  "m154": "Reorder suggestions",
+  "@m154": {
+    "description": "Reorder suggestions"
+  },
+  "m155": "No stock or credit risk signals.",
+  "@m155": {
+    "description": "No stock or credit risk signals."
+  },
+  "m156": "Cloud AI is not configured. Manual records remain available.",
+  "@m156": {
+    "description": "Cloud AI is not configured. Manual records remain available."
+  },
+  "m157": "Local workspace",
+  "@m157": {
+    "description": "Local workspace"
+  },
+  "m158": "Received",
+  "@m158": {
+    "description": "Received"
+  },
+  "m159": "Added to ledger",
+  "@m159": {
+    "description": "Added to ledger"
+  },
+  "m160": "Near credit limit",
+  "@m160": {
+    "description": "Near credit limit"
+  },
+  "m161": "Price per kg (₹)",
+  "@m161": {
+    "description": "Price per kg (₹)"
+  },
+  "m162": "Price per litre (₹)",
+  "@m162": {
+    "description": "Price per litre (₹)"
+  },
+  "m163": "Price per piece (₹)",
+  "@m163": {
+    "description": "Price per piece (₹)"
+  },
+  "m164": "Repayment received",
+  "@m164": {
+    "description": "Repayment received"
+  },
+  "m165": "Stock received",
+  "@m165": {
+    "description": "Stock received"
+  },
+  "m166": "Draft discarded. No records changed.",
+  "@m166": {
+    "description": "Draft discarded. No records changed."
+  },
+  "m167": "Review stock, sales and customer credit using your shop records.",
+  "@m167": {
+    "description": "Review stock, sales and customer credit using your shop records."
+  },
+  "m168": "App access and privacy",
+  "@m168": {
+    "description": "App access and privacy"
+  },
+  "m169": "Assistant connection",
+  "@m169": {
+    "description": "Assistant connection"
+  },
+  "m170": "Install on this phone",
+  "@m170": {
+    "description": "Install on this phone"
+  },
+  "m171": "Hisaab prepares. You approve.",
+  "@m171": {
+    "description": "Hisaab prepares. You approve."
+  },
+  "m172": "You review every sale before it is recorded.",
+  "@m172": {
+    "description": "You review every sale before it is recorded."
+  },
+  "m173": "Save this recording locally for later review and processing? It will not commit anything.",
+  "@m173": {
+    "description": "Save this recording locally for later review and processing? It will not commit anything."
+  },
+  "m174": "Send this invoice image to the assistant for review? Only upload documents you are authorized to share.",
+  "@m174": {
+    "description": "Send this invoice image to the assistant for review? Only upload documents you are authorized to share."
+  },
+  "m175": "Clear remembered product and customer references? Business records remain unchanged.",
+  "@m175": {
+    "description": "Clear remembered product and customer references? Business records remain unchanged."
+  },
+  "m176": "What stock is running low?",
+  "@m176": {
+    "description": "What stock is running low?"
   }
 }

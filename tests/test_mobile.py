@@ -142,4 +142,19 @@ def test_mobile_business_flow(server,tmp_path):
             for tab in ['home','stock','voice','credit','activity']:
                 page.locator('[data-nav='+tab+']').click()
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1'), (width,tab)
+        page.set_viewport_size({'width':390,'height':844})
+        for code,translated in [('te','కొత్త అమ్మకం'),('hi','नई बिक्री'),('ta','புதிய விற்பனை'),('kn','ಹೊಸ ಮಾರಾಟ'),('ml','പുതിയ വിൽപ്പന'),('mr','नवीन विक्री'),('bn','নতুন বিক্রি'),('gu','નવું વેચાણ'),('pa','ਨਵੀਂ ਵਿਕਰੀ')]:
+            page.locator('#uiLanguage').select_option(code)
+            page.locator('[data-nav=home]').click()
+            expect(page.locator('#page-home')).to_contain_text(translated)
+            expect(page.locator('#metrics')).to_contain_text('₹120')
+            page.locator('[data-nav=stock]').click()
+            expect(page.locator('#products')).to_contain_text('QA rice')
+        page.locator('#uiLanguage').select_option('te')
+        page.reload()
+        expect(page.locator('#uiLanguage')).to_have_value('te')
+        page.locator('[data-nav=home]').click()
+        expect(page.locator('#page-home')).to_contain_text('కొత్త అమ్మకం')
+        page.locator('#uiLanguage').select_option('en')
+        assert not errors, errors
         browser.close()

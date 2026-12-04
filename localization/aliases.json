@@ -58,5 +58,17 @@
   "Choose a record first.": "Choose a record.",
   "Review required": "REVIEW REQUIRED",
   "Review repayment": "Record repayment",
-  "Review stock receipt": "Stock receipt"
+  "Review stock receipt": "Stock receipt",
+  "No stock or credit risk signals": "No stock or credit risk signals.",
+  "Check extraction against the original. No stock changes.": "Review extracted details against your original. No records change.",
+  "Review sale ": "Review sale",
+  "Collect ↗": "Collect credit",
+  "Receive stock ↗": "Receive stock",
+  "Receive stock for": "Receive stock",
+  "View repayment for": "Record repayment",
+  "Speak a sale, check stock or collect credit.": "Speak naturally in your language.",
+  "Summarize my recorded sales and cash collections.": "Summarize my sales",
+  "Show products that need restocking.": "What stock is running low?",
+  "Summarize the outstanding customer balances.": "Who owes me?",
+  "Review my recorded sales.": "Summarize my sales"
 }
