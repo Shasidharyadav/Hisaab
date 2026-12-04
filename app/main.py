@@ -32,7 +32,7 @@ def mobile_bearer(request):
 @app.middleware('http')
 async def perimeter(request:Request,call_next):
     rid=str(uuid.uuid4())
-    limit=3*1024*1024 if request.url.path in ('/api/agent/document','/api/mobile/voice') else 65536
+    limit=3*1024*1024 if request.url.path in ('/api/agent/document','/api/mobile/voice','/api/agent/transcribe') else 65536
     native_login=request.url.path=='/api/mobile/login' and not request.headers.get('origin') and not request.cookies.get(COOKIE)
     if request.method not in ('GET','HEAD','OPTIONS') and security.production and not (security.origin_ok(request.headers.get('origin')) or mobile_bearer(request) or native_login):
         return JSONResponse({'detail':'Invalid origin'},status_code=403)
@@ -101,6 +101,12 @@ class Document(Input):
     data:str=Field(max_length=2800000)
 class Audio(Input):
     data:str=Field(max_length=2800000)
+class Speech(Input):
+    data:str=Field(max_length=1300000)
+    language:str=Field(default='auto',max_length=32)
+class SpokenReply(Input):
+    text:str=Field(min_length=1,max_length=1000)
+    language:str=Field(default='en-IN',max_length=16)
 class Login(Input):
     email:str=Field(min_length=3,max_length=254)
     password:str=Field(min_length=1,max_length=128)
@@ -153,6 +159,44 @@ async def mobile_voice(req:Audio,store=Depends(store_for)):
         transcript=await asyncio.wait_for(transcribe(raw),timeout=30)
     except Exception:raise HTTPException(502,'Voice transcription failed.')
     return {'transcript':transcript,'status':'review_transcript'}
+
+@app.get('/api/capabilities')
+def capabilities():
+    from hisaab_agent.cloud_services import enabled
+    return {k.lower():enabled(k) for k in ('SPEECH','TTS','DOCUMENT_AI','VISION','SEMANTIC')}
+
+@app.post('/api/agent/transcribe')
+async def speech_fallback(req:Speech,store=Depends(store_for)):
+    import time
+    from hisaab_agent.cloud_services import enabled,pcm16,recognize,measured
+    if not enabled('SPEECH'):raise HTTPException(503,'Speech fallback is not configured.')
+    raw=call(pcm16,req.data)
+    if security.production:await run_in_threadpool(call,store.consume_ai_quota,'speech',min(security.text_limit,30))
+    start=time.perf_counter()
+    try:
+        result=await run_in_threadpool(recognize,raw,req.language)
+    except Conflict as e:raise HTTPException(409,str(e))
+    except Exception:
+        await run_in_threadpool(measured,store,'chirp3',start,'failed')
+        raise HTTPException(502,'Speech transcription failed.')
+    await run_in_threadpool(measured,store,'chirp3',start,'ok')
+    return result
+
+@app.post('/api/agent/speak')
+async def spoken_reply(req:SpokenReply,store=Depends(store_for)):
+    import base64,time
+    from hisaab_agent.cloud_services import enabled,speak,measured
+    if not enabled('TTS'):raise HTTPException(503,'Speech synthesis is not configured.')
+    if len(req.text.encode('utf-8'))>4500:raise HTTPException(400,'Shorten the text.')
+    if security.production:await run_in_threadpool(call,store.consume_ai_quota,'tts',min(security.text_limit,30))
+    start=time.perf_counter()
+    try:audio=await run_in_threadpool(speak,req.text,req.language)
+    except Conflict as e:raise HTTPException(409,str(e))
+    except Exception:
+        await run_in_threadpool(measured,store,'cloud_tts',start,'failed')
+        raise HTTPException(502,'Speech synthesis failed.')
+    await run_in_threadpool(measured,store,'cloud_tts',start,'ok')
+    return {'mime':'audio/mpeg','data':base64.b64encode(audio).decode()}
 
 @app.post('/api/logout')
 def logout():
