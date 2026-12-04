@@ -49,7 +49,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   finally{if(mounted)setState(()=>busy=false);}
  }
  Future<void> signOut() async{
-  generation++;await live.close();try{await notifications.disable();}catch(_){}await api.logout();
+  generation++;await live.close();try{await notifications.disable();}catch(_){}await api.logout(revoke:true);
   if(!mounted)return;setState((){session=null;summary=null;state={};alerts={};capabilities={};notificationsOn=false;workflows=[];conversation=[];draft=null;reply='';briefing='';page=0;password.clear();instruction.clear();query.clear();});
  }
  Future<void> renewNotifications()async{if(capabilities['notifications']!=true||session?['role']!='owner'||!notifications.configured)return;try{await notifications.renew('${session!['shop_id']}:${session!['uid']}');}catch(_){} }

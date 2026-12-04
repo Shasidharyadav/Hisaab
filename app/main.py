@@ -10,6 +10,7 @@ from pydantic import BaseModel, StrictInt, StrictBool, Field, ConfigDict
 from starlette.concurrency import run_in_threadpool
 from app.core import Store, Conflict
 from app.security import Security, COOKIE, SESSION_SECONDS
+from app.auth_guard import LoginLimit
 from app.observability import ObservabilityMiddleware,configure,shutdown,emit,shop_diagnostics
 BASE=Path(__file__).resolve().parents[1]
 log=logging.getLogger('hisaab')
@@ -120,6 +121,10 @@ def principal(request:Request):
     except (PermissionError,Conflict): raise HTTPException(401,'Sign in required')
 def store_for(p=Depends(principal)):
     return security.store_for(p) if security.production else local_store
+def owner_store(p=Depends(principal)):
+    if security.production and p.role!='owner':raise HTTPException(403,'Owner access required.')
+    return security.store_for(p) if security.production else local_store
+
 def call(fn,*args):
     try: return fn(*args)
     except Conflict as e: raise HTTPException(409,str(e))
@@ -161,6 +166,7 @@ def session(p=Depends(principal)): return {'authenticated':True,'shop_id':p.shop
 def login(req:Login):
     if not security.production: raise HTTPException(400,'Local mode does not require sign-in')
     try: cookie=security.login(req.email,req.password)
+    except LoginLimit: raise HTTPException(429,'Too many sign-in attempts. Try again shortly.',headers={'Retry-After':'300'})
     except PermissionError: raise HTTPException(401,'Sign-in failed')
     response=JSONResponse({'authenticated':True})
     response.set_cookie(COOKIE,cookie,max_age=SESSION_SECONDS,secure=True,httponly=True,samesite='strict',path='/')
@@ -236,7 +242,11 @@ def unregister_device(req:NotificationDevice,p=Depends(principal)):
     return call(unregister,security.store_for(p),p,req.token)
 
 @app.post('/api/logout')
-def logout():
+def logout(request:Request):
+    token=mobile_bearer(request) or request.cookies.get(COOKIE)
+    if security.production and token:
+        try:security.revoke_session(token)
+        except PermissionError:pass  # already expired or revoked
     response=JSONResponse({'authenticated':False})
     response.delete_cookie(COOKIE,path='/',secure=True,httponly=True,samesite='strict')
     return response
@@ -252,9 +262,9 @@ def diagnostics(p=Depends(principal)):
 @app.get('/api/telemetry')
 def telemetry(store=Depends(store_for)): return store.telemetry()
 @app.post('/api/products')
-def product(req:Product,store=Depends(store_for)): return call(store.add_product,req.name,req.unit,req.price,req.stock,req.threshold)
+def product(req:Product,store=Depends(owner_store)): return call(store.add_product,req.name,req.unit,req.price,req.stock,req.threshold)
 @app.post('/api/customers')
-def customer(req:Customer,store=Depends(store_for)): return call(store.add_customer,req.name,req.credit_limit)
+def customer(req:Customer,store=Depends(owner_store)): return call(store.add_customer,req.name,req.credit_limit)
 @app.post('/api/drafts')
 def draft(req:Draft,store=Depends(store_for)): return call(store.prepare,req.model_dump())
 @app.post('/api/drafts/{draft_id}/commit')
@@ -262,11 +272,11 @@ def commit(draft_id:str,req:Confirm,store=Depends(store_for)): return call(store
 @app.post('/api/drafts/{draft_id}/cancel')
 def cancel(draft_id:str,req:Cancel,store=Depends(store_for)): return call(store.cancel,draft_id,req.confirmation_token)
 @app.post('/api/movements/{kind}')
-def movement(kind:str,req:Movement,store=Depends(store_for)): return call(store.movement,kind,req.entity_id,req.amount,req.request_id,req.approved)
+def movement(kind:str,req:Movement,store=Depends(owner_store)): return call(store.movement,kind,req.entity_id,req.amount,req.request_id,req.approved)
 @app.post('/api/actions')
-def prepare_action(req:Action,store=Depends(store_for)):return call(store.prepare_action,req.kind,req.entity_id,req.amount)
+def prepare_action(req:Action,store=Depends(owner_store)):return call(store.prepare_action,req.kind,req.entity_id,req.amount)
 @app.post('/api/actions/{draft_id}/commit')
-def commit_action(draft_id:str,req:Confirm,store=Depends(store_for)):return call(store.commit_action,draft_id,req.approved,req.confirmation_token)
+def commit_action(draft_id:str,req:Confirm,store=Depends(owner_store)):return call(store.commit_action,draft_id,req.approved,req.confirmation_token)
 @app.post('/api/actions/{draft_id}/cancel')
 def cancel_action(draft_id:str,req:Cancel,store=Depends(store_for)):return call(store.cancel_action,draft_id,req.confirmation_token)
 @app.get('/api/agent/workflows')
@@ -334,7 +344,29 @@ async def live(ws:WebSocket):
     if not os.getenv('GOOGLE_CLOUD_PROJECT'):
         await ws.accept(); await ws.send_json({'type':'error','text':'Google Cloud credentials/project not configured.'}); await ws.close(); return
     from app.live import bridge
-    try: await asyncio.wait_for(bridge(ws,store),timeout=300)
+    async def recheck():
+        if not security.production:return
+        while True:
+            await asyncio.sleep(30)
+            try:
+                current=await run_in_threadpool(security.authenticate,bearer or ws.cookies.get(COOKIE))
+                if current!=p:raise PermissionError()
+            except Exception:
+                return
+    async def guarded_bridge():
+        if not security.production:return await bridge(ws,store)
+        tasks=[asyncio.create_task(bridge(ws,store)),asyncio.create_task(recheck())]
+        try:
+            done,_=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+            if tasks[1] in done:
+                tasks[0].cancel();await asyncio.gather(tasks[0],return_exceptions=True)
+                try:await ws.close(code=1008)
+                except Exception:pass
+            else:tasks[0].result()
+        finally:
+            for task in tasks:task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
+    try: await asyncio.wait_for(guarded_bridge(),timeout=300)
     except asyncio.TimeoutError:
         try: await ws.close(code=1000)
         except Exception: pass
