@@ -25,3 +25,7 @@ Implemented: catalogue creation, customers, stock receipt, repayments, multi-ite
 Pending: live cloud verification, Firestore + authenticated tenant isolation, Agent Runtime deployment/registration in Gemini Enterprise, production cancellation/reversal and robust durable offline sync, automated WhatsApp/UPI, real noise/code-switch evaluation and reconciled unit economics. No real payment or message is sent. Do not expose public network access before authentication and authorization. Audio queue is stored in the user's browser; delete queued recordings after use. No credentials should be committed.
 
 Branches: main stable; develop integration; feature/* through PR. Evaluation fixtures are only test cases, not application data or measured results. See docs/BUILD_PLAN.md.
+
+## Installable mobile experience
+
+The responsive PWA has Home, Stock, Voice, Credit and Activity tabs, real empty-state onboarding, searchable records, a live audio console, and review-before-commit billing. On a phone use an HTTPS deployment, Safari Add to Home Screen (iOS) or Chrome Install app (Android). It is not an App Store APK/IPA. The service worker caches only the app shell; business data remains server-side. Audio saved with consent stays in browser IndexedDB for up to 24 hours (expired entries are purged when the app opens). No credentials are bundled. Never expose the current unauthenticated single-shop backend publicly. See docs/MOBILE.md.
