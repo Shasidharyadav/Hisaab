@@ -16,7 +16,7 @@ def test_no_content_in_telemetry(monkeypatch):
 def test_gateway_correlation_and_path_redaction(monkeypatch):
     entries=[]
     monkeypatch.setattr(o.LOG,'info',lambda s:entries.append(json.loads(s)))
-    c=TestClient(main.app)
+    c=TestClient(main.app, base_url="http://localhost")
     res=c.get('/api/no-such-route/secret-record')
     assert res.status_code==404
     entry=next(x for x in entries if x['event']=='http_request')

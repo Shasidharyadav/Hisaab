@@ -169,3 +169,28 @@ def test_local_demo_blocks_rebinding_and_cross_origin(monkeypatch,tmp_path):
     body={'name':'Test','unit':'unit','price':100,'stock':1,'threshold':0}
     assert c.post('/api/products',json=body,headers={'Origin':'http://evil.example'}).status_code==403
     assert c.post('/api/products',json=body,headers={'Origin':'http://localhost:8080'}).status_code==200
+
+
+def test_direct_local_startup_guards_http_and_websocket(monkeypatch,tmp_path):
+    from starlette.websockets import WebSocketDisconnect
+    from app.security import Security
+
+    monkeypatch.setenv('HISAAB_MODE','local')
+    monkeypatch.delenv('HISAAB_LOCAL_ORIGIN',raising=False)
+    monkeypatch.delenv('GOOGLE_CLOUD_PROJECT',raising=False)
+    monkeypatch.setattr(main,'security',Security())
+    monkeypatch.setattr(main,'local_store',Store(tmp_path/'direct-local.sqlite3'))
+    local=TestClient(main.app,base_url='http://127.0.0.1:8765')
+    allowed={'Origin':'http://127.0.0.1:8765'}
+    body={'name':'Test','unit':'unit','price':100,'stock':1,'threshold':0}
+    assert local.get('/api/state',headers={'Host':'outside.example'}).status_code==403
+    assert local.post('/api/products',json=body,headers={'Origin':'http://localhost:8765'}).status_code==403
+    assert local.post('/api/products',json=body,headers={'Sec-Fetch-Site':'cross-site'}).status_code==403
+    for invalid in ({'Host':'outside.example',**allowed},{'Origin':'http://localhost:8765'}):
+        with pytest.raises(WebSocketDisconnect):
+            with local.websocket_connect('ws://127.0.0.1:8765/ws/live',headers=invalid):
+                pass
+    with local.websocket_connect('ws://127.0.0.1:8765/ws/live',headers=allowed) as ws:
+        assert ws.receive_json()['type']=='error'  # Origin accepted, cloud unconfigured.
+    assert local.get('/api/state').json()['products']==[]
+    assert local.post('/api/products',json=body,headers=allowed).status_code==200

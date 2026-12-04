@@ -8,6 +8,24 @@ from app.auth_guard import AuthGuard,LoginLimit
 COOKIE='__Host-hisaab'
 SESSION_SECONDS=8*3600
 
+_LOOPBACK_HOST = re.compile(r'(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?', re.IGNORECASE)
+
+def local_request_allowed(headers, *, browser_origin_required):
+    host = headers.get('host', '')
+    if not _LOOPBACK_HOST.fullmatch(host):
+        return False
+    origin = headers.get('origin')
+    configured = os.getenv('HISAAB_LOCAL_ORIGIN')
+    if configured and host != urlsplit(configured).netloc:
+        return False
+    if not browser_origin_required:
+        return True
+    expected = configured or f'http://{host.lower()}'
+    if origin is not None or configured:
+        return origin == expected
+    # Command-line clients omit Fetch Metadata and Origin.
+    return headers.get('sec-fetch-site') in (None, 'same-origin')
+
 @dataclass(frozen=True)
 class Principal:
     uid:str
