@@ -116,6 +116,7 @@ def test_mobile_business_flow(server,tmp_path):
         expect(page.locator('#metrics')).to_contain_text('₹120')
         assert page.request.get(server+'/manifest.webmanifest').ok
         assert page.request.get(server+'/assets/icon-192.png').ok
+        page.evaluate('window.scrollTo(0,0)')
         page.locator('[data-prompt]').first.click()
         expect(page.locator('#instruction')).to_have_value('What stock is running low?')
         page.locator('[data-nav=home]').click()

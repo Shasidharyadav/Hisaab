@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hisaab/core/catalog.dart';
+import 'package:hisaab/core/catalog.dart' show catalog,aliases;
 import 'package:hisaab/core/i18n.dart';
 void main(){
  test('all ten languages have equal coverage and valid aliases',(){
