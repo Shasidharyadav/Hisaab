@@ -3,7 +3,14 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HISAAB_MODE=production PORT=808
 WORKDIR /app
 COPY requirements.txt requirements-cloud.txt requirements-runtime.txt ./
 ARG INSTALL_MANAGED_RUNTIME=0
-RUN if [ "$INSTALL_MANAGED_RUNTIME" = 1 ]; then pip install --no-cache-dir -r requirements-runtime.txt; else pip install --no-cache-dir -r requirements-cloud.txt; fi && pip check && useradd --create-home --uid 10001 appuser
+# Refresh security fixes from the image's configured Debian repositories.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+RUN python -m pip install --no-cache-dir --upgrade pip \
+    && if [ "$INSTALL_MANAGED_RUNTIME" = 1 ]; then python -m pip install --no-cache-dir -r requirements-runtime.txt; else python -m pip install --no-cache-dir -r requirements-cloud.txt; fi \
+    && python -m pip check \
+    && python -c "import ensurepip,pathlib; [p.unlink() for p in (pathlib.Path(ensurepip.__file__).parent/'_bundled').glob('pip-*.whl')]" \
+    && useradd --create-home --uid 10001 appuser
 COPY app app
 COPY hisaab_agent hisaab_agent
 COPY static static
