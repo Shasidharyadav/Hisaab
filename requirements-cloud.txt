@@ -1,3 +1,5 @@
 -r requirements.txt
 google-genai
 google-adk
+google-cloud-firestore>=2.20,<3
+firebase-admin>=6.8,<8
