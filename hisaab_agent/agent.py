@@ -6,6 +6,9 @@ def make_agent(registry):
     from google.adk.agents import Agent
     from google.adk.tools import AgentTool
     model=os.environ['GEMINI_PLANNER_MODEL']
+    def budget(callback_context,llm_request):
+        registry.reserve_model_call(callback_context.agent_name)
+        return None
     def bind(key,fn):
         @functools.wraps(fn)
         def call(*args,**kwargs):
@@ -22,13 +25,13 @@ def make_agent(registry):
         if registry.read_only:names=[x for x in names if not x.startswith('prepare_')]
         specialist=Agent(name=domain+'_agent',model=model,description=description,
             instruction=POLICY+' Specialist: '+description+' Return factual findings or a reviewable proposal to the coordinator.',
-            tools=[wrapped[x] for x in names])
+            tools=[wrapped[x] for x in names],before_model_callback=budget)
         specialists.append(AgentTool(agent=specialist))
     direct=['search_products','search_customers','get_context','get_summary','get_business_alerts']
     if not registry.read_only:direct+=['prepare_sale','prepare_restock','prepare_repayment']
     return Agent(name='hisaab_orchestrator',model=model,description='Coordinates governed business workflows',
         instruction=POLICY+""" Use the fewest necessary tools. Delegate complex questions to relevant specialists, passing exact IDs and findings. For a usual-items sale consult customer_agent for history before preparing. For combined sale and procurement, consult stock and reorder analysis. Use authoritative tool totals. No tool commits financial records. Respond concisely in the user's language.""",
-        tools=[wrapped[k] for k in direct]+specialists)
+        tools=[wrapped[k] for k in direct]+specialists,before_model_callback=budget)
 async def run_command(store,text,channel='text',read_only=False):
     from google.adk.runners import Runner
     from google.adk.sessions import InMemorySessionService

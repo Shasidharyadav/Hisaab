@@ -155,9 +155,9 @@ class Store:
     def load_agent_context(self):
         with closing(self.connect()) as c:
             row=c.execute("SELECT payload FROM agent_context WHERE id='local'").fetchone()
-            return json.loads(row['payload']) if row else {}
+            data=json.loads(row['payload']) if row else {};return data.get('value',{}) if data.get('expires',0)>time.time() else {}
     def save_agent_context(self,payload):
-        with closing(self.connect()) as c,c:c.execute("INSERT OR REPLACE INTO agent_context VALUES('local',?)",(json.dumps(payload),))
+        with closing(self.connect()) as c,c:c.execute("INSERT OR REPLACE INTO agent_context VALUES('local',?)",(json.dumps({'value':payload,'expires':time.time()+7*86400}),))
     def clear_agent_context(self):
         with closing(self.connect()) as c,c:c.execute("DELETE FROM agent_context WHERE id='local'")
     def record_workflow(self,payload):

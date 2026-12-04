@@ -22,7 +22,11 @@ class ToolRegistry:
     def __init__(self,store,channel='text',memory=None,max_calls=24,read_only=False):
         self.store=store; self.channel=channel;self.memory=memory or {};self.max_calls=max_calls;self.read_only=read_only
         self.trace=[];self.draft=None;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
-        self.calls=0;self.context={};self.functions=self._build()
+        self.calls=0;self.model_calls=0;self.agents=[];self.context={};self.functions=self._build()
+    def reserve_model_call(self,agent):
+        with self.lock:
+            if self.model_calls>=12:raise Conflict('Shared model-call budget exhausted.')
+            self.model_calls+=1;self.agents.append(str(agent))
     def invoke(self,key,args):
         with self.lock:
             if key not in self.functions:return {'error':'Unknown tool'}
@@ -167,8 +171,8 @@ class ToolRegistry:
             ('credit',get_credit_exposure),('finance',get_cash_position),('insights',get_top_products),('finance',get_recent_movements),
             ('document',review_invoice_lines),('proactive',get_business_alerts),('customer',get_context)]}
     def finish(self,status='completed'):
-        self.store.save_agent_context({**self.memory,**self.context})
-        record={'kind':'agent_workflow','workflow_id':self.workflow_id,'channel':self.channel,'status':status,'steps':list(self.trace),'draft_kind':self.draft.get('kind','sale') if self.draft else None,'draft_id':self.draft['draft_id'] if self.draft else None}
+        if self.context and not self.read_only:self.store.save_agent_context({**self.memory,**self.context})
+        record={'kind':'agent_workflow','workflow_id':self.workflow_id,'channel':self.channel,'status':status,'steps':list(self.trace),'model_calls':self.model_calls,'model_agents':list(self.agents),'draft_kind':self.draft.get('kind','sale') if self.draft else None,'draft_id':self.draft['draft_id'] if self.draft else None}
         self.store.record_workflow(record)
         return record
     def discard_pending(self):
