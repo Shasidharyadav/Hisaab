@@ -1,0 +1,2 @@
+-r requirements-cloud.txt
+google-cloud-aiplatform[agent_engines,adk]>=1.112.0

@@ -33,6 +33,9 @@ def make_agent(registry):
         instruction=POLICY+""" Use the fewest necessary tools. Delegate complex questions to relevant specialists, passing exact IDs and findings. For a usual-items sale consult customer_agent for history before preparing. For combined sale and procurement, consult stock and reorder analysis. Use authoritative tool totals. No tool commits financial records. Respond concisely in the user's language.""",
         tools=[wrapped[k] for k in direct]+specialists,before_model_callback=budget)
 async def run_command(store,text,channel='text',read_only=False):
+    if os.getenv('HISAAB_RUNTIME_RESOURCE'):
+        from hisaab_agent.managed import run_managed
+        return await run_managed(store,text,channel,read_only)
     from google.adk.runners import Runner
     from google.adk.sessions import InMemorySessionService
     from google.adk.agents.run_config import RunConfig

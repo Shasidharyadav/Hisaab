@@ -159,12 +159,14 @@ def clear_context(store=Depends(store_for)):
 def alerts(store=Depends(store_for)):
     from hisaab_agent.tools import ToolRegistry
     return ToolRegistry(store,read_only=True).invoke('get_business_alerts',{})
+@app.get('/api/agent/briefing')
+def latest_briefing(store=Depends(store_for)):return store.latest_briefing()
 @app.post('/api/agent/briefing')
 async def briefing(store=Depends(store_for)):
     if not os.getenv('GOOGLE_CLOUD_PROJECT'):raise HTTPException(503,'Configure Google Cloud project and ADC.')
     if security.production:await run_in_threadpool(call,store.consume_ai_quota,'text',security.text_limit)
-    from hisaab_agent.agent import run_command
-    try:return await asyncio.wait_for(run_command(store,'Review current stock and credit risk. Give a concise action list; do not prepare writes.',channel='briefing',read_only=True),timeout=60)
+    from hisaab_agent.proactive import generate_briefing
+    try:return await asyncio.wait_for(generate_briefing(store),timeout=60)
     except Exception:raise HTTPException(502,'Agent briefing failed.')
 @app.post('/api/agent/document')
 async def document(req:Document,store=Depends(store_for)):

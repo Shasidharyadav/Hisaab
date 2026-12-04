@@ -24,7 +24,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS telemetry(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS action_draft(id TEXT PRIMARY KEY, request TEXT NOT NULL, preview TEXT NOT NULL, token_hash TEXT NOT NULL, expires REAL NOT NULL, status TEXT NOT NULL, result TEXT);
             CREATE TABLE IF NOT EXISTS agent_context(id TEXT PRIMARY KEY, payload TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS workflow(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);''')
+            CREATE TABLE IF NOT EXISTS workflow(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS briefing(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);''')
             c.commit()
     def connect(self):
         c=sqlite3.connect(self.path,timeout=10); c.row_factory=sqlite3.Row; return c
@@ -164,6 +165,13 @@ class Store:
         with closing(self.connect()) as c,c:c.execute('INSERT OR REPLACE INTO workflow VALUES(?,?,?)',(payload['workflow_id'],json.dumps(payload),time.time()))
     def workflows(self):
         with closing(self.connect()) as c:return [json.loads(x[0]) for x in c.execute('SELECT payload FROM workflow ORDER BY created DESC LIMIT 50')]
+
+    def save_briefing(self,payload):
+        with closing(self.connect()) as c,c:c.execute("INSERT OR REPLACE INTO briefing VALUES('latest',?,?)",(json.dumps(payload),time.time()))
+    def latest_briefing(self):
+        with closing(self.connect()) as c:
+            row=c.execute("SELECT payload FROM briefing WHERE id='latest'").fetchone()
+            return json.loads(row['payload']) if row else None
 
 def action_preview(read,kind,entity_id,amount):
     amount=integer(amount,1)

@@ -177,3 +177,15 @@ class FirestoreStore:
         self.col('workflows').document(uid(payload['workflow_id'])).set({'actor':self.actor,'payload':payload,'created':firestore.SERVER_TIMESTAMP,'delete_at':now()+dt.timedelta(days=30)})
     def workflows(self):
         return [s.to_dict()['payload'] for s in self.col('workflows').order_by('created',direction=firestore.Query.DESCENDING).limit(50).stream()]
+
+    def save_briefing(self,payload):
+        self.col('briefings').document('latest').set({'payload':payload,'created':firestore.SERVER_TIMESTAMP})
+    def latest_briefing(self):
+        row=get(self.col('briefings').document('latest'))
+        return row['payload'] if row else None
+    def claim_proactive_day(self):
+        ref=self.col('quota').document(now().strftime('%Y%m%d')+'-proactive')
+        def work(tx):
+            if get(ref,tx):return False
+            tx.create(ref,{'count':1,'delete_at':now()+dt.timedelta(days=3)});return True
+        return self.tx(work)
