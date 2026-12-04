@@ -32,7 +32,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  @override void dispose(){WidgetsBinding.instance.removeObserver(this);unawaited(live.dispose());unawaited(notifications.dispose());for(final c in [email,password,query,instruction]){c.dispose();}super.dispose();}
  @override void didChangeAppLifecycleState(AppLifecycleState s){if(s==AppLifecycleState.paused||s==AppLifecycleState.detached){unawaited(live.close());}}
  Future<void> restore() async {
-  try{if(await api.restore()){session=await api.call('session') as Json;await refresh();}}
+  try{if(await api.restore()){session=await api.call('session') as Json;await refresh();await renewNotifications();}}
   catch(e){session=null;error=e.toString();}
   finally{if(mounted)setState(()=>initial=false);}
  }
@@ -51,6 +51,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   generation++;await live.close();try{await notifications.disable();}catch(_){}await api.logout();
   if(!mounted)return;setState((){session=null;summary=null;state={};alerts={};notificationsOn=false;workflows=[];conversation=[];draft=null;reply='';briefing='';page=0;password.clear();instruction.clear();query.clear();});
  }
+ Future<void> renewNotifications()async{if(capabilities['notifications']!=true||session?['role']!='owner'||!notifications.configured)return;try{await notifications.renew('${session!['shop_id']}:${session!['uid']}');}catch(_){} }
  Future<void> setNotifications(bool enable)async{await run(()async{if(enable){await notifications.enable('${session!['shop_id']}:${session!['uid']}');}else{await notifications.disable();}if(mounted)setState(()=>notificationsOn=enable);});}
  void go(int index){setState((){page=index;query.clear();});}
  void onVoice(Json message){
@@ -232,7 +233,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   if(!api.configured)const Text('Backend not configured. Build with HISAAB_API_URL set to your authorized HTTPS service.',style:TextStyle(color:Colors.red)),
   const SizedBox(height:12),TextField(controller:email,keyboardType:TextInputType.emailAddress,autofillHints:const [AutofillHints.email],decoration:const InputDecoration(labelText:'Email')),const SizedBox(height:12),TextField(controller:password,obscureText:true,autofillHints:const [AutofillHints.password],decoration:const InputDecoration(labelText:'Password')),const SizedBox(height:12),
   if(error.isNotEmpty)Text(error,style:const TextStyle(color:Colors.red)),
-  SizedBox(width:double.infinity,child:FilledButton(onPressed:busy||!api.configured?null:()=>run(()async{session=await api.login(email.text.trim(),password.text);password.clear();await refresh();}),child:Text(busy?'Signing in…':'Sign in')))
+  SizedBox(width:double.infinity,child:FilledButton(onPressed:busy||!api.configured?null:()=>run(()async{session=await api.login(email.text.trim(),password.text);password.clear();await refresh();await renewNotifications();}),child:Text(busy?'Signing in…':'Sign in')))
  ]))))));
  @override Widget build(BuildContext context){
   if(initial)return const Scaffold(body:Center(child:CircularProgressIndicator()));

@@ -22,7 +22,7 @@ class ToolRegistry:
     def __init__(self,store,channel='text',memory=None,max_calls=24,read_only=False,progress=None):
         self.progress=progress;self.store=store; self.channel=channel;self.memory=memory or {};self.max_calls=max_calls;self.read_only=read_only
         self.trace=[];self.draft=None;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
-        self.calls=0;self.model_calls=0;self.semantic_used=False;self.agents=[];self.context={};self.functions=self._build()
+        self.calls=0;self.model_calls=0;self.semantic_used=False;self.unconfirmed_suggestions=set();self.agents=[];self.context={};self.functions=self._build()
     def emit(self,event):
         if self.progress:
             try:self.progress(event)
@@ -67,6 +67,7 @@ class ToolRegistry:
                     from hisaab_agent.semantic import suggestions
                     self.store.consume_ai_quota('semantic',20)
                     result['suggestions']=suggestions(self.store,query,rows)
+                    self.unconfirmed_suggestions.update(p['id'] for p in result['suggestions'])
                     result['requires_clarification']=True
                 except Exception:
                     result['suggestions_unavailable']=True
@@ -107,6 +108,7 @@ class ToolRegistry:
             return {'customer_id':customer_id,'balance':c['balance'],'limit':c['credit_limit'],'requested':q,'headroom':max(0,c['credit_limit']-c['balance']),'allowed':c['balance']+q<=c['credit_limit']}
         def prepare_sale(customer_id:str,items:list[dict],cash_paise:int|None=None)->dict:
             """Create a reviewable sale; items have exact product_id and positive integer quantity in g/ml/unit. Empty customer ID means walk-in; null cash means full cash."""
+            if any(i.get('product_id') in self.unconfirmed_suggestions for i in items):raise Conflict('Ask the owner to confirm the suggested product in a new request.')
             d=self.store.prepare({'customer_id':customer_id or None,'items':items,'cash_paise':cash_paise})
             if customer_id:self.context['last_customer_id']=customer_id
             self.context['last_product_ids']=[x['product_id'] for x in d['preview']['items']][:12]
@@ -118,6 +120,7 @@ class ToolRegistry:
         def prepare_restock(product_id:str,quantity:int)->dict:
             """Create a reviewable received-stock operation in catalogue units, not a supplier order."""
             get_product(product_id)
+            if product_id in self.unconfirmed_suggestions:raise Conflict('Ask the owner to confirm the suggested product in a new request.')
             return self._replace_draft(self.store.prepare_action('restock',product_id,integer(quantity,1)))
         def get_low_stock()->dict:
             """List actual products at or below the reorder threshold, maximum 50."""

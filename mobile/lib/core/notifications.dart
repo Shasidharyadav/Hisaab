@@ -55,9 +55,10 @@ class ShopNotifications {
   await enable(owner);
  }
  Future<void> disable()async{
+  final previousOwner=await _storage.read(key:_key);
   _owner=null;await _refresh?.cancel();_refresh=null;
   await _storage.delete(key:_key);
-  if(!configured)return;
+  if(!configured||(_token==null&&previousOwner==null))return;
   final m=await _client();
   final token=_token??await m.getToken();_token=null;
   try{if(token!=null)await api.call('notifications/unregister',{'token':token});}finally{await m.deleteToken();}
