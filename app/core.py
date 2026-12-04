@@ -123,6 +123,7 @@ def preview(read,req):
     customer=read('customers',cid) if cid else None
     if cid and not customer: raise Conflict('Unknown customer: clarify first.')
     quantities={}
+    if not isinstance(req.get('items'),list) or not 1<=len(req['items'])<=100: raise Conflict('Choose 1–100 line items.')
     for item in req['items']:
         q=integer(item['quantity'],1); pid=item['product_id']
         quantities[pid]=integer(quantities.get(pid,0)+q,1)

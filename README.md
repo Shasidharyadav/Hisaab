@@ -29,3 +29,7 @@ Branches: main stable; develop integration; feature/* through PR. Evaluation fix
 ## Installable mobile experience
 
 The responsive PWA has Home, Stock, Voice, Credit and Activity tabs, real empty-state onboarding, searchable records, a live audio console, and review-before-commit billing. On a phone use an HTTPS deployment, Safari Add to Home Screen (iOS) or Chrome Install app (Android). It is not an App Store APK/IPA. The service worker caches only the app shell; business data remains server-side. Audio saved with consent stays in browser IndexedDB for up to 24 hours (expired entries are purged when the app opens). No credentials are bundled. Never expose the current unauthenticated single-shop backend publicly. See docs/MOBILE.md.
+
+## Production backend
+
+Set HISAAB_MODE=production for Firebase session authentication and Firestore. Cloud Run refuses local mode. Deploy only after completing docs/DEPLOYMENT.md; use an authorized dedicated service account and a real Firebase project. Production data is server-side and shop-scoped. No cloud credentials are included. CI tests the local UI, security boundary (test identity provider), Firestore emulator, and container build; live cloud verification is still required.

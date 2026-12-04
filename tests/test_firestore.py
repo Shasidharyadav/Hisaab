@@ -1,0 +1,58 @@
+"""Integration tests run against an isolated Firestore emulator, never production."""
+import os, uuid, concurrent.futures
+import pytest
+if not os.getenv('FIRESTORE_EMULATOR_HOST'):
+    pytest.skip('Firestore emulator not configured',allow_module_level=True)
+from google.cloud import firestore
+from app.firestore_store import FirestoreStore
+from app.core import Conflict
+
+@pytest.fixture
+def shop():
+    db=firestore.Client(project='hisaab-test')
+    return FirestoreStore(db,str(uuid.uuid4()),'owner-a')
+
+def data(s):
+    p=s.add_product('Rice','g',6000,5000,1000)
+    c=s.add_customer('Buyer',100000)
+    return p,c,{'customer_id':c['id'],'items':[{'product_id':p['id'],'quantity':2000}],'cash_paise':10000}
+def commit(s,d): return s.commit(d['draft_id'],True,d['confirmation_token'])
+
+def test_atomic_idempotent_and_totals(shop):
+    p,c,req=data(shop);d=shop.prepare(req)
+    with pytest.raises(Conflict): shop.commit(d['draft_id'],False,d['confirmation_token'])
+    with pytest.raises(Conflict): shop.commit(d['draft_id'],True,'wrong')
+    first=commit(shop,d);assert first==commit(shop,d)
+    assert shop.summary()['total_sales']==12000
+    assert shop.summary()['outstanding']==2000
+    assert shop.snapshot()['products'][0]['stock']==3000
+    rid=str(uuid.uuid4())
+    x=shop.movement('repayment',c['id'],1000,rid,True)
+    assert x==shop.movement('repayment',c['id'],1000,rid,True)
+    assert shop.summary()['outstanding']==1000
+
+def test_actor_and_tenant_isolation(shop):
+    p,c,req=data(shop);d=shop.prepare(req)
+    other=FirestoreStore(shop.db,str(uuid.uuid4()),'owner-b')
+    assert other.snapshot()['products']==[]
+    with pytest.raises(Conflict): other.prepare(req)
+    colleague=FirestoreStore(shop.db,shop.shop.id,'owner-b')
+    with pytest.raises(Conflict): commit(colleague,d)
+    shop.cancel(d['draft_id'],d['confirmation_token'])
+    with pytest.raises(Conflict): commit(shop,d)
+
+def test_concurrent_commit(shop):
+    p,c,req=data(shop);a=shop.prepare(req);b=shop.prepare(req)
+    def attempt(d):
+        try: commit(shop,d);return True
+        except Conflict:return False
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(attempt,[a,b]))
+    assert sorted(results)==[False,True]
+    assert shop.summary()['sale_count']==1
+
+def test_unique_names_and_quota(shop):
+    shop.add_product('Rice','unit',100,10,2)
+    with pytest.raises(Conflict):shop.add_product('RICE','unit',100,10,2)
+    shop.consume_ai_quota('text',1)
+    with pytest.raises(Conflict):shop.consume_ai_quota('text',1)

@@ -1,0 +1,69 @@
+import os, subprocess, sys, uuid
+import pytest
+from fastapi.testclient import TestClient
+from app import main
+from app.core import Store
+from app.security import Principal, COOKIE
+
+class FakeSecurity:
+    production=True
+    origin='https://hisaab.example'
+    def __init__(self,tmp_path):
+        self.shops={x:Store(tmp_path/(x+'.sqlite3')) for x in ('a','b')}
+    def origin_ok(self,origin): return origin==self.origin
+    def authenticate(self,cookie):
+        if cookie not in self.shops: raise PermissionError()
+        return Principal(cookie,cookie,'owner')
+    def store_for(self,p): return self.shops[p.shop_id]
+    def login(self,email,password):
+        if email=='a@example.com' and password=='correct': return 'a'
+        raise PermissionError()
+
+@pytest.fixture
+def client(tmp_path,monkeypatch):
+    monkeypatch.setattr(main,'security',FakeSecurity(tmp_path))
+    return TestClient(main.app,base_url='https://hisaab.example')
+ORIGIN={'Origin':'https://hisaab.example'}
+
+def sign_in(client):
+    r=client.post('/api/login',json={'email':'a@example.com','password':'correct'},headers=ORIGIN)
+    assert r.status_code==200
+    cookie=r.headers['set-cookie'].lower()
+    assert 'httponly' in cookie and 'secure' in cookie and 'samesite=strict' in cookie
+
+def test_auth_and_origin(client):
+    assert client.get('/api/state').status_code==401
+    assert client.post('/api/login',json={'email':'a@example.com','password':'correct'}).status_code==403
+    sign_in(client)
+    assert client.get('/api/state').status_code==200
+    assert client.post('/api/customers',json={'name':'Test','credit_limit':0},headers={'Origin':'https://evil.example'}).status_code==403
+    r=client.post('/api/customers',json={'name':'Test','credit_limit':0},headers=ORIGIN)
+    assert r.status_code==200
+    assert client.get('/api/state').headers['cache-control']=='no-store'
+    assert client.post('/api/logout',json={},headers=ORIGIN).status_code==200
+    assert client.get('/api/state').status_code==401
+
+def test_tenant_boundary(client):
+    sign_in(client)
+    p=client.post('/api/products',json={'name':'Private A','unit':'unit','price':1200,'stock':8,'threshold':1},headers=ORIGIN).json()
+    client.cookies.clear();client.cookies.set(COOKIE,'b')
+    assert client.get('/api/state').json()['products']==[]
+    req={'items':[{'product_id':p['id'],'quantity':1}]}
+    assert client.post('/api/drafts',json=req,headers=ORIGIN).status_code==409
+
+def test_password_not_echoed_and_size_limit(client):
+    r=client.post('/api/login',json={'email':'a@example.com','password':'SECRET'*30},headers=ORIGIN)
+    assert r.status_code==422 and 'SECRET' not in r.text
+    assert client.post('/api/login',content=b'x'*65537,headers=ORIGIN).status_code==413
+
+def test_cloud_run_fails_closed():
+    env=dict(os.environ,K_SERVICE='hisaab',HISAAB_MODE='local')
+    p=subprocess.run([sys.executable,'-c','from app.security import Security; Security()'],env=env,capture_output=True,text=True)
+    assert p.returncode!=0 and 'Cloud Run requires production mode' in p.stderr
+
+def test_websocket_requires_origin_and_session(client):
+    from starlette.websockets import WebSocketDisconnect
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect('/ws/live',headers={'Origin':'https://evil.example'}): pass
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect('/ws/live',headers=ORIGIN): pass

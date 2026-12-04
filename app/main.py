@@ -3,6 +3,7 @@ import asyncio, logging, os, uuid
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, WebSocket, Request, Depends
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictInt, StrictBool, Field, ConfigDict
 from starlette.concurrency import run_in_threadpool
@@ -14,6 +15,12 @@ security=Security()
 local_store=None if security.production else Store(os.environ.get('HISAAB_DB',str(BASE/'hisaab.sqlite3')))
 app=FastAPI(title='Hisaab',docs_url=None if security.production else '/docs',redoc_url=None,openapi_url=None if security.production else '/openapi.json')
 app.mount('/assets',StaticFiles(directory=BASE/'static'),name='assets')
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request,exc):
+    # Never echo submitted fields (especially passwords) in validation responses.
+    return JSONResponse({'detail':[{'loc':list(e['loc']),'msg':e['msg'],'type':e['type']} for e in exc.errors()]},status_code=422)
+
 
 @app.middleware('http')
 async def perimeter(request:Request,call_next):
