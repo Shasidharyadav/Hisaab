@@ -67,3 +67,12 @@ def test_websocket_requires_origin_and_session(client):
         with client.websocket_connect('/ws/live',headers={'Origin':'https://evil.example'}): pass
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect('/ws/live',headers=ORIGIN): pass
+
+def test_agent_routes_auth(client):
+    for route in ['workflows','context','alerts','briefing']:
+        assert client.get('/api/agent/'+route).status_code==401
+    assert client.post('/api/agent/context/clear',json={},headers=ORIGIN).status_code==401
+    sign_in(client)
+    assert client.get('/api/agent/workflows').json()==[]
+    assert client.get('/api/agent/context').json()=={}
+    assert client.get('/api/agent/alerts').json()['near_credit_limit']==[]

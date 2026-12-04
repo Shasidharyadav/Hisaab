@@ -35,8 +35,10 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) for the app and [http://127.
 flowchart TD
     U[Mobile PWA] --> A[FastAPI gateway]
     A --> L[Gemini Live voice]
-    A --> D[Google ADK text agent]
-    L --> T[Scoped business tools]
+    A --> D[ADK coordinator]
+    L --> D
+    D --> N[Nine specialist agents]
+    N --> T[23 scoped business tools]
     D --> T
     T --> P[Deterministic sale preview]
     P --> R[Human review in app]
@@ -46,12 +48,13 @@ flowchart TD
     A -. local mode .-> S[SQLite]
 ```
 
-The voice and ADK paths are separate entry points using the same business policy and data model. They are not currently a chained Live-to-ADK multi-agent runtime.
+Agent Core V2 connects Gemini Live to the same ADK coordinator used for text. Nine specialized AgentTools share 23 scoped tools, reviewable sale/restock/repayment drafts, bounded persistent entity context, workflow traces and read-only document/briefing paths. Optional managed ADK planning is separately deployable; no cloud resource is created by CI. See [Agent Core V2](docs/AGENT_CORE_V2.md).
 
 ## Documentation
 
 | Read | Purpose |
 |---|---|
+| [Agent Core V2](docs/AGENT_CORE_V2.md) | Current orchestrator, tools, memory, managed planning and proactive jobs |
 | [Product & AI-native design](docs/AI_NATIVE.md) | Problem, capabilities, tool boundaries and why AI matters |
 | [Architecture](docs/ARCHITECTURE.md) | System components, execution sequences and trust boundaries |
 | [Engineering decisions](docs/DECISIONS.md) | Why Gemini, ADK, Firestore, Firebase, FastAPI, PWA and Cloud Run |

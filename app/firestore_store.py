@@ -1,7 +1,7 @@
 """Tenant-scoped Firestore implementation. All financial mutations use transactions."""
 import datetime as dt, hashlib, hmac, json, secrets, time, uuid
 from google.cloud import firestore
-from app.core import Conflict, integer, name, preview
+from app.core import Conflict, integer, name, preview, action_preview
 
 ZERO={'sale_count':0,'total_sales':0,'cash_sales':0,'credit_sales':0,'repayments':0,'outstanding':0,'product_count':0,'customer_count':0}
 def uid(value):
@@ -129,3 +129,63 @@ class FirestoreStore:
             if count>=limit: raise Conflict('Daily AI quota reached for this shop.')
             tx.set(ref,{'count':count+1,'delete_at':now()+dt.timedelta(days=3)})
         self.tx(work)
+
+    def prepare_action(self,kind,entity_id,amount):
+        did=str(uuid.uuid4());token=secrets.token_urlsafe(32);req={'kind':kind,'entity_id':uid(entity_id),'amount':integer(amount,1)}
+        def work(tx):
+            p=action_preview(lambda k,id:self.read(k,id,tx),**req)
+            tx.create(self.ref('action_drafts',did),{'request':req,'preview':p,'actor':self.actor,'token_hash':digest(token),'expires':now()+dt.timedelta(minutes=10),'delete_at':now()+dt.timedelta(days=1),'status':'pending'})
+            return p
+        p=self.tx(work)
+        return {'kind':'movement','draft_id':did,'confirmation_token':token,'preview':p}
+    def commit_action(self,did,approved,token):
+        if approved is not True:raise Conflict('Explicit confirmation required.')
+        dr=self.ref('action_drafts',did);mr=self.ref('movements',did)
+        def work(tx):
+            d=get(dr,tx);m=get(mr,tx)
+            if m:
+                if 'token_hash' not in m:raise Conflict('Invalid action confirmation.')
+                self._authorized(m,token);return m['payload']
+            self._authorized(d,token)
+            if d['status']!='pending' or d['expires']<now():raise Conflict('Draft expired or discarded.')
+            req=d['request'];p=action_preview(lambda k,id:self.read(k,id,tx),**req)
+            if p!=d['preview'] or not p['can_confirm']:raise Conflict('State changed or invalid; prepare again.')
+            totals=get(self.totals(),tx) or ZERO.copy()
+            kind=req['kind'];entity=req['entity_id'];amount=req['amount']
+            if kind=='repayment':
+                target=self.ref('customers',entity);field='balance';totals['outstanding']=integer(totals['outstanding']-amount);totals['repayments']=integer(totals['repayments']+amount)
+            else:target=self.ref('products',entity);field='stock'
+            result={'id':did,'kind':kind,'entity_id':entity,'amount':amount,'new_value':p['new_value'],'status':'committed'}
+            tx.update(target,{field:p['new_value']});tx.create(mr,{'request':req,'payload':result,'actor':self.actor,'token_hash':d['token_hash'],'created':firestore.SERVER_TIMESTAMP});tx.update(dr,{'status':'committed'});tx.set(self.totals(),totals)
+            return result
+        return self.tx(work)
+    def cancel_action(self,did,token):
+        ref=self.ref('action_drafts',did)
+        def work(tx):
+            d=get(ref,tx);self._authorized(d,token)
+            if d['status']=='committed':raise Conflict('Already committed.')
+            tx.update(ref,{'status':'cancelled'});return {'status':'cancelled'}
+        return self.tx(work)
+    def load_agent_context(self):
+        d=get(self.col('agent_context').document(digest(self.actor)))
+        return d['payload'] if d and d['expires']>now() else {}
+    def save_agent_context(self,payload):
+        self.col('agent_context').document(digest(self.actor)).set({'payload':payload,'expires':now()+dt.timedelta(days=7),'delete_at':now()+dt.timedelta(days=7)})
+    def clear_agent_context(self):
+        self.col('agent_context').document(digest(self.actor)).delete()
+    def record_workflow(self,payload):
+        self.col('workflows').document(uid(payload['workflow_id'])).set({'actor':self.actor,'payload':payload,'created':firestore.SERVER_TIMESTAMP,'delete_at':now()+dt.timedelta(days=30)})
+    def workflows(self):
+        return [s.to_dict()['payload'] for s in self.col('workflows').order_by('created',direction=firestore.Query.DESCENDING).limit(50).stream()]
+
+    def save_briefing(self,payload):
+        self.col('briefings').document('latest').set({'payload':payload,'created':firestore.SERVER_TIMESTAMP})
+    def latest_briefing(self):
+        row=get(self.col('briefings').document('latest'))
+        return row['payload'] if row else None
+    def claim_proactive_day(self):
+        ref=self.col('quota').document(now().strftime('%Y%m%d')+'-proactive')
+        def work(tx):
+            if get(ref,tx):return False
+            tx.create(ref,{'count':1,'delete_at':now()+dt.timedelta(days=3)});return True
+        return self.tx(work)

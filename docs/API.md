@@ -72,3 +72,10 @@ Production authenticates the cookie and origin, consumes a shop quota and limits
 ## Errors
 
 400 invalid command/local login attempt; 401 missing/invalid session; 403 invalid production origin; 409 business conflict (credit, stale state, invalid token, quota); 413 oversized body; 422 typed validation; 502 ADK failure; 503 missing cloud configuration; 500 unexpected failure with request ID when available. WebSocket policy violations close with code 1008 before accepting. Never retry a financial operation by inventing a fresh transaction ID.
+
+## Agent Core V2 endpoints
+- POST /api/actions/{id}/commit and /cancel: same confirmation contract for movement drafts.
+- GET /api/agent/workflows, /context, /alerts, /briefing: scoped traces, remembered references, risk signals and latest briefing.
+- POST /api/agent/context/clear and /api/agent/briefing (empty JSON): clear memory or generate read-only briefing.
+- POST /api/agent/document: mime and base64 data, image up to 2 MiB (3 MiB HTTP body bound), structured review only.
+- WS workflow event contains recorded workflow trace. Live delegates to ADK. Managed mode may return observations.

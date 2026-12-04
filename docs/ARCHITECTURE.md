@@ -17,7 +17,9 @@ flowchart TB
     AUTH --> M[Server membership lookup]
     API --> LIVE[Vertex AI Gemini Live]
     API --> ADK[Google ADK runner]
-    LIVE --> TOOLS[Scoped tool handlers]
+    LIVE --> ADK
+    ADK --> SPECIALISTS[Nine AgentTool specialists]
+    SPECIALISTS --> TOOLS[23 scoped tool handlers]
     ADK --> TOOLS
     TOOLS --> POLICY[Shared deterministic preview]
     UI -->|Explicit confirmation| API
@@ -90,4 +92,6 @@ Cloud API has request-size bounds, no-store responses and request IDs. Gemini Li
 
 ## Known constraints
 
-Current design is deliberately bounded: one shop per identity, 1,000 products and customers each in cloud mode, recent 100 records per history type, a single per-shop totals document, in-memory per-command ADK sessions and five-minute Live sessions. Production scale, pagination, resilient reconnect, durable workflow memory and managed Agent Runtime need more work. See the release gate and decisions.
+Current design is deliberately bounded: one shop per identity, 1,000 products and customers each in cloud mode, recent 100 records per history type, a single per-shop totals document, in-memory per-command ADK sessions with persisted entity context and five-minute Live sessions. Production scale, pagination, resilient reconnect, richer conversational memory and actual managed Agent Runtime deployment need more work. See the release gate and decisions.
+
+See [Agent Core V2](AGENT_CORE_V2.md) for the unified coordinator, workflow persistence, action drafts, document review and optional managed planner.

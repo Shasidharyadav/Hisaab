@@ -19,17 +19,11 @@ The user supplies an outcome rather than choosing a sequence of fields. The mode
 | Execution | No commit capability | Revalidate and atomically commit after explicit UI approval |
 | Follow-up | Explain stock alerts | Persist reorder-review drafts; never order automatically |
 
-Gemini Live is the native audio interface; ADK is the text agent/tool runner. Both use the same business store and deterministic preview. The current implementation uses a single ADK agent with registered function tools; Live calls its own equivalent function declarations. Live does not currently invoke the ADK runner. There is no persistent conversational memory, general dynamic workflow graph or managed Agent Runtime deployment yet.
+Gemini Live delegates business instructions to the same ADK coordinator as text. The coordinator can call nine specialist AgentTools, sharing a bounded tool registry and persistent entity context. A separate optional managed planner validates dependency graphs locally; it has not been deployed. See AGENT_CORE_V2.md for the current tool catalogue and limits.
 
 ## Current tool catalogue
 
-| Tool | Reads | Writes | Scope |
-|---|---|---|---|
-| get_business_state | Product catalogue, customers and balances | None | Live and ADK |
-| get_summary | Sales totals, outstanding credit, low stock | None | Live and ADK |
-| prepare_sale | Product, quantity, price, customer, credit policies | Pending draft only | Live and ADK |
-
-The model does not get a commit tool, direct database access, payment API or messaging permission. Repayments and restock currently use manual confirmation through their API/UI paths, not autonomous model tools. Invoice-image extraction, returns, reminders, procurement orders and payment provider integrations are not implemented.
+See [Agent Core V2](AGENT_CORE_V2.md) for all 23 tools, the coordinator, movement draft approval, document review and persistent context. Model tools prepare but never commit. Returns, expense tracking, reminders and external payment or supplier integrations remain out of scope.
 
 ## Representative demo (illustrative instructions, not preloaded data)
 
