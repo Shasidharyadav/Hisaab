@@ -98,3 +98,7 @@ Install `requirements-cloud.txt`, configure environment variables from `.env.exa
 [PR #3 — authenticated cloud backend](https://github.com/Shasidharyadav/Hisaab/pull/3) passed the test, Firestore emulator and container jobs in [CI run 47311313840](https://github.com/Shasidharyadav/Hisaab/actions/runs/47311313840) and merged into develop. These checks do not establish real provider integration, production performance, or a deployed URL. Test records exist only in disposable test databases; the application starts empty.
 
 Branch policy: `main` is the stable release branch; `develop` integrates reviewed feature branches. See the contribution guide. No credentials or actual customer records belong in Git.
+
+## Team and hackathon submission
+
+See [Team KeyStone contributors](CONTRIBUTORS.md) and the [submission pack](submission/README.md), including the prototype brief, build journey, demo script, presentation outline and evaluation evidence. Actual deployment and demo links remain pending.
