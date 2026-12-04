@@ -176,6 +176,7 @@ def mobile_login(req:Login,request:Request):
     if not security.production:raise HTTPException(400,'Mobile sign-in requires production configuration.')
     if request.headers.get('origin') or request.cookies.get(COOKIE):raise HTTPException(403,'Native client required')
     try:token=security.login(req.email,req.password)
+    except LoginLimit:raise HTTPException(429,'Too many sign-in attempts. Try again shortly.',headers={'Retry-After':'300'})
     except PermissionError:raise HTTPException(401,'Sign-in failed')
     return {'token':token,'expires_in':SESSION_SECONDS}
 
