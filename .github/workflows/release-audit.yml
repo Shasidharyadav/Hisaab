@@ -62,7 +62,7 @@ jobs:
           docker save -o "$RUNNER_TEMP/hisaab-image.tar" "$IMAGE"
       - name: Verify runtime imports and non-root identity
         run: |
-          docker run --rm --network none --entrypoint /venv/bin/python "$IMAGE" -c "import os,sqlite3,ssl,fastapi; assert os.getuid()==65532"
+          docker run --rm --network none -e HISAAB_MODE=local -e HISAAB_DB=/tmp/release-smoke.sqlite3 --entrypoint /venv/bin/python "$IMAGE" -c "import os,sqlite3,ssl; from fastapi.testclient import TestClient; from app.main import app; assert os.getuid()==65532; client=TestClient(app,base_url='http://localhost'); assert client.get('/healthz').status_code==200; assert client.get('/api/state').json()['products']==[]"
           if [ "${{ matrix.local }}" = 0 ]; then
             docker run --rm --network none --entrypoint /venv/bin/python "$IMAGE" -c "import firebase_admin,google.adk,google.genai"
           fi
