@@ -2,7 +2,7 @@
 
 Assessment snapshot: 2026-12-04 UTC. Repository: https://github.com/Shasidharyadav/Hisaab.
 The integration baseline is `develop` at `c609cf266bc7ac710060637bd1ee97226be9b1ef`.
-Two independently reviewable draft PRs target develop. Neither was merged. They supersede closed drafts #16 and #17 and preserve the initial evidence.
+Historical Codex assessment follows. Status update: PR #19 was merged into develop and PR #20 subsequently merged quantity and UI changes. PR #18 is being completed on top of develop at `9ebcb9259474a1717f80ce52e220f9cd9ba140aa`; #16 and #17 remain superseded. The former Debian findings are historical. See the current release audit, not these historical counts, for final candidate acceptance.
 
 | Scope | Branch | Exact implementation commit | Pull request |
 |---|---|---|---|
@@ -175,3 +175,7 @@ platform/device validation.
    credentials and recordings exist, and reconcile billed cost against safely
    completed workflows. Apply release operations, SLO and developer-guide updates
    using verified results.
+
+## Follow-up integration: Alpine candidate
+
+The three Alpine comparison jobs passed on amd64 using full OSV package inventories (local, cloud and managed); see [comparison evidence](https://github.com/Shasidharyadav/Hisaab/actions/runs/47376551467). The actual Dockerfile now uses the tested pinned Alpine base; the release audit still blocks on any findings and verifies nonempty OS and Python inventories. The historical Debian comparison is available manually, with failures preserved. The latest develop financial regression selection is retained. Fresh integrated CI and image/SBOM results are required before merge. ARM64, full dependency locks and authorized cloud acceptance remain outstanding. No live deployment or Cloudflare policy changes were made.

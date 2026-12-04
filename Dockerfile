@@ -1,9 +1,7 @@
-# Use the same interpreter in dependency build and runtime.
-# Refresh distribution security packages before installing dependencies.
-FROM python:3.12-slim-trixie AS patched
-RUN apt-get update \
-    && apt-get upgrade -y --no-install-recommends \
-    && rm -rf /var/lib/apt/lists/*
+# Python 3.12 Alpine candidate validated by the three-variant comparison workflow.
+# Keep this digest pinned; reviewed Dependabot proposals and apk upgrade intake patches.
+FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS patched
+RUN apk upgrade --no-cache
 FROM patched AS build
 WORKDIR /build
 COPY requirements.txt requirements-cloud.txt requirements-runtime.txt ./
