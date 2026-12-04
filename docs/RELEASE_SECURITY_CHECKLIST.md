@@ -83,7 +83,76 @@ A local comparison candidate used the official Python 3.12 Alpine index
 The experiment retained the application build and replaced Debian patching
 with `apk upgrade --no-cache`. The first build hit the managed proxy's TLS
 trust settings. A temporary trusted CA mount resolved that issue. The retry
-reached runtime assembly, but the Docker VFS storage filled during a COPY.
-There is no completed candidate image, scan, size comparison, or cloud SDK
-compatibility result. Repeat the same experiment on a runner with sufficient
-disk before considering a base change.
+reached runtime assembly, where local Docker VFS storage filled during a COPY.
+The hosted comparison below completed all six builds.
+
+### Reachability review for critical- and high-rated Debian findings
+
+The release entrypoint is Python running as UID 65532. Compose drops all
+capabilities, disallows privilege escalation through exec, and uses a read-only
+root filesystem. Treat production controls separately. The CycloneDX reports
+show installed libraries and files. Application source review establishes the
+supported call paths below. Native dependency transitive calls require further
+verification. [Trixie runtime inventories](https://github.com/Shasidharyadav/Hisaab/actions/runs/47370891613)
+
+| Affected area | Evidence and disposition |
+|---|---|
+| glibc thread mitigations and dynamic loading | Python uses glibc. CVE-2019-1010022 describes a mitigation bypass that requires a separate memory corruption issue. CVE-2019-1010023 concerns the dynamic loader handling untrusted native code. The app uses installed extensions and has no native-plugin upload path. Keep runtime files and extension inputs under release control. The impact of a native dependency defect remains open. |
+| glibc regex and gettext | The scanner also flags CVE-2018-20796, CVE-2019-9192 and CVE-2026-84243. The API uses Python regex for fixed validation patterns and ships its own language packs. Source review found no application call passing a merchant regex to glibc POSIX regex or setting the process locale from a merchant preference. Native SDK paths remain unverified. Preserve the process environment boundary. |
+| SQLite zipfile, FTS5 and changesets | SQLite is installed in all images and used by the local store. The production server uses Firestore. The application's local schema uses ordinary tables, its SQL statements bind merchant parameters, and source review found no FTS5 tables, extension loading or changeset application. Keep the database directory controlled and accept only trusted backup sources. The scan entries still apply at the package level. |
+| SQLite recovery shell, CVE-2026-119586 | The SBOMs include `libsqlite3-0` and do not list the `sqlite3` CLI package or `/usr/bin/sqlite3`. The advisory describes the shell's recovery command. The API does not offer recovery or accept database-file uploads. Verify any separate operator recovery tool and its input controls before using it on imported data. Debian marks the advisory undetermined. |
+| util-linux, PAM, ACL and attribute tools | The application entrypoint does not invoke mounts, namespace entry, PAM login or filesystem administration. Firebase handles application sign-in. The advisory prerequisites concern local access, privileged helpers or path handling. Retain non-root and capability restrictions, verify the production runtime policy separately, and remove these components only after dependency and image smoke checks confirm that removal is safe. |
+| ncurses and Perl | The ncurses `infocmp` file appears in all three images. The app runs no terminal inspection or Perl archive/document tooling. These advisory paths were not observed at the API boundary. Restrict operational shell access and assess removal alongside system package dependencies. |
+| libstdc++ | Cloud native SDK dependencies may use this runtime library. Python source review cannot resolve the affected C++ call sites. Verify native dependency linkage and vendor patch status before risk disposition. Keep this category open. |
+
+The application analysis does not establish absence of exploitable paths.
+The release decision still requires updated upstream status, reachability review
+where the image loads native code, and explicit disposition of the findings.
+
+### Hosted Debian and Alpine comparison
+
+The comparison used fresh Linux amd64 GitHub runners and the same Hisaab build
+recipe, with Debian and Alpine package patch steps appropriate to each base.
+Both upstream Python 3.12 base indexes were digest-pinned. Pip installation logs
+show the same resolved package version sets for each matched pair in this run
+(28 local, 83 cloud, 102 managed). Platform-specific wheel contents can differ
+even with matching package versions. [Comparison artifacts and jobs](https://github.com/Shasidharyadav/Hisaab/actions/runs/47375336084)
+
+| Variant | Trixie size / build | Alpine size / build | Alpine size reduction | OSV package–advisory matches (Trixie / Alpine) |
+|---|---:|---:|---:|---:|
+| Local | 65,537,871 bytes / 20 s | 40,223,913 bytes / 20 s | 38.6% | 183 / 0 |
+| Cloud | 103,658,236 bytes / 43 s | 79,587,779 bytes / 40 s | 23.2% | 183 / 0 |
+| Managed | 132,826,455 bytes / 54 s | 108,755,189 bytes / 73 s | 18.1% | 183 / 0 |
+
+Sizes are Docker's reported image bytes. Times measure one uncached build per
+runner, including dependency downloads. These timings do not measure startup,
+runtime performance or production latency. All six images passed the non-root
+HTTP and SQLite smoke checks. Cloud and managed variants also passed the
+matching Firebase, Firestore, GenAI and ADK import checks. Both managed images
+exposed the expected Vertex AI client entrypoint. These tests use disposable
+local storage and no cloud credentials.
+
+A second run with `--all-packages` confirmed scanner coverage. OSV detected 87
+Debian OS package entries in each Trixie image and 38 Alpine OS package entries
+in each Alpine image, plus 28, 83, and 102 PyPI packages in the local, cloud,
+and managed variants respectively for both distributions. The rerun matched the
+first run's findings. Each Debian image reported 183 matches across 79 distinct
+advisories. OSV reported no matches in the three Alpine images in either run.
+These results cover the detected packages in these exact amd64 images.
+[Package inventory and audit artifacts](https://github.com/Shasidharyadav/Hisaab/actions/runs/47375828856)
+
+**Base decision.** Keep the audited Debian base for now and keep the release
+gate blocking. Alpine 3.24 main is supported through 2028-06-01. Its community
+repository is outside the release's declared support scope. Of the 38
+Alpine scanner entries per image, 36 appear in the official main index, one
+is the generated `.python-rundeps` virtual package, and `libnsl 2.0.1-r2`
+appears in community. This support gap applies to all three Alpine comparison
+images. Docker Hub did not resolve an official `python:3.12-alpine3.25` tag
+at the time of the check. Python 3.12 is in security support through October
+2028. Re-evaluate on a supported Python image with full dependency coverage.
+Repeat amd64 and arm64 scans, emulator and representative app tests, and live
+SDK verification before adopting the candidate. Compare managed-runtime build
+time in repeated runs if it affects the release pipeline.
+[Alpine release support](https://alpinelinux.org/releases/)
+[Alpine libnsl](https://pkgs.alpinelinux.org/package/v3.24/community/x86_64/libnsl)
+[Python lifecycle](https://devguide.python.org/versions/)
