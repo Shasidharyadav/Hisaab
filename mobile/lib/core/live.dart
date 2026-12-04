@@ -21,7 +21,8 @@ class LiveVoice {
   StreamSubscription<dynamic>? _socketSub;
   StreamSubscription<Uint8List>? _micSub;
   Timer? _timer;
-  bool _playerOpen=false,_playing=false,_disposed=false,_closing=false;
+  bool _playerOpen=false,_playing=false,_disposed=false,_closing=false,_finishing=false;
+  int _lifecycle=0;
   bool recording=false,processing=false,connecting=false;
   int _epoch=0;
   BytesBuilder? _fallback;
@@ -37,14 +38,17 @@ class LiveVoice {
   Future<void> stopAudio() async {_epoch++;await _audio.catchError((Object _){});if(_playing){_playing=false;await player.stopPlayer();}}
   Future<void> start() async {
     if(_disposed||recording||connecting||processing||_closing)return;
+    final life=_lifecycle;
     connecting=true;status('Connecting…');
     try{
       if(!await recorder.hasPermission())throw const ApiException('Microphone access is required.');
       await stopAudio();
+      if(_disposed||_closing||life!=_lifecycle)return;
       if(_socket==null){
         final ready=Completer<void>();
-        final socket=await api.connectLive();if(_disposed||_closing){await socket.close();return;}_socket=socket;
+        final socket=await api.connectLive();if(_disposed||_closing||life!=_lifecycle){await socket.close();return;}_socket=socket;
         _socketSub=socket.listen((data){
+          if(_socket!=socket||life!=_lifecycle)return;
           if(data is List<int>){final epoch=_epoch;_audio=_audio.then((_)=>_output(data,epoch)).catchError((Object e){if(!_disposed)status('Audio playback unavailable.');});return;}
           if(data is! String)return;
           try{
@@ -55,19 +59,19 @@ class LiveVoice {
             if(m['type']=='interrupted')unawaited(stopAudio());
             event(m);
           }catch(_){status('Unexpected assistant response.');}
-        },onError:(Object e){if(!ready.isCompleted)ready.completeError(const ApiException('Voice connection failed.'));unawaited(close());},onDone:(){if(!ready.isCompleted)ready.completeError(const ApiException('Voice connection closed.'));unawaited(close());});
+        },onError:(Object e){if(!ready.isCompleted)ready.completeError(const ApiException('Voice connection failed.'));if(_socket==socket)unawaited(close());},onDone:(){if(!ready.isCompleted)ready.completeError(const ApiException('Voice connection closed.'));if(_socket==socket)unawaited(close());});
         await ready.future.timeout(const Duration(seconds:20));
       }
-      if(_disposed||_closing||_socket==null)return;
+      if(_disposed||_closing||life!=_lifecycle||_socket==null)return;
       final stream=await recorder.startStream(const RecordConfig(encoder:AudioEncoder.pcm16bits,sampleRate:16000,numChannels:1,echoCancel:true,noiseSuppress:true));
-      if(_disposed||_closing||_socket==null){await recorder.stop();return;}
+      if(_disposed||_closing||life!=_lifecycle||_socket==null){await recorder.stop();return;}
       recording=true;status('Listening…');
       _micSub=stream.listen((chunk){
         if(recording&&_socket!=null){for(int start=0;start<chunk.length;start+=32000){final end=(start+32000<chunk.length)?start+32000:chunk.length;_socket!.add(Uint8List.sublistView(chunk,start,end));}}
       },onError:(Object e){unawaited(close());});
       _timer=Timer(const Duration(seconds:60),(){unawaited(finish());});
-    }catch(e){await close();if(!_disposed)status(e.toString());}
-    finally{connecting=false;}
+    }catch(e){if(life==_lifecycle){await close();if(!_disposed)status(e.toString());}}
+    finally{if(life==_lifecycle)connecting=false;}
   }
   Future<void> startFallback() async {
     if(_disposed||recording||processing||connecting||_closing)return;
@@ -93,7 +97,7 @@ class LiveVoice {
     final generation=_fallbackGeneration;
     _timer?.cancel();
     try{
-      await recorder.stop();await _micSub?.cancel();_micSub=null;
+      await recorder.stop();if(generation!=_fallbackGeneration)return;await _micSub?.cancel();if(generation!=_fallbackGeneration)return;_micSub=null;
       final data=_fallback?.takeBytes();_fallback=null;recording=false;
       if(data==null||generation!=_fallbackGeneration||_disposed)return;
       processing=true;status('Transcribing…');
@@ -106,11 +110,13 @@ class LiveVoice {
   }
   Future<void> speakReply(String text,String language) async{
     if(recording||processing||connecting||_closing||_disposed)return;
-    await stopAudio();processing=true;status('Preparing spoken reply…');final generation=_fallbackGeneration;
+    final generation=_fallbackGeneration;processing=true;status('Preparing spoken reply…');
+    await stopAudio();if(_disposed||generation!=_fallbackGeneration)return;
     try{
       final result=await api.call('agent/speak',{'text':text,'language':language}) as Json;
       if(_disposed||generation!=_fallbackGeneration)return;
       if(!_playerOpen){await player.openPlayer();_playerOpen=true;}
+      if(_disposed||generation!=_fallbackGeneration)return;
       _playing=true;
       await player.startPlayer(fromDataBuffer:base64Decode(result['data'] as String),codec:Codec.mp3,whenFinished:(){_playing=false;});
       status('Playing reply');
@@ -118,14 +124,19 @@ class LiveVoice {
     finally{if(generation==_fallbackGeneration){processing=false;if(!_disposed)event({'type':'fallback_ready'});}}
   }
   Future<void> finish() async {
-    if(_fallback!=null){await finishFallback();return;}
-    if(!recording)return;
-    _timer?.cancel();
-    try{await recorder.stop();await _micSub?.cancel();_micSub=null;recording=false;processing=true;_socket?.add(jsonEncode({'type':'end_audio'}));status('Checking your business records…');}
-    catch(_){await close();status('Recording ended unexpectedly.');}
+    if(_finishing||!recording)return;
+    _finishing=true;final life=_lifecycle;
+    try{
+      if(_fallback!=null){await finishFallback();return;}
+      _timer?.cancel();
+      await recorder.stop();if(life!=_lifecycle)return;
+      await _micSub?.cancel();if(life!=_lifecycle)return;
+      _micSub=null;recording=false;processing=true;_socket?.add(jsonEncode({'type':'end_audio'}));status('Checking your business records…');
+    }catch(_){if(life==_lifecycle){await close();status('Recording ended unexpectedly.');}}
+    finally{if(life==_lifecycle)_finishing=false;}
   }
   Future<void> close() async {
-    if(_closing)return;_closing=true;_fallbackGeneration++;_fallback=null;_timer?.cancel();final was=recording;recording=false;processing=false;
+    if(_closing)return;_closing=true;_lifecycle++;_finishing=false;connecting=false;_fallbackGeneration++;_fallback=null;_timer?.cancel();final was=recording;recording=false;processing=false;
     try{if(_recorder!=null&&(was||await recorder.isRecording()))await recorder.stop();}catch(_){}
     await _micSub?.cancel();_micSub=null;final s=_socket;_socket=null;await _socketSub?.cancel();_socketSub=null;await s?.close();
     try{await stopAudio();}catch(_){}
