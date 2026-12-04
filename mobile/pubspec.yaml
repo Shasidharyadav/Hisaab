@@ -7,6 +7,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  firebase_core: ^4.0.0
+  firebase_messaging: ^16.0.0
   flutter_secure_storage: ^9.2.4
   record: ^6.2.1
   flutter_sound: ^9.30.0

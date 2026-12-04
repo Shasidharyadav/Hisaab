@@ -102,7 +102,7 @@ class LiveVoice {
       event({'type':'fallback_transcript','text':result['transcript']});
       status('Review the transcript before sending.');
     }catch(e){if(generation==_fallbackGeneration&&!_disposed)status(e.toString());}
-    finally{if(generation==_fallbackGeneration){recording=false;processing=false;}}
+    finally{if(generation==_fallbackGeneration){recording=false;processing=false;if(!_disposed)event({'type':'fallback_ready'});}}
   }
   Future<void> speakReply(String text,String language) async{
     if(recording||processing||connecting||_closing||_disposed)return;
@@ -115,7 +115,7 @@ class LiveVoice {
       await player.startPlayer(fromDataBuffer:base64Decode(result['data'] as String),codec:Codec.mp3,whenFinished:(){_playing=false;});
       status('Playing reply');
     }catch(e){if(!_disposed)status(e.toString());}
-    finally{if(generation==_fallbackGeneration)processing=false;}
+    finally{if(generation==_fallbackGeneration){processing=false;if(!_disposed)event({'type':'fallback_ready'});}}
   }
   Future<void> finish() async {
     if(_fallback!=null){await finishFallback();return;}

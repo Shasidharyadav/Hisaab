@@ -7,6 +7,7 @@ import '../core/api.dart';
 import '../core/models.dart';
 import '../core/live.dart';
 import '../core/design.dart';
+import '../core/notifications.dart';
 
 class Workspace extends StatefulWidget{
  const Workspace({super.key,required this.api});final Api api;
@@ -15,6 +16,8 @@ class Workspace extends StatefulWidget{
 class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  Api get api=>widget.api;
  late final LiveVoice live;
+ late final ShopNotifications notifications;
+ bool notificationsOn=false;
  final email=TextEditingController(),password=TextEditingController(),query=TextEditingController(),instruction=TextEditingController();
  Json? session,summary,draft;
  Json state={},alerts={},capabilities={};
@@ -25,8 +28,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  int page=0,generation=0;
  List<Json> get products=>rows(state['products']);
  List<Json> get customers=>rows(state['customers']);
- @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);live=LiveVoice(api,onVoice, (s){if(mounted)setState(()=>voiceStatus=s);});unawaited(restore());}
- @override void dispose(){WidgetsBinding.instance.removeObserver(this);unawaited(live.dispose());for(final c in [email,password,query,instruction]){c.dispose();}super.dispose();}
+ @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);notifications=ShopNotifications(api);live=LiveVoice(api,onVoice, (s){if(mounted)setState(()=>voiceStatus=s);});unawaited(restore());}
+ @override void dispose(){WidgetsBinding.instance.removeObserver(this);unawaited(live.dispose());unawaited(notifications.dispose());for(final c in [email,password,query,instruction]){c.dispose();}super.dispose();}
  @override void didChangeAppLifecycleState(AppLifecycleState s){if(s==AppLifecycleState.paused||s==AppLifecycleState.detached){unawaited(live.close());}}
  Future<void> restore() async {
   try{if(await api.restore()){session=await api.call('session') as Json;await refresh();}}
@@ -45,14 +48,16 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   finally{if(mounted)setState(()=>busy=false);}
  }
  Future<void> signOut() async{
-  generation++;await live.close();await api.logout();
-  if(!mounted)return;setState((){session=null;summary=null;state={};alerts={};workflows=[];conversation=[];draft=null;reply='';briefing='';page=0;password.clear();instruction.clear();query.clear();});
+  generation++;await live.close();try{await notifications.disable();}catch(_){}await api.logout();
+  if(!mounted)return;setState((){session=null;summary=null;state={};alerts={};notificationsOn=false;workflows=[];conversation=[];draft=null;reply='';briefing='';page=0;password.clear();instruction.clear();query.clear();});
  }
+ Future<void> setNotifications(bool enable)async{await run(()async{if(enable){await notifications.enable('${session!['shop_id']}:${session!['uid']}');}else{await notifications.disable();}if(mounted)setState(()=>notificationsOn=enable);});}
  void go(int index){setState((){page=index;query.clear();});}
  void onVoice(Json message){
   if(!mounted||session==null)return;
   final type=message['type'];
-  if(type=='fallback_transcript'){setState(()=>instruction.text=message['text']?.toString()??'');}
+  if(type=='fallback_ready'){setState((){});}
+  else if(type=='fallback_transcript'){setState(()=>instruction.text=message['text']?.toString()??'');}
   else if(type=='draft'){final d=message['data'] as Json;unawaited(acceptDraft(d));}
   else if(type=='input_transcription'||type=='output_transcription'){
    final role=type=='input_transcription'?'You':'Hisaab';
@@ -232,7 +237,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  @override Widget build(BuildContext context){
   if(initial)return const Scaffold(body:Center(child:CircularProgressIndicator()));
   if(session==null)return loginScreen();
-  return Scaffold(appBar:AppBar(title:const Row(children:[BrandMark(),SizedBox(width:8),Text('hisaab.',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800,letterSpacing:-1.7))]),actions:[IconButton(tooltip:'Refresh',onPressed:busy?null:()=>run(refresh),icon:const Icon(Icons.refresh)),PopupMenuButton<String>(onSelected:(v){if(v=='logout'&&!busy){unawaited(signOut());}else if(v=='memory'){unawaited(run(()async{await api.call('agent/context/clear',{});}));}},itemBuilder:(_)=>const [PopupMenuItem(value:'memory',child:Text('Clear remembered context')),PopupMenuItem(value:'logout',child:Text('Sign out'))])]),
+  return Scaffold(appBar:AppBar(title:const Row(children:[BrandMark(),SizedBox(width:8),Text('hisaab.',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800,letterSpacing:-1.7))]),actions:[IconButton(tooltip:'Refresh',onPressed:busy?null:()=>run(refresh),icon:const Icon(Icons.refresh)),PopupMenuButton<String>(onSelected:(v){if(v=='notify_on'&&!busy){unawaited(setNotifications(true));}else if(v=='notify_off'&&!busy){unawaited(setNotifications(false));}else if(v=='logout'&&!busy){unawaited(signOut());}else if(v=='memory'){unawaited(run(()async{await api.call('agent/context/clear',{});}));}},itemBuilder:(_)=>[if(capabilities['notifications']==true&&notifications.configured&&session?['role']=='owner')PopupMenuItem(value:'notify_on',child:Text(notificationsOn?'Refresh briefing notifications':'Enable briefing notifications')),if(notifications.configured)const PopupMenuItem(value:'notify_off',child:Text('Disable briefing notifications')),const PopupMenuItem(value:'memory',child:Text('Clear remembered context')),const PopupMenuItem(value:'logout',child:Text('Sign out'))])]),
    body:SafeArea(child:RefreshIndicator(onRefresh:()=>run(refresh),child:ListView(key:PageStorageKey(page),padding:const EdgeInsets.fromLTRB(20,10,20,24),children:[if(busy)const LinearProgressIndicator(minHeight:2),if(draft!=null)draftPanel(),if(error.isNotEmpty)Padding(padding:const EdgeInsets.only(bottom:8),child:Text(error,style:const TextStyle(color:Colors.red))),[home,stock,voice,credit,activity][page](),]))),
    bottomNavigationBar:SignatureNav(index:page,onSelect:go));
  }
