@@ -73,6 +73,18 @@ void main(){
     await tester.tap(find.text('New sale'));
     await tester.pumpAndSettle();
     await capture('sale');
+    await tester.tap(find.text('Review').last); // empty form must stay open
+    await tester.pumpAndSettle();
+    expect(find.text('Select a product and positive quantity.'),findsOneWidget);
+    Navigator.of(tester.element(find.text('New sale').last)).pop();
+    await tester.pumpAndSettle();
+    tester.view.physicalSize=const Size(640,1480);
+    await tester.pumpAndSettle();
+    for(final name in ['Stock','Speak','Credit','Activity','Home']){
+      await tester.tap(find.text(name).last);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(),isNull);
+    }
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     expect(tester.takeException(),isNull);
