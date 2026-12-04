@@ -1,7 +1,8 @@
-node_modules/
-.expo/
+.dart_tool/
+.flutter-plugins-dependencies
+build/
 android/
 ios/
-dist/
+.idea/
 .env*
 !.env.example

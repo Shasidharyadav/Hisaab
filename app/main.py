@@ -235,10 +235,11 @@ async def stream_command(req:Command,store=Depends(store_for)):
 @app.websocket('/ws/live')
 async def live(ws:WebSocket):
     if security.production:
-        if not security.origin_ok(ws.headers.get('origin')):
+        bearer=mobile_bearer(ws)
+        if not (security.origin_ok(ws.headers.get('origin')) or bearer):
             await ws.close(code=1008);return
         try:
-            p=await run_in_threadpool(security.authenticate,ws.cookies.get(COOKIE))
+            p=await run_in_threadpool(security.authenticate,bearer or ws.cookies.get(COOKIE))
             store=security.store_for(p)
             await run_in_threadpool(store.consume_ai_quota,'live',security.live_limit)
         except (PermissionError,Conflict):

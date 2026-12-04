@@ -100,3 +100,14 @@ def test_mobile_audio_boundary():
     from hisaab_agent.mobile_voice import decode_recording
     with pytest.raises(Conflict):decode_recording('invalid')
     with pytest.raises(Conflict):decode_recording(base64.b64encode(b'not a recording').decode())
+
+def test_native_websocket_auth_boundary(client,monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+    monkeypatch.setattr(main.security,'live_limit',30,raising=False)
+    monkeypatch.setattr(Store,'consume_ai_quota',lambda *a:None,raising=False)
+    monkeypatch.delenv('GOOGLE_CLOUD_PROJECT',raising=False)
+    with client.websocket_connect('/ws/live',headers={'Authorization':'Bearer a'}) as ws:
+        assert ws.receive_json()['type']=='error'  # authenticated, cloud unavailable
+    for headers in ({'Authorization':'Bearer a','Origin':'https://evil.example'},{'Authorization':'Bearer invalid'}):
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect('/ws/live',headers=headers): pass
