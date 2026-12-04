@@ -1,0 +1,36 @@
+# Production security acceptance — operator runbook
+
+No live cloud resources are provisioned by this document or CI. Do not publish a deployment that has not passed these checks. Use an isolated authorized project/shop and disposable test identities; do not use real merchant data.
+
+## Repository and supply chain
+- Require the CI, native builds, security checks and release audit jobs to pass before external release.
+- Review accessible Git history for secrets with Gitleaks. Rotate any exposed credentials before publication; a clean scan does not guarantee absence.
+- Review actual Python resolution, Flutter lockfile scan and built image audit. Resolve findings before public deployment. Retain the scan run IDs and resolved package manifests alongside the release commit. Review dependencies again when rebuilding; current ranges are not immutable locks.
+- Restrict Actions permissions; review/pin action revisions and release image digest before production.
+
+## Authorized cloud project
+- Confirm project, budget alerts, project quotas and dedicated runtime service account. Use ADC, never uploaded keys.
+- Configure Firebase Auth, Firestore rules, per-collection TTL, least-privilege IAM and audit logging. Review IAM grants for excessive roles, especially owner/editor.
+- Configure HTTPS external load balancer, serverless NEG and Cloud Armor rate-based protection for sign-in routes. Restrict Cloud Run ingress to internal and Cloud Load Balancing; verify the default service URL cannot bypass the edge policy. Use an approved public origin for both clients; validate WebSocket connectivity. Keep distributed login limits as defense in depth.
+- Confirm application origin, service identity, model access, reviewer-account isolation and budget/max-instance bounds before opening ingress.
+
+## Authentication/authorization acceptance
+With separate owner and operator test users and a second isolated shop, verify:
+1. Invalid credentials and disabled/revoked accounts cannot authenticate. Repeated login attempts receive 429 for both web and native; wait for the configured window before valid sign-in tests.
+2. Replaying a copied test session after successful logout receives 401. Recheck active voice authorization after revocation; allow the documented recheck interval.
+3. Operators can read and create/confirm valid sales, but cannot modify catalogue, commit stock or repayment actions, or read owner diagnostics. Owner approvals remain actor-bound.
+4. Wrong-shop IDs, expired/cancelled drafts and token reuse across actors fail without financial mutations. Repeat the same approved request to verify a single commit.
+5. Test mobile offline logout separately: local deletion is not proof of server revocation. Use Firebase admin revocation for compromised accounts.
+
+## Recovery
+- Configure Firestore managed backups/PITR and define recovery objectives before using real records.
+- Restore a backup to a separate isolated database/project; never overwrite the active database during a drill. Verify counts, totals, stock, balances, replay IDs and sampled immutable sales against a documented snapshot. Record actual restore duration and data loss window.
+- Test a deployment rollback to a previously reviewed image and re-run the API/voice/transaction smoke tests.
+
+## Load and penetration acceptance
+- Obtain permission, use a dedicated staging deployment and cap concurrency, request counts and spend.
+- Exercise valid sale previews/commits, retry/idempotency, invalid cross-tenant attempts, login limits and voice cancellation. Verify financial invariants, provider failures and bounded quotas.
+- Measure latency/error distributions and cost from actual telemetry/billing; do not fabricate numbers. Perform authorized independent penetration review and triage before production.
+- Record the release SHA, date, test identity aliases, observed results, evidence links and unresolved findings; never include passwords, tokens, real records or raw private audio.
+
+Status: these are acceptance procedures, not evidence of cloud provisioning, backup restoration, penetration testing or performance certification.

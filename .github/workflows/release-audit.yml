@@ -1,0 +1,43 @@
+name: Release audit
+on:
+  pull_request:
+    branches: [develop, main]
+    paths: ['.github/workflows/release-audit.yml','mobile/pubspec.yaml','mobile/pubspec.lock','Dockerfile','requirements*.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  flutter-dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+        working-directory: mobile
+      - name: Scan resolved Dart packages
+        run: |
+          docker run --rm -v "$PWD/mobile:/src:ro" ghcr.io/google/osv-scanner:v2.7.1 scan source --lockfile=/src/pubspec.lock
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flutter-resolved-dependencies
+          path: mobile/pubspec.lock
+  image-vulnerabilities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build release image
+        run: docker build --pull -t hisaab-audit .
+      - name: Scan actual built image
+        run: |
+          docker save hisaab-audit > "$RUNNER_TEMP/hisaab-image.tar"
+          docker run --rm -v "$RUNNER_TEMP/hisaab-image.tar:/image.tar:ro" ghcr.io/google/osv-scanner:v2.7.1 scan image --archive /image.tar
