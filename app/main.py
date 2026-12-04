@@ -1,5 +1,5 @@
-from typing import Literal
 """HTTP and websocket boundary; production is authenticated and fails closed."""
+from typing import Literal
 import asyncio, json, logging, os, uuid
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, WebSocket, Request, Depends
@@ -149,6 +149,8 @@ def commit(draft_id:str,req:Confirm,store=Depends(store_for)): return call(store
 def cancel(draft_id:str,req:Cancel,store=Depends(store_for)): return call(store.cancel,draft_id,req.confirmation_token)
 @app.post('/api/movements/{kind}')
 def movement(kind:str,req:Movement,store=Depends(store_for)): return call(store.movement,kind,req.entity_id,req.amount,req.request_id,req.approved)
+@app.post('/api/actions')
+def prepare_action(req:Action,store=Depends(store_for)):return call(store.prepare_action,req.kind,req.entity_id,req.amount)
 @app.post('/api/actions/{draft_id}/commit')
 def commit_action(draft_id:str,req:Confirm,store=Depends(store_for)):return call(store.commit_action,draft_id,req.approved,req.confirmation_token)
 @app.post('/api/actions/{draft_id}/cancel')
@@ -192,6 +194,16 @@ async def command(req:Command,store=Depends(store_for)):
     except Exception:
         log.warning('ADK request failed')
         raise HTTPException(502,'ADK request failed. Check cloud configuration and model access.')
+@app.post('/api/agent/command/stream')
+async def stream_command(req:Command,store=Depends(store_for)):
+    if not os.getenv('GOOGLE_CLOUD_PROJECT'):raise HTTPException(503,'Assistant is not configured.')
+    if not req.text.strip():raise HTTPException(400,'Enter a valid instruction.')
+    if security.production:await run_in_threadpool(call,store.consume_ai_quota,'text',security.text_limit)
+    from hisaab_agent.progress import workflow_events
+    async def body():
+        async for event in workflow_events(store,req.text):
+            yield json.dumps(event,ensure_ascii=False)+'\n'
+    return StreamingResponse(body(),media_type='application/x-ndjson',headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
 @app.websocket('/ws/live')
 async def live(ws:WebSocket):
     if security.production:
