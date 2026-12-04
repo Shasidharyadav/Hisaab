@@ -78,7 +78,7 @@ jobs:
           test -s "$RUNNER_TEMP/image.tar"
           status=0
           docker run --rm -v "$RUNNER_TEMP/image.tar:/image.tar:ro" "$SCANNER" \
-            scan image --archive --all-vulns --format json /image.tar \
+            scan image --archive --all-vulns --all-packages --format json /image.tar \
             > "$RUNNER_TEMP/comparison/audit.json" 2> "$RUNNER_TEMP/comparison/audit.log" || status=$?
           printf 'scanner_exit=%d\n' "$status" | tee "$RUNNER_TEMP/comparison/scan.txt"
           exit "$status"
