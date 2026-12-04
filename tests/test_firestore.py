@@ -56,3 +56,20 @@ def test_unique_names_and_quota(shop):
     with pytest.raises(Conflict):shop.add_product('RICE','unit',100,10,2)
     shop.consume_ai_quota('text',1)
     with pytest.raises(Conflict):shop.consume_ai_quota('text',1)
+
+def test_agent_movement_context_and_workflows(shop):
+    from hisaab_agent.tools import ToolRegistry
+    p,c,req=data(shop)
+    r=ToolRegistry(shop);d=r.invoke('prepare_restock',{'product_id':p['id'],'quantity':1000})
+    assert d['preview']['can_confirm'] and 'confirmation_token' not in d
+    t=r.draft
+    colleague=FirestoreStore(shop.db,shop.shop.id,'other-user')
+    with pytest.raises(Conflict):colleague.commit_action(t['draft_id'],True,t['confirmation_token'])
+    result=shop.commit_action(t['draft_id'],True,t['confirmation_token'])
+    assert result==shop.commit_action(t['draft_id'],True,t['confirmation_token'])
+    r.finish()
+    assert shop.load_agent_context()['last_product_id']==p['id']
+    assert colleague.load_agent_context()=={}
+    assert shop.workflows()[0]['steps']
+    assert shop.claim_proactive_day() and not shop.claim_proactive_day()
+    shop.clear_agent_context();assert shop.load_agent_context()=={}

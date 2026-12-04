@@ -56,3 +56,6 @@ Offline recordings are browser IndexedDB data, not Firestore records. They are c
 ## Verification
 
 `tests/test_core.py` tests local behavior; `tests/test_firestore.py` checks atomicity, replay, actor/tenant isolation, concurrent drafts, uniqueness and quota against the emulator. Real cloud IAM, backup, TTL, contention and billing remain acceptance gates.
+
+## Agent Core V2 storage
+Additional local tables action_draft, agent_context, workflow, briefing are created automatically. Firestore adds action_drafts (actor/hash/expiry/state), agent_context (actor hash and seven-day expiry), workflows (bounded tool/model trace, 30-day TTL field), briefings/latest, and UTC daily proactive quota claims. Enable TTL for action_drafts, agent_context and workflows as well. Committed movement records from action drafts retain the actor and token hash for replay. No raw transcripts or document images are stored by the app.

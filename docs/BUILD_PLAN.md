@@ -8,15 +8,15 @@ Status is based on develop commit 86bf5e8b5228f1183c6368945c049d188f3fe36f and s
 | Local SQLite | Implemented, automatic schema, empty DB; unit/browser tested | No setup needed for local demo |
 | Firestore | Implemented, emulator-tested atomicity and isolation | Provision real database, IAM, TTL, backup and live acceptance |
 | Firebase auth + shop membership | Implemented; boundary tests use test provider | Enable Firebase, create users, provision membership, test real sessions |
-| Gemini Live | Actual SDK bridge and browser audio code | Confirm model entitlement/region and real end-to-end calls |
-| Google ADK | Actual runner and read/prepare tools | Test real model/tool calls and context behavior |
-| Agent Runtime / Gemini Enterprise | Not deployed/registered; managed runtime packaging remains | Implement managed deployment adapter/entry point, provision and test |
+| Gemini Live | SDK bridge delegates business requests to ADK coordinator | Confirm model entitlement/region and real end-to-end calls |
+| Google ADK | Coordinator + nine AgentTool specialists, 23 shared tools | Test real model/tool calls and context behavior |
+| Agent Runtime / Gemini Enterprise | Optional isolated managed planner adapter and deployment script added; not deployed/registered | Provision, verify managed planning and register with Enterprise |
 | Approval, idempotency, reorder drafts | Implemented; local/emulator tested | Concurrency/load, user review and retry acceptance |
 | Offline queue | Implemented local capture/replay, shell cache | Physical device network interruption and retention tests |
 | Cloud Run | Docker container and config implemented; CI build passed | Deploy service with authorized identity and HTTPS |
 | Observability | Recent measured telemetry and request IDs implemented | Live metrics, centralized monitoring, latency/cost analysis |
 | Production operations | Release checklist documented | Login throttling, backups, alerts, role separation, load/security audit, dependency lock |
-| Invoice images, returns/reversals, reminders, external UPI/WhatsApp, automated procurement | Not implemented | Separate product decisions and reviewed integrations |
+| Returns/reversals, reminders, external UPI/WhatsApp, automated procurement | Not implemented | Separate product decisions and reviewed integrations |
 
 ## P0 — unblock the real hackathon demo
 
@@ -32,4 +32,6 @@ Complete the operational/security gates in DEPLOYMENT.md, including monitoring, 
 
 ## P2 — expansion
 
-Typed tools for more business operations, safer reversals, invoice images, configurable domain adapters, workflow graph/memory and external integrations only with explicit permission and approval. No payment/order/message execution is currently shipped. Keep the approved small-business use case central.
+Additional typed tools, safer reversals, configurable domain adapters, richer conversational memory and external integrations only with explicit permission and approval. No payment/order/message execution is currently shipped. Keep the approved small-business use case central.
+
+Agent Core V2 adds movement approval drafts, bounded persistent entity context, invoice image review, workflow traces, a read-only briefing and optional daily job. See AGENT_CORE_V2.md for implemented scope and live verification requirements.

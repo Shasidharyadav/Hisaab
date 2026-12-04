@@ -45,6 +45,10 @@ async def bridge(ws,store):
                                         workflow_count+=1
                                         outcome=await asyncio.wait_for(run_command(store,instruction,channel='voice'),timeout=60)
                                         draft=outcome['draft'];result={'reply':outcome['reply'],'workflow_id':outcome['workflow']['workflow_id']}
+                                        if outcome.get('observations'):
+                                            serialized=json.dumps(outcome['observations'],ensure_ascii=False)
+                                            result['observations_json']=serialized[:12000]
+                                            result['observations_truncated']=len(serialized)>12000
                                         if draft:
                                             result['draft']={k:v for k,v in draft.items() if k!='confirmation_token'}
                                             if last_end is not None and first_draft is None:first_draft=round((time.perf_counter()-last_end)*1000,2)

@@ -36,7 +36,7 @@ class ToolRegistry:
             try:
                 if self.read_only and key.startswith('prepare_'):raise Conflict('Read-only workflow.')
                 result=fn(**args);status='error' if result.get('error') else 'ok'
-            except (Conflict,ValueError,TypeError,KeyError,OverflowError) as e:
+            except (Conflict,ValueError,TypeError,KeyError,OverflowError,AttributeError) as e:
                 status='error';result={'error':str(e)[:300]}
             self.trace.append({'step':self.calls,'agent':agent,'tool':key,'status':status,'elapsed_ms':round((time.perf_counter()-start)*1000,2)})
             return result
