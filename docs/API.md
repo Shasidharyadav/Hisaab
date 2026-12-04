@@ -1,0 +1,74 @@
+# API reference
+
+Base URL: local `http://127.0.0.1:8000`; production uses the configured HTTPS origin. JSON requests use Content-Type: application/json. Local `/docs` and `/openapi.json` expose generated schemas; disabled in production.
+
+In production, login creates a Secure, HttpOnly, SameSite=Strict session cookie. The browser supplies it automatically on same-origin requests; do not copy it into logs or client storage. Mutating requests and WebSocket require the configured Origin. Shop identity is determined on the server, never supplied in a request payload.
+
+## HTTP routes
+
+| Method / route | Purpose | Body fields |
+|---|---|---|
+| GET /healthz | Process liveness (not full dependency readiness) | — |
+| GET /api/config | Configuration flags, not proof of provider connectivity | — |
+| GET /api/session | Authenticated identity/shop/role | — |
+| POST /api/login | Firebase sign-in in production | email, password |
+| POST /api/logout | Clear current browser cookie | empty object |
+| GET /api/state | Catalogue, customers, recent sales/events/movements | — |
+| GET /api/summary | All-time business totals and low stock | — |
+| GET /api/telemetry | Recent observed model metrics | — |
+| POST /api/products | Add product | name, unit, price, stock, threshold |
+| POST /api/customers | Add customer | name, credit_limit |
+| POST /api/drafts | Prepare sale | customer_id (nullable), items, cash_paise (nullable) |
+| POST /api/drafts/{id}/commit | Confirm and record | approved=true, confirmation_token |
+| POST /api/drafts/{id}/cancel | Invalidate pending draft | confirmation_token |
+| POST /api/movements/restock | Record stock receipt | entity_id, amount, request_id, approved |
+| POST /api/movements/repayment | Record credit repayment | entity_id, amount, request_id, approved |
+| POST /api/agent/command | Invoke actual ADK text agent | text |
+| WS /ws/live | Actual Gemini Live audio | binary PCM and JSON control |
+
+All business routes require session authentication in production. Login, logout, config and health are public HTTP endpoints, but POSTs require allowed origin. IDs come from the actual catalogue/customer create response. Units: integer paise for money; g/ml/unit for quantities. Stock prices are per kg/litre/unit respectively.
+
+## Local API example
+
+The following PowerShell-independent Python example is for an **empty disposable local DB only**; it writes test records through real endpoints. Use unique names if rerunning. Start the local server first and run from the activated environment.
+
+```python
+import httpx, uuid
+base = "http://127.0.0.1:8000/api/"
+def post(route, body):
+    response = httpx.post(base + route, json=body)
+    response.raise_for_status()
+    return response.json()
+suffix = uuid.uuid4().hex[:8]
+p = post("products", {"name": "QA rice " + suffix, "unit": "g",
+    "price": 6000, "stock": 5000, "threshold": 1000})
+c = post("customers", {"name": "QA buyer " + suffix, "credit_limit": 100000})
+d = post("drafts", {"customer_id": c["id"],
+    "items": [{"product_id": p["id"], "quantity": 2000}],
+    "cash_paise": 10000})
+assert d["preview"]["total"] == 12000
+assert d["preview"]["can_confirm"]
+print(d["preview"])
+# Explicit approval for this test transaction only.
+if input("Type CONFIRM to record the test sale: ") == "CONFIRM":
+    result = post("drafts/" + d["draft_id"] + "/commit",
+        {"approved": True, "confirmation_token": d["confirmation_token"]})
+    print(result["transaction_id"])
+```
+
+Draft response contains draft_id, preview, confirmation_token and prepare_ms. Commit returns transaction_id, status, sale, events and execution_ms. A retry uses the same draft/token, not a new draft. Cancel invalidates the pending draft. For movements use one request UUID per intended operation; preserve it on retries.
+
+## WebSocket protocol
+
+Browser opens same-origin `/ws/live`. After the Gemini connection succeeds, server sends JSON `{"type":"ready"}`. Client streams binary mono PCM16 little-endian at 16 kHz; send JSON `{"type":"end_audio"}` when capture ends. Server returns PCM16 audio at 24 kHz, and JSON events:
+- input_transcription / output_transcription: text
+- draft: data (reviewable preview + token)
+- interrupted: stop playback
+- turn_complete: metric
+- error: safe error text
+
+Production authenticates the cookie and origin, consumes a shop quota and limits the session to 300 seconds. Audio chunks are bounded to 65,536 bytes. Real provider API negotiation and audio device behavior must be tested with the actual project.
+
+## Errors
+
+400 invalid command/local login attempt; 401 missing/invalid session; 403 invalid production origin; 409 business conflict (credit, stale state, invalid token, quota); 413 oversized body; 422 typed validation; 502 ADK failure; 503 missing cloud configuration; 500 unexpected failure with request ID when available. WebSocket policy violations close with code 1008 before accepting. Never retry a financial operation by inventing a fresh transaction ID.

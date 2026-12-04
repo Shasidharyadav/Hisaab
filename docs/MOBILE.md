@@ -1,16 +1,29 @@
-# Mobile product
+# Mobile product experience
 
-## User flow
-1. Home → Add your first product. Supply actual price, stock, unit and threshold.
-2. Stock → receive a delivery; Credit → create customers and record repayments.
-3. Voice → live mic / ADK command (requires configured Google Cloud) or manual sale.
-4. Review calculated amounts, address validation issues and confirm once. Discard invalidates the draft on the server.
-5. Activity → see transactions, reorder suggestions and real AI telemetry.
+Hisaab is a responsive installable PWA, not a native APK or IPA. It uses a consistent green/cream interface with dedicated screens rather than a long engineering dashboard.
 
-## Delivery
-The prototype is an installable PWA, not a native Android or iOS binary. Localhost supports microphone access. On phones an HTTPS environment is needed, and access must be protected (authentication, authorization and persistent data storage). Do not point an unauthenticated local demo at the public internet or enter personal customer data into an unsecured deployment.
+| Screen | Main tasks |
+|---|---|
+| Home | Business overview, empty-state onboarding, quick actions, attention items |
+| Voice | Microphone, waveform, conversation, typed ADK command, bill preview, manual fallback |
+| Stock | Add/search products, stock receipt, low-stock alerts |
+| Credit | Add/search customers, approved limits, repayment |
+| Activity | Transaction history, reorder suggestions, measured AI telemetry |
 
-## Quality gate
-- CI checks backend policies and runs a mobile-viewport browser flow against a temporary empty DB.
-- Real voice and ADK calls require an authorized project, ADC, model entitlement and enabled APIs. Offline audio is queued locally with user consent, never automatically committed.
-- Production release additionally needs Firebase Auth/tenant isolation, Firestore, durable offline sync, robust session expiry/reconnection, cloud deployment, device testing, noise and language benchmarks, privacy/retention review, and actual billing measurements.
+## Owner flow
+
+1. In cloud mode sign in with a provisioned account; local mode is intentionally unauthenticated and loopback-only.
+2. Add your own catalogue and customer records. Empty state is intentional.
+3. Speak or type a business instruction with Gemini configured, or manually prepare a bill.
+4. Review item quantities, cash, credit, policy issues and authoritative totals. Confirm explicitly or cancel.
+5. Observe persistent stock and ledger changes, and reorder drafts when applicable.
+
+## Install and connectivity
+
+Open the authorized HTTPS deployment in Chrome on Android and choose Install app/Add to Home screen; on iPhone use Safari Share → Add to Home Screen. The manifest, PNG icons and service worker are provided; actual installability and microphone behavior still need real device verification. The loopback desktop app supports local browser testing.
+
+The app shell is cached; API responses containing customer data are not cached. AudioWorklet captures PCM for streaming; when cloud is unavailable, the user can consent to local IndexedDB audio capture. The queue has a ten-record limit, a 60-second capture limit, expiry cleanup on app access and deliberate replay/delete controls. Production queue keys are scoped to shop/user. Audio replay can prepare a draft; it never silently commits. Offline business writes and offline speech recognition are not supported. On a fully offline cloud-mode restart, the app cannot authenticate and remains locked.
+
+## Quality
+
+Mobile Chromium browser flow passed CI on PR #3. Native Android/iOS installation, real phone microphone/audio, accessibility audit, bad-network replay, session expiry and reconnect need acceptance testing. Production sign-in and Firestore code exist; actual Firebase provider login and real project testing are pending.
