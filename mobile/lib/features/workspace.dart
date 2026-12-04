@@ -17,7 +17,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  late final LiveVoice live;
  final email=TextEditingController(),password=TextEditingController(),query=TextEditingController(),instruction=TextEditingController();
  Json? session,summary,draft;
- Json state={},alerts={};
+ Json state={},alerts={},capabilities={};
+ String speechLanguage='en-IN';
  List<Json> workflows=[],conversation=[];
  String voiceStatus='Ready when you are',reply='',error='',briefing='';
  bool initial=true,busy=false,lowOnly=false,dueOnly=false,cloud=false;
@@ -35,7 +36,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  Future<void> refresh() async{
   final g=generation;final list=await Future.wait([api.call('state'),api.call('summary'),api.call('agent/alerts'),api.call('agent/workflows'),api.call('agent/briefing'),api.call('config')]);
   if(!mounted||g!=generation)return;
-  setState((){state=list[0] as Json;summary=list[1] as Json;alerts=list[2] as Json;workflows=rows(list[3]);briefing=(list[4] as Map?)?['reply']?.toString()??'';cloud=(list[5] as Map)['cloud_configured']==true;});
+  setState((){state=list[0] as Json;summary=list[1] as Json;alerts=list[2] as Json;workflows=rows(list[3]);briefing=(list[4] as Map?)?['reply']?.toString()??'';cloud=(list[5] as Map)['cloud_configured']==true;capabilities=Map<String,dynamic>.from((list[5] as Map)['capabilities'] as Map? ?? {});});
  }
  Future<void> run(Future<void> Function() operation) async{
   if(busy)return;setState((){busy=true;error='';});
@@ -51,7 +52,8 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  void onVoice(Json message){
   if(!mounted||session==null)return;
   final type=message['type'];
-  if(type=='draft'){final d=message['data'] as Json;unawaited(acceptDraft(d));}
+  if(type=='fallback_transcript'){setState(()=>instruction.text=message['text']?.toString()??'');}
+  else if(type=='draft'){final d=message['data'] as Json;unawaited(acceptDraft(d));}
   else if(type=='input_transcription'||type=='output_transcription'){
    final role=type=='input_transcription'?'You':'Hisaab';
    setState((){if(conversation.isNotEmpty&&conversation.last['role']==role){conversation.last['text']='${conversation.last['text']}${message['text']}';}else{conversation.add({'role':role,'text':message['text']});}if(conversation.length>80)conversation.removeAt(0);});
@@ -191,11 +193,13 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  ]);
  Widget voice()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   title('YOUR ASSISTANT','Speak freely.','English · Telugu · Hindi'),voiceHero(full:true),
+  if(capabilities['speech']==true)Padding(padding:const EdgeInsets.only(top:8),child:OutlinedButton.icon(onPressed:busy||draft!=null||live.connecting||live.processing||(live.recording&&!live.fallbackRecording)?null:()async{if(live.fallbackRecording){await live.finish();}else{await live.startFallback();}if(mounted)setState((){});},icon:Icon(live.fallbackRecording?Icons.stop:Icons.record_voice_over_outlined),label:Text(live.fallbackRecording?'Finish transcript recording':'Record & review transcript'))),
   if(!cloud)const Padding(padding:EdgeInsets.only(top:10),child:Text('Cloud AI is not configured. Manual records remain available.',style:TextStyle(color:muted))),
   const Section('Or type your request'),Row(children:[Expanded(child:TextField(controller:instruction,maxLength:4000,decoration:const InputDecoration(hintText:'Ask about stock, sales or credit',counterText:''),onSubmitted:(_)=>send())),const SizedBox(width:8),IconButton.filled(onPressed:busy||draft!=null?null:send,icon:const Icon(Icons.arrow_forward))]),
   Wrap(spacing:6,children:['What is running low?','Who owes me?','Summarize my sales'].map((s)=>ActionChip(label:Text(s),onPressed:()=>instruction.text=s)).toList()),
   const Section('Conversation'),if(conversation.isEmpty)const Text('Ready when you are.',style:TextStyle(color:muted)),
   ...conversation.reversed.take(24).toList().reversed.map((m)=>Align(alignment:m['role']=='You'?Alignment.centerRight:Alignment.centerLeft,child:Container(margin:const EdgeInsets.only(bottom:8),padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:m['role']=='You'?forest:soft,borderRadius:BorderRadius.circular(14)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${m['role']}',style:TextStyle(fontSize:10,fontWeight:FontWeight.w700,color:m['role']=='You'?accent:muted)),Text('${m['text']}',style:TextStyle(color:m['role']=='You'?Colors.white:ink))])))),
+  if(capabilities['tts']==true&&conversation.any((m)=>m['role']=='Hisaab'))Wrap(spacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[DropdownButton<String>(value:speechLanguage,items:const [DropdownMenuItem(value:'en-IN',child:Text('English')),DropdownMenuItem(value:'te-IN',child:Text('తెలుగు')),DropdownMenuItem(value:'hi-IN',child:Text('हिन्दी'))],onChanged:(v)=>setState(()=>speechLanguage=v!)),OutlinedButton.icon(onPressed:busy||live.recording||live.processing?null:()async{final text=conversation.lastWhere((m)=>m['role']=='Hisaab')['text'].toString();if(text.length>1000){setState(()=>error='Spoken replies are limited to 1000 characters.');return;}await live.speakReply(text,speechLanguage);if(mounted)setState((){});},icon:const Icon(Icons.volume_up_outlined),label:const Text('Read latest reply'))]),
   if(reply.isNotEmpty)Text(reply),Wrap(spacing:4,children:[TextButton(onPressed:()=>form('sale'),child:const Text('Manual sale')),TextButton(onPressed:invoiceMenu,child:const Text('Scan invoice'))])
  ]);
  Widget activity()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[

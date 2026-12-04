@@ -130,7 +130,7 @@ def service_worker(): return FileResponse(BASE/'static/sw.js',media_type='applic
 @app.get('/healthz')
 def health(): return {'status':'ok'}
 @app.get('/api/config')
-def config(): return {'cloud_configured':bool(os.getenv('GOOGLE_CLOUD_PROJECT')),'local_only':not security.production,'authentication_required':security.production}
+def config(): return {'cloud_configured':bool(os.getenv('GOOGLE_CLOUD_PROJECT')),'local_only':not security.production,'authentication_required':security.production,'capabilities':capabilities()}
 @app.get('/api/session')
 def session(p=Depends(principal)): return {'authenticated':True,'shop_id':p.shop_id if p else 'local','uid':p.uid if p else 'local','role':p.role if p else 'owner'}
 @app.post('/api/login')
