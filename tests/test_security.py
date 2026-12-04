@@ -155,3 +155,17 @@ def test_login_limit_shared_boundary(client,monkeypatch):
     for path,headers in [('login',ORIGIN),('mobile/login',{})]:
         r=client.post('/api/'+path,json={'email':'a@example.com','password':'x'},headers=headers)
         assert r.status_code==429 and r.headers['Retry-After']=='300'
+
+def test_local_demo_blocks_rebinding_and_cross_origin(monkeypatch,tmp_path):
+    from app.security import Security
+    monkeypatch.delenv('K_SERVICE',raising=False)
+    monkeypatch.setenv('HISAAB_MODE','local')
+    monkeypatch.setenv('HISAAB_LOCAL_ORIGIN','http://localhost:8080')
+    monkeypatch.setattr(main,'security',Security())
+    monkeypatch.setattr(main,'local_store',Store(tmp_path/'local-demo.sqlite3'))
+    c=TestClient(main.app,base_url='http://localhost:8080')
+    assert c.get('/healthz').status_code==200
+    assert c.get('/api/state',headers={'Host':'evil.example'}).status_code==403
+    body={'name':'Test','unit':'unit','price':100,'stock':1,'threshold':0}
+    assert c.post('/api/products',json=body,headers={'Origin':'http://evil.example'}).status_code==403
+    assert c.post('/api/products',json=body,headers={'Origin':'http://localhost:8080'}).status_code==200

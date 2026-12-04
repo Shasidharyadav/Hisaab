@@ -1,6 +1,6 @@
 -r requirements.txt
-google-genai
-google-adk
+google-genai==2.34.0
+google-adk==2.16.0
 google-cloud-firestore>=2.20,<3
 firebase-admin>=6.8,<8
 google-cloud-translate>=3.20,<4

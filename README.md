@@ -8,7 +8,17 @@ Hisaab turns natural spoken or typed business instructions into validated, revie
 
 > Status: working mobile/web prototype and production-oriented server implementation. Local and emulator CI passed. Actual Google Cloud deployment, Firebase provider login, live Gemini/ADK calls and measured voice benchmarks still need an authorized project and acceptance testing. No production certification or fabricated metrics.
 
-## Quick start — no credentials required
+## Quick start — Docker (no credentials required)
+
+With Docker Desktop or Docker Engine + Compose installed, clone this repository, switch to `develop`, then run from its root:
+
+```sh
+docker compose up --build -d --wait
+```
+
+Open http://localhost:8080. This is an empty local SQLite demo with a persistent named volume, not an authenticated production deployment. Manual workflows work without Google Cloud; AI capabilities require separately authorized cloud configuration. The port is published only on loopback and the demo checks Host and Origin. Stop with `docker compose down` (keeps records); restart with `docker compose up -d`. Inspect logs with `docker compose logs -f app`. Never expose the unauthenticated demo to a network or import real customer records. `docker compose down -v` deletes the demo volume permanently.
+
+## Quick start — Python (alternative, no credentials required)
 
 Use Python 3.11 or 3.12 and Git. Run from the repository root:
 

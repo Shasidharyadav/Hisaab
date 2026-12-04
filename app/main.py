@@ -34,6 +34,13 @@ def mobile_bearer(request):
 @app.middleware('http')
 async def perimeter(request:Request,call_next):
     rid=getattr(request.state,'request_id',None) or str(uuid.uuid4())
+    # Docker local demo is loopback-published, with a fixed Host/Origin to resist browser rebinding and CSRF.
+    local_origin=os.getenv('HISAAB_LOCAL_ORIGIN') if not security.production else None
+    if local_origin:
+        from urllib.parse import urlsplit
+        expected=urlsplit(local_origin).netloc
+        if request.headers.get('host')!=expected or (request.method not in ('GET','HEAD','OPTIONS') and request.headers.get('origin')!=local_origin):
+            return JSONResponse({'detail':'Local demo origin required'},status_code=403)
     limit=3*1024*1024 if request.url.path in ('/api/agent/document','/api/mobile/voice','/api/agent/transcribe') else 65536
     native_login=request.url.path=='/api/mobile/login' and not request.headers.get('origin') and not request.cookies.get(COOKIE)
     if request.method not in ('GET','HEAD','OPTIONS') and security.production and not (security.origin_ok(request.headers.get('origin')) or mobile_bearer(request) or native_login):
@@ -331,6 +338,9 @@ async def stream_command(req:Command,store=Depends(store_for)):
     return StreamingResponse(body(),media_type='application/x-ndjson',headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
 @app.websocket('/ws/live')
 async def live(ws:WebSocket):
+    local_origin=os.getenv('HISAAB_LOCAL_ORIGIN') if not security.production else None
+    if local_origin and ws.headers.get('origin')!=local_origin:
+        await ws.close(code=1008);return
     if security.production:
         bearer=mobile_bearer(ws)
         if not (security.origin_ok(ws.headers.get('origin')) or bearer):

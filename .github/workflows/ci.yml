@@ -57,6 +57,21 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build --build-arg INSTALL_MANAGED_RUNTIME=1 -t hisaab-ci .
       - run: |
-          docker run --rm --entrypoint python hisaab-ci -c "import firebase_admin; from google.cloud import firestore; import google.adk; import google.genai; from google.cloud import speech_v2, texttospeech, documentai, vision, tasks_v2; from opentelemetry.exporter.cloud_trace import CloudTraceSpanExporter"
+          docker run --rm --entrypoint /venv/bin/python hisaab-ci -c "import firebase_admin; from google.cloud import firestore; import google.adk; import google.genai; from google.cloud import speech_v2, texttospeech, documentai, vision, tasks_v2; from opentelemetry.exporter.cloud_trace import CloudTraceSpanExporter"
       - run: |
-          docker run --rm --network none --entrypoint python -e HISAAB_MODE=local -e HISAAB_DB=/tmp/hisaab-ci.sqlite3 -v "$PWD/tests:/app/tests:ro" hisaab-ci -m pytest -q -p no:cacheprovider tests/test_adk_schema.py
+          docker run --rm --network none --entrypoint /venv/bin/python -e HISAAB_MODE=local -e HISAAB_DB=/tmp/hisaab-ci.sqlite3 -v "$PWD/tests:/app/tests:ro" hisaab-ci -m pytest -q -p no:cacheprovider tests/test_adk_schema.py
+
+      - name: Verify one-command local demo
+        run: |
+          docker compose up --build -d --wait
+          trap 'docker compose down -v' EXIT
+          curl --fail http://localhost:8080/healthz
+          curl --fail http://localhost:8080/api/state
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://127.0.0.1:8080/api/state)" = 403
+          curl --fail -H 'Origin: http://localhost:8080' -H 'Content-Type: application/json' -d '{"name":"CI-only item","unit":"unit","price":100,"stock":1,"threshold":0}' http://localhost:8080/api/products
+          docker compose restart
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/api/state | grep -q 'CI-only item'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
