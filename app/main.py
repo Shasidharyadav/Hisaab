@@ -28,6 +28,8 @@ class Draft(BaseModel):
 class Confirm(BaseModel):
     approved:StrictBool
     confirmation_token:str
+class Cancel(BaseModel):
+    confirmation_token:str
 class Movement(BaseModel):
     entity_id:str
     amount:StrictInt
@@ -60,6 +62,8 @@ def customer(req:Customer): return call(store.add_customer,req.name,req.credit_l
 def draft(req:Draft): return call(store.prepare,req.model_dump())
 @app.post('/api/drafts/{draft_id}/commit')
 def commit(draft_id:str,req:Confirm): return call(store.commit,draft_id,req.approved,req.confirmation_token)
+@app.post('/api/drafts/{draft_id}/cancel')
+def cancel(draft_id:str,req:Cancel): return call(store.cancel,draft_id,req.confirmation_token)
 @app.post('/api/movements/{kind}')
 def movement(kind:str,req:Movement): return call(store.movement,kind,req.entity_id,req.amount,req.request_id,req.approved)
 @app.post('/api/agent/command')
