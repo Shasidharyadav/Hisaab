@@ -29,3 +29,6 @@ Use the repository variable HISAAB_API_URL for CI. Debug APK and iOS Simulator .
 
 ## Release gates
 GitHub CI checks Dart analysis, unit tests, debug Android APK and iOS simulator compilation. Real backend URL, authorized Firebase account, actual Gemini Live calls, real iOS/Android microphone and playback, audio interruption handling, native permission and lifecycle tests, secure-storage acceptance, and App Store/Play signing remain required before production. The iOS simulator archive cannot install on a physical iPhone.
+
+## Native flagship visual design
+The app uses a custom, radial voice instrument (with state-driven listening/processing controls), bespoke navigation with a prominent Speak action, brand mark, compact conversational suggestions, a primary financial summary, stock metrics, and a coordinated white review sheet theme. Suggestions prefill text only; the owner submits requests. Visual widget tests render at 390 × 844 and check a 320px-wide viewport; their isolated fixtures do not appear in runtime data. The preview is not a physical-device screenshot.
