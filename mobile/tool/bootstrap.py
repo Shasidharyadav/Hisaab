@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as tmp:
         if not target.exists():shutil.copytree(template/name,target)
 manifest=ROOT/'android/app/src/main/AndroidManifest.xml'
 s=manifest.read_text()
-for permission in ('INTERNET','RECORD_AUDIO','CAMERA'):
+for permission in ('INTERNET','RECORD_AUDIO','CAMERA','POST_NOTIFICATIONS'):
     tag=f'<uses-permission android:name="android.permission.{permission}" />'
     if tag not in s:s=s.replace('<application',tag+'\n    <application',1)
 s=re.sub(r'android:label="[^"]+"','android:label="Hisaab"',s,count=1)

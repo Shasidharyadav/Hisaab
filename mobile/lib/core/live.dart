@@ -24,6 +24,9 @@ class LiveVoice {
   bool _playerOpen=false,_playing=false,_disposed=false,_closing=false;
   bool recording=false,processing=false,connecting=false;
   int _epoch=0;
+  BytesBuilder? _fallback;
+  int _fallbackGeneration=0;
+  bool get fallbackRecording=>_fallback!=null&&recording;
   Future<void> _audio=Future.value();
   Future<void> _output(List<int> bytes,int epoch) async {
     if(_disposed||recording||_closing||epoch!=_epoch)return;
@@ -66,14 +69,63 @@ class LiveVoice {
     }catch(e){await close();if(!_disposed)status(e.toString());}
     finally{connecting=false;}
   }
+  Future<void> startFallback() async {
+    if(_disposed||recording||processing||connecting||_closing)return;
+    await close();
+    connecting=true;
+    final generation=++_fallbackGeneration;
+    status('Connecting…');
+    try{
+      if(!await recorder.hasPermission())throw const ApiException('Microphone access is required.');
+      final stream=await recorder.startStream(const RecordConfig(encoder:AudioEncoder.pcm16bits,sampleRate:16000,numChannels:1,echoCancel:true,noiseSuppress:true));
+      if(_disposed||generation!=_fallbackGeneration){await recorder.stop();return;}
+      _fallback=BytesBuilder(copy:true);recording=true;status('Recording for transcript review…');
+      _micSub=stream.listen((chunk){
+        final b=_fallback;if(b==null||!recording)return;
+        final remaining=960000-b.length;
+        if(remaining>0)b.add(chunk.length<=remaining?chunk:Uint8List.sublistView(chunk,0,remaining));
+      },onError:(Object e){unawaited(close());});
+      _timer=Timer(const Duration(seconds:29),(){unawaited(finish());});
+    }catch(e){await close();if(!_disposed)status(e.toString());}
+    finally{connecting=false;}
+  }
+  Future<void> finishFallback()async{
+    final generation=_fallbackGeneration;
+    _timer?.cancel();
+    try{
+      await recorder.stop();await _micSub?.cancel();_micSub=null;
+      final data=_fallback?.takeBytes();_fallback=null;recording=false;
+      if(data==null||generation!=_fallbackGeneration||_disposed)return;
+      processing=true;status('Transcribing…');
+      final result=await api.call('agent/transcribe',{'data':base64Encode(data),'language':'auto'}) as Json;
+      if(generation!=_fallbackGeneration||_disposed)return;
+      event({'type':'fallback_transcript','text':result['transcript']});
+      status('Review the transcript before sending.');
+    }catch(e){if(generation==_fallbackGeneration&&!_disposed)status(e.toString());}
+    finally{if(generation==_fallbackGeneration){recording=false;processing=false;if(!_disposed)event({'type':'fallback_ready'});}}
+  }
+  Future<void> speakReply(String text,String language) async{
+    if(recording||processing||connecting||_closing||_disposed)return;
+    await stopAudio();processing=true;status('Preparing spoken reply…');final generation=_fallbackGeneration;
+    try{
+      final result=await api.call('agent/speak',{'text':text,'language':language}) as Json;
+      if(_disposed||generation!=_fallbackGeneration)return;
+      if(!_playerOpen){await player.openPlayer();_playerOpen=true;}
+      _playing=true;
+      await player.startPlayer(fromDataBuffer:base64Decode(result['data'] as String),codec:Codec.mp3,whenFinished:(){_playing=false;});
+      status('Playing reply');
+    }catch(e){if(!_disposed)status(e.toString());}
+    finally{if(generation==_fallbackGeneration){processing=false;if(!_disposed)event({'type':'fallback_ready'});}}
+  }
   Future<void> finish() async {
+    if(_fallback!=null){await finishFallback();return;}
     if(!recording)return;
     _timer?.cancel();
     try{await recorder.stop();await _micSub?.cancel();_micSub=null;recording=false;processing=true;_socket?.add(jsonEncode({'type':'end_audio'}));status('Checking your business records…');}
     catch(_){await close();status('Recording ended unexpectedly.');}
   }
   Future<void> close() async {
-    if(_closing)return;_closing=true;_timer?.cancel();final was=recording;recording=false;processing=false;
+    if(_closing)return;_closing=true;_fallbackGeneration++;_fallback=null;_timer?.cancel();final was=recording;recording=false;processing=false;
     try{if(_recorder!=null&&(was||await recorder.isRecording()))await recorder.stop();}catch(_){}
     await _micSub?.cancel();_micSub=null;final s=_socket;_socket=null;await _socketSub?.cancel();_socketSub=null;await s?.close();
     try{await stopAudio();}catch(_){}
