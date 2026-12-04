@@ -2,20 +2,26 @@
 
 Assessment snapshot: 2026-12-04 UTC. Repository: https://github.com/Shasidharyadav/Hisaab.
 The integration baseline is `develop` at `c609cf266bc7ac710060637bd1ee97226be9b1ef`.
-Two independently reviewable draft PRs target develop. Neither was merged.
+Two independently reviewable draft PRs target develop. Neither was merged. They supersede closed drafts #16 and #17 and preserve the initial evidence.
 
 | Scope | Branch | Exact implementation commit | Pull request |
 |---|---|---|---|
-| Financial transactions and local security | `feature/codex-production-safeguards` | `45338369fb4bb633fdd6a9e02068672249ab1984` | [#16](https://github.com/Shasidharyadav/Hisaab/pull/16) |
-| Release and supply chain | `feature/codex-release-verification` | `c830d29ffbee49bcbc2995721bc588bca2c2118a` | [#17](https://github.com/Shasidharyadav/Hisaab/pull/17) |
+| Financial transactions and local security | `feature/financial-safeguards` | `a4383c286de4a8abedbd7329d9f3b0ac4c9e6747` | [#19](https://github.com/Shasidharyadav/Hisaab/pull/19) |
+| Release and supply chain | `feature/release-verification` | `7932f64f02387b3cdf636a2aed92d0f0b4c4b3f0` | [#18](https://github.com/Shasidharyadav/Hisaab/pull/18) |
 
-This documentation is a follow-up on #16. Use the implementation SHA to replay
-that branch's original CI and the PR head to review the handoff. The initial
+Use the implementation SHAs for runtime and build review. The financial draft
+PR also carries a documentation-only handoff update. The initial
 release audit ran on #17 commit `7f697633254fe85f110a4e8f0935917e9ecbd9ab`.
 The release verification branch changes build and CI inputs. The first PR
 changes runtime code, tests and the emulator test selection.
 
 ## IMPLEMENTED
+
+- **P0, contention and interrupted responses.** Translate exhausted Firestore
+  contention to a redacted HTTP 503. The application makes no extra transaction
+  attempt after the SDK finishes. Tests simulate a lost response after a sale
+  or restock commit and verify that the same approval returns one receipt and
+  changes stock once. The REST contract describes explicit replay.
 
 - **P0, financial policy.** Canonicalize record UUIDs before aggregating sale
   lines and calculating quantity, stock and rounded paise. Versions captured
@@ -68,6 +74,8 @@ reachability or constitute signed provenance.
 
 | Check | Observed result |
 |---|---|
+| #19 follow-up Python without browser, emulator or ADK SDK | 61 passed, 7 skipped |
+| #19 Firestore emulator and SQLite | 19 passed, including direct and SDK-wrapped contention, unrelated error preservation and shared financial invariants |
 | Baseline Python excluding Playwright, Firestore emulator and ADK SDK | 52 passed, 2 skipped |
 | #16 Python with the same exclusions | 58 passed, 7 skipped, including 5 parametrized emulator cases |
 | #16 mobile web/PWA tests | 2 passed with headless system Chromium 156 and Playwright; the runner selection used a temporary plugin outside Git |
@@ -103,7 +111,7 @@ control-by-control verification and live penetration assessment remain open.
 | High, exposure-dependent | Direct local startup lacked the configured Compose Host/Origin checks. **Fixed and tested.** | Keep local mode on loopback and verify the deployment ingress independently. |
 | High, open | Legacy owner-only movement routes accept an approval boolean and replay ID rather than the expiring movement draft protocol. Local legacy replay IDs are checked as UUIDs but stored as supplied. | Confirm there are no active external callers before retiring the direct mutation contract. Preserve historical receipts. |
 | High, open | Cloud controls and live tenant isolation have no acceptance evidence in an authorized project. | Stage Firebase auth, revocation, owner/operator and cross-shop boundaries. Validate IAM, ingress, quotas, backups, restore, shutdown and rollback. |
-| Medium, open | Firestore lock exhaustion can surface as a generic error. Existing shared per-shop totals and login quota records may contend. | Measure lock and RPC latency. Handle exhausted contention explicitly. Preserve single-commit and ambiguous-response retry semantics. |
+| Medium, open | Finance API reports exhausted Firestore contention explicitly. Existing shared per-shop totals and login quota records may still contend under load. | Measure lock and RPC latency. Measure both fresh and replay requests under contention. Preserve single-commit and ambiguous-response retry semantics. |
 | Medium, open | Agent tools repeatedly load broad shop snapshots, and several Gemini clients lack explicit lifecycle cleanup. Model turns can return considerable business context. | Measure read amplification first. Add purpose-specific, bounded reads, enforce output/token ceilings, and close provider clients on normal, failure and cancellation paths. |
 | Medium, open | The local store retains expired drafts, telemetry and workflow history. Browser audio expiry depends on client cleanup. | Define retention and reconciliation, test deletion and recovery, and validate device retention behavior. |
 | Medium, open | Application request bodies are size-bounded. Slow inbound reads need an explicit edge/application deadline review. Public localization endpoints and AI credentials/quotas require production acceptance. | Validate denial-of-service protection at the edge and provider budgets with bounded staging tests. |

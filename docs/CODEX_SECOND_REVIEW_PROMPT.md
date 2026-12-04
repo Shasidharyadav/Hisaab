@@ -7,14 +7,14 @@ https://github.com/Shasidharyadav/Hisaab. Integration target: `develop` at
 Reproduce review on these exact implementation heads before reviewing a later
 integration result:
 
-- `feature/codex-production-safeguards` at
-  `45338369fb4bb633fdd6a9e02068672249ab1984`, [draft PR #16](https://github.com/Shasidharyadav/Hisaab/pull/16).
+- `feature/financial-safeguards` at
+  `a4383c286de4a8abedbd7329d9f3b0ac4c9e6747`, [draft PR #19](https://github.com/Shasidharyadav/Hisaab/pull/19).
   The PR has a follow-up handoff document. The implementation canonicalizes
   record UUIDs, checks stock and balance versions during financial approval,
   retains committed replay, adds default local HTTP and WebSocket Host/Origin
-  checks, and runs shared SQLite and Firestore regression tests.
-- `feature/codex-release-verification` at
-  `c830d29ffbee49bcbc2995721bc588bca2c2118a`, [draft PR #17](https://github.com/Shasidharyadav/Hisaab/pull/17).
+  checks, and runs shared SQLite and Firestore regression tests. Follow-up changes map exhausted contention to HTTP 503 and test replay after an interrupted response.
+- `feature/release-verification` at
+  `7932f64f02387b3cdf636a2aed92d0f0b4c4b3f0`, [draft PR #18](https://github.com/Shasidharyadav/Hisaab/pull/18).
   It pins the Python image, GitHub Actions and scanner images, adds base/action
   updates, and scans each cloud, managed and local image with OSV. The follow-up
   generates each CycloneDX inventory with Syft separately from OSV.
@@ -26,7 +26,7 @@ voice or text to a deterministic, reviewable merchant transaction. Gemini and
 ADK may prepare drafts. Financial writes require explicit approval and preserve
 integer money, atomicity, actor binding, tenant isolation and replay behavior.
 
-Observed checks: baseline 52 Python tests passed with 2 skips. The financial PR
+Latest financial follow-up: 61 Python tests passed with 7 skips. The SQLite and Firestore emulator suite passed all 19 cases. Baseline: 52 Python tests passed with 2 skips. The financial PR
 had 58 passed and 7 skipped without browser/emulator/ADK dependencies, plus 2
 headless PWA browser tests. Isolated emulator/SQLite tests passed 16 on rerun;
 the baseline standalone emulator passed 6. An earlier updated run had 15
