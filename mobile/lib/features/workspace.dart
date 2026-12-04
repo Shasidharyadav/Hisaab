@@ -271,7 +271,35 @@ class _EntryFormState extends State<EntryForm>{
  @override void initState(){super.initState();entity=widget.selected?['id'] as String?;if(widget.kind=='sale')addItem();}
  void addItem(){itemIds.add(null);quantities.add(TextEditingController(text:'1'));}
  @override void dispose(){for(final c in [name,price,stock,threshold,amount,cash,...quantities]){c.dispose();}super.dispose();}
- Widget field(String label,TextEditingController c,{bool numeric=false})=>Padding(padding:const EdgeInsets.only(bottom:12),child:TextField(controller:c,keyboardType:numeric?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,decoration:InputDecoration(labelText:tr(label))));
+ Widget field(String label, TextEditingController controller, {bool numeric = false, String? unitLabel}) {
+  return Padding(
+   padding: const EdgeInsets.only(bottom: 12),
+   child: TextField(
+    controller: controller,
+    keyboardType: numeric ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text,
+    decoration: InputDecoration(
+     labelText: tr(label),
+     suffixIcon: unitLabel == null ? null : Padding(
+      padding: const EdgeInsetsDirectional.only(start: 8, end: 12),
+      child: Align(alignment: AlignmentDirectional.centerEnd, widthFactor: 1, child: Text(unitLabel)),
+     ),
+    ),
+   ),
+  );
+ }
+ String? productUnit(String? productId) {
+  for (final product in widget.products) {
+   if (product['id'] == productId) {
+    return switch (product['unit']) {
+     'g' => 'g',
+     'ml' => 'ml',
+     'unit' => tr('Piece'),
+     _ => null,
+    };
+   }
+  }
+  return null;
+ }
  Widget select(String label,List<Json> data,String? value,void Function(String?) change,{bool walkIn=false})=>Padding(padding:const EdgeInsets.only(bottom:12),child:DropdownButtonFormField<String>(initialValue:value,isExpanded:true,decoration:InputDecoration(labelText:tr(label)),items:[if(walkIn)const DropdownMenuItem(value:'',child:LText('Walk-in')), ...data.map((x)=>DropdownMenuItem(value:x['id'] as String,child:Text('${x['name']}',overflow:TextOverflow.ellipsis)))],onChanged:change));
  void submit(){
   try{Json body;switch(widget.kind){
@@ -287,8 +315,8 @@ class _EntryFormState extends State<EntryForm>{
    LText(title,style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:16),
    if(kind=='product')...[field('Product name',name),DropdownButtonFormField<String>(initialValue:unit,decoration:InputDecoration(labelText:tr('Catalogue unit')),items:const [DropdownMenuItem(value:'unit',child:LText('Piece')),DropdownMenuItem(value:'g',child:LText('Gram')),DropdownMenuItem(value:'ml',child:LText('Millilitre'))],onChanged:(v)=>setState(()=>unit=v!)),const SizedBox(height:12),field(unit=='g'?'Price per kg (₹)':unit=='ml'?'Price per litre (₹)':'Price per piece (₹)',price,numeric:true),field('Opening stock in catalogue units',stock,numeric:true),field('Low-stock threshold',threshold,numeric:true)],
    if(kind=='customer')...[field('Customer name',name),field('Credit limit (₹)',amount,numeric:true)],
-   if(kind=='sale')...[select('Customer (optional)',widget.customers,customer,(v)=>setState(()=>customer=v),walkIn:true),for(int i=0;i<itemIds.length;i++)...[select('${tr('Product')} ${i+1}',widget.products,itemIds[i],(v)=>setState(()=>itemIds[i]=v)),field('Quantity in catalogue unit',quantities[i],numeric:true),if(i>0)TextButton(onPressed:()=>setState((){itemIds.removeAt(i);quantities.removeAt(i).dispose();}),child:const LText('Remove item'))],TextButton.icon(onPressed:itemIds.length>=100?null:()=>setState(addItem),icon:const Icon(Icons.add),label:const LText('Add item')),field('Cash received (₹)',cash,numeric:true),const LText('Leave blank for full cash')],
-   if(kind=='restock'||kind=='repayment')...[select(kind=='restock'?'Product':'Customer',kind=='restock'?widget.products:widget.customers,entity,(v)=>setState(()=>entity=v)),field(kind=='restock'?'Quantity in catalogue unit':'Amount (₹)',amount,numeric:true)],
+   if(kind=='sale')...[select('Customer (optional)',widget.customers,customer,(v)=>setState(()=>customer=v),walkIn:true),for(int i=0;i<itemIds.length;i++)...[select('${tr('Product')} ${i+1}',widget.products,itemIds[i],(v)=>setState(()=>itemIds[i]=v)),field('Quantity',quantities[i],numeric:true,unitLabel:productUnit(itemIds[i])),if(i>0)TextButton(onPressed:()=>setState((){itemIds.removeAt(i);quantities.removeAt(i).dispose();}),child:const LText('Remove item'))],TextButton.icon(onPressed:itemIds.length>=100?null:()=>setState(addItem),icon:const Icon(Icons.add),label:const LText('Add item')),field('Cash received (₹)',cash,numeric:true),const LText('Leave blank for full cash')],
+   if(kind=='restock'||kind=='repayment')...[select(kind=='restock'?'Product':'Customer',kind=='restock'?widget.products:widget.customers,entity,(v)=>setState(()=>entity=v)),field(kind=='restock'?'Quantity':'Amount (₹)',amount,numeric:true,unitLabel:kind=='restock'?productUnit(entity):null)],
    if(error.isNotEmpty)LText(error,style:const TextStyle(color:Colors.red)),SizedBox(width:double.infinity,child:FilledButton(onPressed:submit,child:LText(kind=='product'||kind=='customer'?'Save':'Review')))
   ])));
  }

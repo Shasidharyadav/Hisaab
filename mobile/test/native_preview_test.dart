@@ -72,10 +72,26 @@ void main(){
     await tester.pumpAndSettle();
     await tester.tap(find.text('New sale'));
     await tester.pumpAndSettle();
-    await capture('sale');
     await tester.tap(find.text('Review').last); // empty form must stay open
     await tester.pumpAndSettle();
     expect(find.text('Select a product and positive quantity.'),findsOneWidget);
+    Navigator.of(tester.element(find.text('New sale').last)).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New sale'));
+    await tester.pumpAndSettle();
+    final productSelector = find.byType(DropdownButtonFormField<String>).last;
+    await tester.tap(productSelector);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('QA rice').last);
+    await tester.pumpAndSettle();
+    expect(find.text('g'), findsOneWidget);
+    await capture('sale');
+    await tester.tap(productSelector);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('QA milk').last);
+    await tester.pumpAndSettle();
+    expect(find.text('ml'), findsOneWidget);
+    expect(find.text('g'), findsNothing);
     Navigator.of(tester.element(find.text('New sale').last)).pop();
     await tester.pumpAndSettle();
     tester.view.physicalSize=const Size(640,1480);
