@@ -1,6 +1,6 @@
 from app.observability import observed
 """Persistent, single-shop transaction engine. Money is integer paise; quantity is integer grams/ml/units."""
-import json, sqlite3, uuid, time, secrets, hmac, hashlib
+import json, sqlite3, uuid, time, secrets, hmac, hashlib, os
 from contextlib import closing
 from threading import BoundedSemaphore
 from app import local_totals, local_sync
@@ -40,6 +40,7 @@ def versioned_preview(read, calculate, *args):
 class Store:
     def __init__(self,path):
         self.path=str(path)
+        self.record_changes=os.getenv('HISAAB_EXPERIMENTAL_RECORD_DELTAS')=='1'
         self._snapshot_slots=BoundedSemaphore(2)
         with closing(self.connect()) as c:
             c.executescript('''CREATE TABLE IF NOT EXISTS product(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, unit TEXT NOT NULL, price INTEGER NOT NULL, stock INTEGER NOT NULL, threshold INTEGER NOT NULL, basis INTEGER NOT NULL);
@@ -73,7 +74,7 @@ class Store:
             with c:
                 c.execute('BEGIN IMMEDIATE')
                 local_totals.initialize(c)
-                local_sync.initialize(c)
+                local_sync.initialize(c, record_changes=self.record_changes)
     def connect(self):
         c=sqlite3.connect(self.path,timeout=10)
         c.row_factory=sqlite3.Row
@@ -125,6 +126,15 @@ class Store:
                            for row in values] for kind, values in changed.items()}
         return {'version': version, 'changed': rows}
 
+    def snapshot_records(self, since=None):
+        with self._snapshot_slots:
+            with closing(self.connect()) as c:
+                c.execute('BEGIN')
+                version,changed,patches=local_sync.read_records(c,since,record_changes=self.record_changes)
+            rows={kind:[dict(row) if kind in ('products','customers') else json.loads(row[0])
+                        for row in values] for kind,values in changed.items()}
+        return {'version':version,'changed':rows,'patches':patches}
+
     def catalogue_page(self, kind, limit=100, after=None):
         table = {'products': 'product', 'customers': 'customer'}[kind]
         limit = min(integer(limit, 1), 100)
@@ -174,20 +184,34 @@ class Store:
         with closing(self.connect()) as conn:
             return [dict(row) for row in conn.execute('SELECT * FROM product WHERE stock<=threshold')]
 
+    def _summary_read(self,c,include_low_stock):
+        summary=local_totals.read(c)
+        try:
+            summary['outstanding']=c.execute('SELECT COALESCE(SUM(balance),0) FROM customer').fetchone()[0]
+        except sqlite3.OperationalError as exc:
+            if 'integer overflow' not in str(exc).lower():raise
+            summary['outstanding']=sum(row[0] for row in c.execute('SELECT balance FROM customer'))
+        if include_low_stock:
+            summary['low_stock']=[dict(row) for row in c.execute('SELECT * FROM product WHERE stock<=threshold')]
+        return summary
+
     @observed('database','summary')
     def summary(self, *, include_low_stock=True):
         with closing(self.connect()) as c:
             c.execute('BEGIN')
-            summary = local_totals.read(c)
-            try:
-                summary['outstanding'] = c.execute('SELECT COALESCE(SUM(balance),0) FROM customer').fetchone()[0]
-            except sqlite3.OperationalError as exc:
-                if 'integer overflow' not in str(exc).lower():
-                    raise
-                summary['outstanding'] = sum(row[0] for row in c.execute('SELECT balance FROM customer'))
-            if include_low_stock:
-                summary['low_stock'] = [dict(row) for row in c.execute('SELECT * FROM product WHERE stock<=threshold')]
-            return summary
+            return self._summary_read(c,include_low_stock)
+
+    def dashboard(self, since=None, *, records=False):
+        # Financial totals and collection markers share one SQLite read transaction.
+        with self._snapshot_slots:
+            with closing(self.connect()) as c:
+                c.execute('BEGIN')
+                version,changed,patches=local_sync.read_records(c,since,record_changes=records and self.record_changes)
+                summary=self._summary_read(c,False)
+            rows={kind:[dict(row) if kind in ('products','customers') else json.loads(row[0])
+                        for row in values] for kind,values in changed.items()}
+        return {'version':version,'changed':rows,'patches':patches,'summary':summary}
+
     def _preview(self, c, calculate, *args):
         def read(kind, entity_id):
             table = 'customer' if kind == 'customers' else 'product'

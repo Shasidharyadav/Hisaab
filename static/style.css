@@ -32,3 +32,5 @@ h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(34px,9.4vw,58px);
 
 .voice-sale-preview{background:#fff;border:1px solid var(--line);border-radius:18px;margin:14px 0;padding:14px}
 .voice-sale-preview>p{margin-bottom:7px;font-size:12px}
+
+.catalogue-pagination{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 0;color:var(--muted);font-size:12px}.catalogue-pagination button{min-height:44px}

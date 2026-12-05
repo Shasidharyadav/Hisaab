@@ -1,0 +1,7 @@
+# Record-level local synchronization
+
+Optional X-Hisaab-State-Mode: records with X-Hisaab-State-Version opts into bounded product/customer upsert and delete patches. First request and unknown, stale, or oversized delta return replacement collections. Sales, movements and events remain bounded replacement lists; old header-only clients and production Firestore remain unchanged. PWA applies patches to in-memory state, with no persistent private cache.
+
+SQLite keeps at most 2,048 recent changes globally, atomically with source writes and random version markers. Max 200 changed operations/IDs per patch; expired/missing history, gaps, restores from older backups and invalid tokens fall back to replacement. A journal is not an audit ledger or financial source of truth. Migration replaces catalogue marker-only triggers and invalidates affected versions. Do not run older writers or bypass triggers. No cloud provider calls. Matched performance regression must pass before merge; benchmark wire bytes separately. No promise of all-record or Firestore delta sync.
+
+Release decision: both matched mixed-workload trials failed at 25 workers (latest baseline 387.60 ms versus 534.42 ms P95). The record journal is therefore experimental and disabled by default. Set HISAAB_EXPERIMENTAL_RECORD_DELTAS=1 only in a disposable local process; stop all writers before switching. Default mode retains collection-level sync. The experimental wire benchmark explicitly enables the feature. Do not enable it for real data until the matched write-performance regression passes.

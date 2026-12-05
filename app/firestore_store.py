@@ -79,19 +79,6 @@ class FirestoreStore:
     def catalogue(self, kind):
         return [snap.to_dict() for snap in self.col(kind).order_by('name').limit(1000).stream(timeout=8)]
 
-    def catalogue_page(self, kind, limit=100, after=None):
-        if kind not in ('products', 'customers'):
-            raise Conflict('Invalid catalogue.')
-        limit = min(integer(limit, 1), 100)
-        query = self.col(kind).order_by('name')
-        if after is not None:
-            anchor = self.read(kind, after)
-            if anchor is None:
-                raise Conflict('Invalid catalogue cursor. Refresh the list.')
-            query = query.start_after({'name': anchor['name']})
-        rows = [snap.to_dict() for snap in query.limit(limit+1).stream(timeout=8)]
-        return {'items': rows[:limit], 'next_cursor': rows[limit-1]['id'] if len(rows)>limit else None}
-
     def find_exact_name(self, kind, folded_name):
         entry = get(self.col('names').document(digest(kind + ':' + folded_name)))
         if entry:

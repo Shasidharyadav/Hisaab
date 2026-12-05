@@ -8,6 +8,7 @@ import asyncio,json,os,re,time,uuid
 from app.core import Conflict
 from hisaab_agent.planner import parse_plan,execute_plan,planner_instruction
 from hisaab_agent.tools import ToolRegistry
+from hisaab_agent.memory import bounded_memory
 
 RESOURCE=re.compile(r'^projects/[^/]+/locations/([^/]+)/reasoningEngines/[^/]+$')
 async def remote_plan(resource,prompt):
@@ -33,12 +34,12 @@ async def remote_plan(resource,prompt):
 
 @observed('provider','managed_agent')
 async def run_managed(store,text,channel,read_only=False,progress=None):
-    memory=await asyncio.to_thread(store.load_agent_context)
+    memory=bounded_memory(await asyncio.to_thread(store.load_agent_context))
     registry=ToolRegistry(store,channel,memory,read_only=read_only,progress=progress)
     start=time.perf_counter()
     try:
         registry.reserve_model_call('hisaab_managed_planner')
-        prompt=planner_instruction(registry)+'\nRemembered references (revalidate): '+json.dumps(memory)+'\nOwner request: '+text
+        prompt=planner_instruction(registry)+'\nRemembered references (revalidate): '+json.dumps(memory,separators=(',',':'))+'\nOwner request: '+text
         plan=await asyncio.wait_for(remote_plan(os.environ['HISAAB_RUNTIME_RESOURCE'],prompt),timeout=40)
         outcome=await asyncio.to_thread(execute_plan,registry,plan)
         record=await asyncio.to_thread(registry.finish)

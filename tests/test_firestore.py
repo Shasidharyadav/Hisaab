@@ -211,18 +211,3 @@ def test_parallel_shops_keep_balances_and_receipts_isolated(shop):
         assert s.read('products', foreign_product['id']) is None
         with pytest.raises(Conflict):
             commit(s, foreign_draft)
-
-
-def test_catalogue_pages_are_shop_scoped(shop):
-    other=FirestoreStore(shop.db,str(uuid.uuid4()),'other')
-    foreign=other.add_product('Hidden','unit',100,1,0)
-    for name in ('C','A','B','D','E'):
-        shop.add_product(name,'unit',100,1,0)
-    first=shop.catalogue_page('products',2)
-    assert [x['name'] for x in first['items']]==['A','B']
-    second=shop.catalogue_page('products',2,first['next_cursor'])
-    assert [x['name'] for x in second['items']]==['C','D']
-    last=shop.catalogue_page('products',2,second['next_cursor'])
-    assert [x['name'] for x in last['items']]==['E'] and last['next_cursor'] is None
-    with pytest.raises(Conflict):
-        shop.catalogue_page('products',2,foreign['id'])
