@@ -523,8 +523,9 @@ def void_plan(receipt, products, customer):
         if customer is None:
             raise Conflict('The customer for this sale no longer exists.')
         if customer['balance'] < credit:
-            raise Conflict(f"{customer['name']} has already paid back part of this sale; "
-                           'undo would make the balance negative.')
+            # The guard is the current balance, not this sale's own repayments, so say exactly that.
+            raise Conflict("Can't undo: this would make the customer's balance negative "
+                           '(payments already recorded).')
         new_balance = customer['balance'] - credit
     return {'stock': stock, 'restored': restored, 'credit_reversed': credit, 'new_balance': new_balance}
 

@@ -6,7 +6,7 @@ store selected by the authenticated gateway. Model-visible results omit secrets.
 from collections import Counter, defaultdict
 from decimal import Decimal
 import asyncio, re, threading, time, uuid
-from app.core import Conflict, Store, integer
+from app.core import Conflict, Store, integer, quantity_label
 from app.observability import emit,span
 
 DOMAINS={
@@ -261,6 +261,13 @@ class ToolRegistry:
         def get_low_stock()->dict:
             """List actual products at or below the reorder threshold, maximum 50."""
             p=self.store.low_stock();return {'products':p[:50],'count':len(p)}
+        def get_stock_summary()->dict:
+            """List every product's current stock in human units (kg, L, pcs), low items first, maximum 100."""
+            rows=[{'id':p['id'],'name':p['name'],'unit':p['unit'],'stock':p['stock'],'threshold':p['threshold'],
+                   'quantity':quantity_label(p['stock'],p['unit']),'low':p['stock']<=p['threshold']}
+                  for p in self._catalogue('products')]
+            rows.sort(key=lambda p:(not p['low'],p['name'].casefold()))
+            return {'products':rows[:100],'count':len(rows),'low_count':sum(p['low'] for p in rows)}
         def get_reorder_suggestions()->dict:
             """Derive review-only reorder quantities from current stock and configured threshold."""
             rows=get_low_stock()['products']
@@ -272,8 +279,10 @@ class ToolRegistry:
             """Read all-time recorded sales, cash, credit, repayments and outstanding balances in paise."""
             return self.store.summary(include_low_stock=False)
         def get_recent_sales(limit:int=10)->dict:
-            """Read recent committed sales, capped at 30."""
-            return {'sales':self.store.recent('sales',min(integer(limit,1),30))}
+            """Read recent committed sales, capped at 30. Undone (voided) sales are excluded."""
+            limit=min(integer(limit,1),30)
+            live=[row for row in self.store.recent('sales') if not row.get('voided_at')]
+            return {'sales':live[:limit]}
         def customer_history(customer):
             sales = [row['sale'] for row in self.store.recent('sales')
                      if row['sale']['customer_id'] == customer['id'] and not row.get('voided_at')]
@@ -354,23 +363,35 @@ class ToolRegistry:
             limit = 0 if credit_limit_rupees in ('', None) else scaled_integer(credit_limit_rupees, 100)
             customer = self._create('customers', 'Customer', lambda: self.store.add_customer(name, limit), name)
             return {'customer': customer, 'status': 'created'}
-        def add_product_by_name(name: str, unit: str, price_rupees: str, stock: str, low_stock_alert: str = '') -> dict:
-            """Create a new product when the owner asks to add or stock one that was not found. unit is kg, g, litre, l, ml, piece or unit; price_rupees is decimal INR per kg, per litre or per piece; stock and low_stock_alert are decimal text in the spoken unit (alert blank means 0)."""
+        def add_product_by_name(name: str, unit: str, price_rupees: str, opening_stock: str = '',
+                                low_stock_alert: str = '') -> dict:
+            """Create a new product with zero stock when the owner asks to add or stock one that was not found. unit is kg, g, litre, l, ml, piece or unit; price_rupees is decimal INR per kg, per litre or per piece and is required: ask the owner for the price if it was not stated, never guess. opening_stock and low_stock_alert are decimal text in the spoken unit (blank means none). Opening stock is not added directly: it becomes a stock-receipt draft the owner approves."""
             _require_english_letters(name, 'product', 'బియ్యం → Rice')
             spoken = _NEW_PRODUCT_UNITS.get(unit.strip().lower()) if isinstance(unit, str) else None
             if not spoken:
                 raise Conflict('Unit must be kg, g, litre, ml or piece.')
             base, factor = spoken
             price = scaled_integer(price_rupees, 100, minimum=1)
-            quantity = scaled_integer(stock, factor)
+            quantity = 0 if opening_stock in ('', None) else scaled_integer(opening_stock, factor)
             threshold = 0 if low_stock_alert in ('', None) else scaled_integer(low_stock_alert, factor)
+            # The model may create the catalogue record, but stock only moves through an owner-approved receipt.
             product = self._create('products', 'Product',
-                                   lambda: self.store.add_product(name, base, price, quantity, threshold), name)
-            return {'product': product, 'status': 'created'}
+                                   lambda: self.store.add_product(name, base, price, 0, threshold), name)
+            result = {'product': product, 'status': 'created', 'restock_draft': None}
+            if quantity:
+                if self.single_draft and self.draft is not None:
+                    result['note'] = ('Review the existing draft first; then ask to receive the opening stock '
+                                      'for this product.')
+                else:
+                    try:
+                        result['restock_draft'] = prepare_restock(product['id'], quantity)
+                    except Conflict as exc:
+                        result['note'] = f'Product created; the opening stock receipt was not prepared: {exc}'[:300]
+            return result
         def business_report(kind: str) -> dict:
-            """Report one view: summary, low_stock, recent_sales, credit, cash, top_products, movements, reorder_history, or alerts."""
+            """Report one view: summary, stock_summary, low_stock, recent_sales, credit, cash, top_products, movements, reorder_history, or alerts."""
             reports = {
-                'summary': get_summary, 'low_stock': get_low_stock, 'recent_sales': get_recent_sales,
+                'summary': get_summary, 'stock_summary': get_stock_summary, 'low_stock': get_low_stock, 'recent_sales': get_recent_sales,
                 'credit': get_credit_exposure, 'cash': get_cash_position, 'top_products': get_top_products,
                 'movements': get_recent_movements, 'reorder_history': get_reorder_history, 'alerts': get_business_alerts,
             }
@@ -380,7 +401,7 @@ class ToolRegistry:
         return {fn.__name__:(domain,fn) for domain,fn in [
             ('inventory',search_products),('customer',search_customers),('inventory',get_product),('customer',get_customer),
             ('inventory',check_stock),('credit',check_credit),('sales',prepare_sale),('credit',prepare_repayment),('inventory',prepare_restock),
-            ('inventory',get_low_stock),('procurement',get_reorder_suggestions),('procurement',get_reorder_history),
+            ('inventory',get_low_stock),('inventory',get_stock_summary),('procurement',get_reorder_suggestions),('procurement',get_reorder_history),
             ('finance',get_summary),('sales',get_recent_sales),('customer',get_customer_history),('customer',get_usual_items),
             ('credit',get_credit_exposure),('finance',get_cash_position),('insights',get_top_products),('finance',get_recent_movements),
             ('document',review_invoice_lines),('proactive',get_business_alerts),('customer',get_context),

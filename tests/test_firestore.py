@@ -1,11 +1,13 @@
 """Integration tests run against an isolated Firestore emulator, never production."""
-import os, uuid, concurrent.futures
+import os, re, uuid, concurrent.futures
 import pytest
 if not os.getenv('FIRESTORE_EMULATOR_HOST'):
     pytest.skip('Firestore emulator not configured',allow_module_level=True)
 from google.cloud import firestore
 from app.firestore_store import FirestoreStore
 from app.core import Conflict
+
+UNDO_REFUSAL = "Can't undo: this would make the customer's balance negative (payments already recorded)."
 
 @pytest.fixture
 def shop():
@@ -305,7 +307,7 @@ def test_void_walk_in_and_negative_balance_guard(shop):
     credit = commit(shop, shop.prepare({'customer_id': c['id'], 'cash_paise': 0,
                                         'items': [{'product_id': p['id'], 'quantity': 1000}]}))
     shop.movement('repayment', c['id'], 6000, str(uuid.uuid4()), True)
-    with pytest.raises(Conflict, match='already paid'):
+    with pytest.raises(Conflict, match=re.escape(UNDO_REFUSAL)):
         shop.void_sale(credit['transaction_id'], 'Mistake', 'w2')
     assert shop.summary(include_low_stock=False)['sale_count'] == 1
 
@@ -348,8 +350,13 @@ def test_record_tools_create_customer_then_sale(shop):
     sale = registry.invoke('prepare_sale_by_name', {'customer_name': 'Ramesh', 'cash_rupees': '0',
                                                     'items': [{'name': 'Rice', 'quantity': '1', 'unit': 'kg'}]})
     assert sale['preview']['customer_id'] == created['customer']['id']
-    product = registry.invoke('add_product_by_name', {'name': 'Sugar', 'unit': 'kg', 'price_rupees': '45',
-                                                      'stock': '2.5', 'low_stock_alert': '1'})['product']
-    assert (product['unit'], product['price'], product['stock'], product['threshold']) == ('g', 4500, 2500, 1000)
+    added = ToolRegistry(shop, single_draft=True).invoke('add_product_by_name', {
+        'name': 'Sugar', 'unit': 'kg', 'price_rupees': '45', 'opening_stock': '2.5', 'low_stock_alert': '1'})
+    product = added['product']
+    assert (product['unit'], product['price'], product['stock'], product['threshold']) == ('g', 4500, 0, 1000)
+    assert shop.read('products', product['id'])['stock'] == 0
+    receipt = added['restock_draft']
+    assert receipt['kind'] == 'movement' and 'confirmation_token' not in receipt
+    assert (receipt['preview']['entity_id'], receipt['preview']['amount']) == (product['id'], 2500)
     assert 'already exists' in registry.invoke('add_product_by_name', {'name': 'rice', 'unit': 'kg',
-                                                                       'price_rupees': '1', 'stock': '1'})['error']
+                                                                       'price_rupees': '1', 'opening_stock': '1'})['error']

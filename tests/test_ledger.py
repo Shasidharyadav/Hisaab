@@ -1,6 +1,7 @@
 """Soft credit limits, credit-limit edits, customer ledgers, sale undo and record-creating tools."""
 import inspect
 import json
+import re
 import sqlite3
 import uuid
 from contextlib import closing
@@ -14,6 +15,7 @@ from app.core import Conflict, Store
 from hisaab_agent.tools import INTERACTIVE_TOOLS, ToolRegistry
 
 ROOT = Path(__file__).resolve().parents[1]
+UNDO_REFUSAL = "Can't undo: this would make the customer's balance negative (payments already recorded)."
 
 
 @pytest.fixture
@@ -214,7 +216,7 @@ def test_void_refuses_to_make_balance_negative(shop):
     store, rice, *_, ravi = shop
     receipt = sell(store, [(rice, 1000)], ravi, cash=0)
     store.movement('repayment', ravi['id'], 6000, str(uuid.uuid4()), True)
-    with pytest.raises(Conflict, match='already paid'):
+    with pytest.raises(Conflict, match=re.escape(UNDO_REFUSAL)):
         store.void_sale(receipt['transaction_id'], 'Mistake', 'r1')
     assert store.read('products', rice['id'])['stock'] == 9000
     assert store.summary(include_low_stock=False)['sale_count'] == 1
@@ -265,6 +267,20 @@ def test_voided_sales_excluded_from_purchase_history(shop):
     assert ToolRegistry(store).invoke('business_report', {'kind': 'top_products'})['products'] == []
 
 
+def test_voided_sales_hidden_from_model_sales_listings(shop):
+    store, rice, milk, soap, ravi = shop
+    kept = sell(store, [(soap, 1)], ravi, cash=0)
+    voided = sell(store, [(rice, 1000)], ravi, cash=0)
+    store.void_sale(voided['transaction_id'], 'Mistake', 'r1')
+    registry = ToolRegistry(store)
+    for result in (registry.invoke('get_recent_sales', {}),
+                   registry.invoke('business_report', {'kind': 'recent_sales'})):
+        assert [s['transaction_id'] for s in result['sales']] == [kept['transaction_id']]
+    # The limit counts live sales, so a voided sale never displaces one.
+    assert [s['transaction_id'] for s in registry.invoke('get_recent_sales', {'limit': 1})['sales']] == [
+        kept['transaction_id']]
+
+
 # 5. Record-creating tools ---------------------------------------------------
 
 def test_add_customer_tool_then_prepare_sale_for_new_customer(shop):
@@ -299,7 +315,7 @@ def test_record_tools_require_english_letters_so_transliterated_names_match(shop
     assert 'English letters' in refused['error']
     assert {c['name'] for c in store.snapshot()['customers']} == before
     assert 'English letters' in registry.invoke('add_product_by_name', {
-        'name': 'బియ్యం', 'unit': 'kg', 'price_rupees': '60', 'stock': '5'})['error']
+        'name': 'బియ్యం', 'unit': 'kg', 'price_rupees': '60', 'opening_stock': '5'})['error']
     assert registry.invoke('add_customer_by_name', {'name': "D'Souza Kirana-2"})['status'] == 'created'
 
 
@@ -313,34 +329,101 @@ def test_record_tools_require_english_letters_so_transliterated_names_match(shop
     ('unit', '25', '12', '', ('unit', 2500, 12, 0)),
 ])
 def test_add_product_tool_converts_units(shop, unit, price, stock, alert, expected):
+    # Opening stock is never written by the model: the product starts at zero and the spoken
+    # quantity becomes a stock-receipt draft (converted to catalogue units) for owner approval.
     store, *_ = shop
-    args = {'name': 'Sugar', 'unit': unit, 'price_rupees': price, 'stock': stock}
+    base, paise, quantity, threshold = expected
+    args = {'name': 'Sugar', 'unit': unit, 'price_rupees': price, 'opening_stock': stock}
     if alert:
         args['low_stock_alert'] = alert
-    result = ToolRegistry(store).invoke('add_product_by_name', args)
+    registry = ToolRegistry(store)
+    result = registry.invoke('add_product_by_name', args)
     product = result['product']
-    assert (product['unit'], product['price'], product['stock'], product['threshold']) == expected
+    assert result['status'] == 'created'
+    assert (product['unit'], product['price'], product['stock'], product['threshold']) == (base, paise, 0, threshold)
     assert store.read('products', product['id']) == product
+    draft = result['restock_draft']
+    assert draft['kind'] == 'movement' and 'confirmation_token' not in draft
+    assert draft['preview']['kind'] == 'restock' and draft['preview']['entity_id'] == product['id']
+    assert (draft['preview']['amount'], draft['preview']['prior_value'], draft['preview']['new_value']) == (
+        quantity, 0, quantity)
+    assert registry.draft['draft_id'] == draft['draft_id'] and registry.draft['confirmation_token']
+
+
+def test_add_product_without_opening_stock_prepares_no_draft(shop):
+    store, *_ = shop
+    registry = ToolRegistry(store, single_draft=True)
+    for name, extra in (('Sugar', {}), ('Salt', {'opening_stock': ''}), ('Jaggery', {'opening_stock': '0'})):
+        result = registry.invoke('add_product_by_name', {'name': name, 'unit': 'kg', 'price_rupees': '45', **extra})
+        assert result['status'] == 'created' and result['restock_draft'] is None
+        assert result['product']['stock'] == 0
+    assert registry.draft is None
+
+
+def test_add_product_opening_stock_is_committed_only_after_owner_approval(shop):
+    store, *_ = shop
+    registry = ToolRegistry(store, single_draft=True)
+    result = registry.invoke('add_product_by_name',
+                             {'name': 'Sugar', 'unit': 'kg', 'price_rupees': '45', 'opening_stock': '50'})
+    product_id = result['product']['id']
+    assert store.read('products', product_id)['stock'] == 0
+    draft = registry.draft
+    store.commit_action(draft['draft_id'], True, draft['confirmation_token'])
+    assert store.read('products', product_id)['stock'] == 50000
+
+
+def test_add_product_respects_single_draft(shop):
+    store, *_ = shop
+    registry = ToolRegistry(store, single_draft=True)
+    first = registry.invoke('prepare_restock_by_name', {'product_name': 'Rice', 'quantity': '1', 'unit': 'kg'})
+    result = registry.invoke('add_product_by_name',
+                             {'name': 'Sugar', 'unit': 'kg', 'price_rupees': '45', 'opening_stock': '5'})
+    assert result['status'] == 'created' and result['product']['stock'] == 0
+    assert result['restock_draft'] is None and 'existing draft' in result['note']
+    assert registry.draft['draft_id'] == first['draft_id']
+    # A second opening stock in the same request cannot replace the draft either.
+    again = registry.invoke('add_product_by_name',
+                            {'name': 'Salt', 'unit': 'kg', 'price_rupees': '20', 'opening_stock': '5'})
+    assert again['restock_draft'] is None and registry.draft['draft_id'] == first['draft_id']
+    # After one product's opening-stock draft, another prepare_* is refused.
+    fresh = ToolRegistry(store, single_draft=True)
+    made = fresh.invoke('add_product_by_name',
+                        {'name': 'Dal', 'unit': 'kg', 'price_rupees': '90', 'opening_stock': '2'})
+    assert made['restock_draft']
+    assert fresh.invoke('prepare_restock_by_name', {'product_name': 'Rice', 'quantity': '1', 'unit': 'kg'})['error']
+
+
+def test_add_product_requires_a_price(shop):
+    store, *_ = shop
+    result = ToolRegistry(store).invoke('add_product_by_name', {'name': 'Dal', 'unit': 'kg', 'opening_stock': '1'})
+    assert result['error']
+    assert store.find_exact_name('products', 'dal') is None
+    doc = ToolRegistry(store).functions['add_product_by_name'][1].__doc__
+    assert 'ask' in doc.lower() and 'price' in doc.lower()
 
 
 @pytest.mark.parametrize('args', [
-    {'name': 'Rice', 'unit': 'kg', 'price_rupees': '60', 'stock': '1'},
-    {'name': 'Dal', 'unit': 'box', 'price_rupees': '60', 'stock': '1'},
-    {'name': 'Dal', 'unit': 'piece', 'price_rupees': '60', 'stock': '1.5'},
-    {'name': 'Dal', 'unit': 'kg', 'price_rupees': '0', 'stock': '1'},
-    {'name': 'Dal', 'unit': 'kg', 'price_rupees': '60.001', 'stock': '1'},
+    {'name': 'Rice', 'unit': 'kg', 'price_rupees': '60', 'opening_stock': '1'},
+    {'name': 'Dal', 'unit': 'box', 'price_rupees': '60', 'opening_stock': '1'},
+    {'name': 'Dal', 'unit': 'piece', 'price_rupees': '60', 'opening_stock': '1.5'},
+    {'name': 'Dal', 'unit': 'kg', 'price_rupees': '0', 'opening_stock': '1'},
+    {'name': 'Dal', 'unit': 'kg', 'price_rupees': '60.001', 'opening_stock': '1'},
+    {'name': 'Dal', 'unit': 'kg', 'price_rupees': '', 'opening_stock': '1'},
+    {'name': 'Dal', 'unit': 'kg', 'price_rupees': '60', 'opening_stock': 'lots'},
 ])
 def test_add_product_tool_rejects_bad_input(shop, args):
     store, *_ = shop
-    result = ToolRegistry(store).invoke('add_product_by_name', args)
+    registry = ToolRegistry(store)
+    result = registry.invoke('add_product_by_name', args)
     assert result['error']
     assert store.find_exact_name('products', 'dal') is None
+    assert registry.draft is None
 
 
 def test_add_product_duplicate_message(shop):
     store, *_ = shop
     result = ToolRegistry(store).invoke('add_product_by_name',
-                                        {'name': 'rice', 'unit': 'kg', 'price_rupees': '60', 'stock': '1'})
+                                        {'name': 'rice', 'unit': 'kg', 'price_rupees': '60', 'opening_stock': '1'})
     assert 'already exists' in result['error']
 
 
@@ -360,7 +443,7 @@ def test_record_tools_respect_read_only_and_role(shop):
     operator = Operator(store.path)
     tools = ToolRegistry(operator)
     assert 'add_customer_by_name' not in tools.interactive_tools()
-    assert tools.invoke('add_product_by_name', {'name': 'X', 'unit': 'kg', 'price_rupees': '1', 'stock': '1'})['error']
+    assert tools.invoke('add_product_by_name', {'name': 'X', 'unit': 'kg', 'price_rupees': '1', 'opening_stock': '1'})['error']
 
 
 def test_instructions_cover_record_creation_and_translation():
@@ -373,6 +456,8 @@ def test_instructions_cover_record_creation_and_translation():
         assert 'same language and script' in text
         assert 'Never create products during a sale request without asking' in text
         assert "never say you lack access to the shop's data" in text
+        assert ('Adding a product creates it with zero stock; opening stock becomes a stock receipt the owner '
+                'approves. Ask for the price if it was not stated.') in text
 
 
 # HTTP -----------------------------------------------------------------------
@@ -452,6 +537,21 @@ def test_http_ledger_and_void(http):
     assert client.get('/api/summary').json()['sale_count'] == 0
 
 
+def test_http_ledger_missing_index_is_a_clear_503(http, monkeypatch, caplog):
+    from google.api_core.exceptions import FailedPrecondition
+    client, _, (store, *_, ravi) = http
+
+    def missing_index(customer_id, limit=100):
+        raise FailedPrecondition('The query requires an index.')
+    monkeypatch.setattr(store, 'customer_ledger', missing_index)
+    with caplog.at_level('WARNING', logger='hisaab'):
+        response = client.get(f"/api/customers/{ravi['id']}/ledger")
+    assert response.status_code == 503
+    assert response.json()['detail'] == 'Customer history is being prepared. Try again in a few minutes.'
+    warnings = [r for r in caplog.records if r.levelname == 'WARNING' and r.name == 'hisaab']
+    assert any('FailedPrecondition' in r.getMessage() for r in warnings)
+
+
 def test_http_over_limit_sale_commits(http):
     client, _, (store, rice, *_ ) = http
     small = store.add_customer('Small', 100)
@@ -492,3 +592,34 @@ def test_instructions_ask_for_customer_names_in_english_letters():
     for text in (agent.POLICY, LIVE_INSTRUCTION):
         assert 'రవి → Ravi' in text
     assert agent.MAX_MODEL_CALLS == 6
+
+
+# Deployment docs ------------------------------------------------------------
+
+def test_deployment_doc_covers_indexes_ttl_and_admin_role():
+    doc = (ROOT / 'docs/DEPLOYMENT.md').read_text(encoding='utf-8')
+    commands = [
+        'gcloud firestore indexes composite create --project=PROJECT --collection-group=sales '
+        '--query-scope=COLLECTION --field-config=field-path=payload.sale.customer_id,order=ascending '
+        '--field-config=field-path=created,order=descending',
+        'gcloud firestore indexes composite create --project=PROJECT --collection-group=movements '
+        '--query-scope=COLLECTION --field-config=field-path=payload.entity_id,order=ascending '
+        '--field-config=field-path=created,order=descending',
+        'gcloud firestore fields ttls update delete_at --collection-group=admin_sessions --enable-ttl '
+        '--project=PROJECT',
+    ]
+    setup = doc.split('## Platform admin')[0]
+    step = next(line for line in setup.splitlines() if 'Firestore indexes and TTL' in line)
+    assert step.lstrip()[0].isdigit()
+    section = setup[setup.index(step):]
+    for command in commands:
+        assert command in section
+    assert 'READY' in section
+    # The indexes in the doc match the deployable index file.
+    indexes = json.loads((ROOT / 'firestore.indexes.json').read_text(encoding='utf-8'))['indexes']
+    assert {(i['collectionGroup'], i['fields'][0]['fieldPath']) for i in indexes} == {
+        ('sales', 'payload.sale.customer_id'), ('movements', 'payload.entity_id')}
+    # Step 2 and the admin section agree: the runtime identity needs Firebase Auth admin.
+    step2 = next(line for line in setup.splitlines() if line.startswith('2. '))
+    assert 'roles/firebaseauth.admin' in step2
+    assert 'roles/firebaseauth.admin' in doc.split('## Platform admin')[1].split('## Architecture')[0]

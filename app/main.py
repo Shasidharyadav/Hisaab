@@ -17,6 +17,11 @@ from hisaab_agent.provider import ai_configured
 from app.observability import ObservabilityMiddleware,configure,shutdown,emit,shop_diagnostics
 BASE=Path(__file__).resolve().parents[1]
 log=logging.getLogger('hisaab')
+try:
+    from google.api_core.exceptions import FailedPrecondition
+except ImportError:  # Local-only installs without the Google Cloud client libraries.
+    class FailedPrecondition(Exception):
+        pass
 security=Security()
 local_store=None if security.production else Store(os.environ.get('HISAAB_DB',str(BASE/'hisaab.sqlite3')))
 app=FastAPI(title='Hisaab',docs_url=None if security.production else '/docs',redoc_url=None,openapi_url=None if security.production else '/openapi.json')
@@ -342,7 +347,13 @@ def customer(req:Customer,store=Depends(owner_store)): return call(store.add_cus
 @app.post('/api/customers/{customer_id}/limit')
 def credit_limit(customer_id:str,req:CreditLimit,store=Depends(owner_store)): return call(store.set_credit_limit,customer_id,req.credit_limit)
 @app.get('/api/customers/{customer_id}/ledger')
-def customer_ledger(customer_id:str,store=Depends(store_for)): return call(store.customer_ledger,customer_id)
+def customer_ledger(customer_id:str,store=Depends(store_for)):
+    try: return call(store.customer_ledger,customer_id)
+    except FailedPrecondition as exc:
+        # Firestore raises FailedPrecondition while a composite index is missing or still building.
+        log.warning('Customer ledger query failed with %s (Firestore composite index missing or building): %s',
+                    type(exc).__name__, exc)
+        raise HTTPException(503,'Customer history is being prepared. Try again in a few minutes.') from exc
 @app.post('/api/sales/{sale_id}/void')
 def void_sale(sale_id:str,req:VoidSale,store=Depends(owner_store)): return call(store.void_sale,sale_id,req.reason,req.request_id)
 @app.post('/api/drafts')
