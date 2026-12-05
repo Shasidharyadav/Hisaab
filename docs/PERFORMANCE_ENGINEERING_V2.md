@@ -17,3 +17,10 @@ Evidence plan: compare 1k/10k/100k synthetic sale history (20 timed samples per 
 - Emulator tenant-isolation, read amplification and sustained concurrency; emulator results are not cloud cost.
 - AI/voice offline evaluation first; separately authorized live staging and spending limits for Gemini, Firestore and Cloud Run.
 - Soak, memory growth, failure recovery, cold starts, deployment size and reproducible CI thresholds.
+
+
+## Phase 1 follow-up candidate
+
+First V2 run [47539047169](https://github.com/Shasidharyadav/Hisaab/actions/runs/47539047169) passed all assertions. At 100k historical sales, mean of two per-trial P95s: summary 966.651 -> 234.711 ms; recent sales 136.331 -> 0.617 ms. Mixed DELETE-mode throughput at 50 workers fell from 61.81 to 58.015 operations/s; WAL-mode throughput from 31.71 to 23.81. Mixed latency regressions are not accepted as an overall win.
+
+This follow-up installs local history totals in an atomic migration, maintained by INSERT/UPDATE/DELETE triggers on the sale and movement tables. Decimal integer text plus an exact addition function avoids overflow and REAL rounding; historical data is validated at migration, and malformed money is rejected at write time. Summary reads no longer scan historical rows. Customer balances and low stock remain authoritative current-table reads. Existing product/casefold and history indexes remain. Direct internal snapshots are bounded to two per Store instance. No changes to journal mode, financial approvals, or Firestore. Before upgrading, back up with the app stopped. Old versions must not write to the migrated database: they do not register the new trigger function. Use the backup for downgrade. External writes must use the same registered functions; do not use REPLACE or disable triggers to alter financial data. Test atomic migration, rollback, replay and source totals against a fresh scan. Actual performance remains pending the matched rerun.

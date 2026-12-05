@@ -2,6 +2,8 @@ from app.observability import observed
 """Persistent, single-shop transaction engine. Money is integer paise; quantity is integer grams/ml/units."""
 import json, sqlite3, uuid, time, secrets, hmac, hashlib
 from contextlib import closing
+from threading import BoundedSemaphore
+from app import local_totals
 
 class Conflict(ValueError): pass
 
@@ -38,6 +40,7 @@ def versioned_preview(read, calculate, *args):
 class Store:
     def __init__(self,path):
         self.path=str(path)
+        self._snapshot_slots=BoundedSemaphore(2)
         with closing(self.connect()) as c:
             c.executescript('''CREATE TABLE IF NOT EXISTS product(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, unit TEXT NOT NULL, price INTEGER NOT NULL, stock INTEGER NOT NULL, threshold INTEGER NOT NULL, basis INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS customer(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, balance INTEGER NOT NULL, credit_limit INTEGER NOT NULL);
@@ -67,11 +70,15 @@ class Store:
                 ON CONFLICT(kind,entity_id) DO UPDATE SET revision=revision+1;
             END;''')
             c.commit()
+            with c:
+                c.execute('BEGIN IMMEDIATE')
+                local_totals.initialize(c)
     def connect(self):
         c=sqlite3.connect(self.path,timeout=10)
         c.row_factory=sqlite3.Row
         # Register the same Unicode fold on every connection, including old DB migrations.
         c.create_function('hisaab_casefold', 1, str.casefold, deterministic=True)
+        c.create_function('hisaab_add_int', 3, local_totals.add_int, deterministic=True)
         return c
     def add_product(self,n,unit,price,stock,threshold):
         n=name(n)
@@ -95,16 +102,18 @@ class Store:
     def snapshot(self):
         # Read a coherent snapshot, then release the database before Python decoding.
         # No cached records: every request observes its own database transaction.
-        with closing(self.connect()) as c:
-            c.execute('BEGIN')
-            products = c.execute('SELECT * FROM product ORDER BY name').fetchall()
-            customers = c.execute('SELECT * FROM customer ORDER BY name').fetchall()
-            sales = c.execute('SELECT payload FROM sale ORDER BY created DESC LIMIT 100').fetchall()
-            events = c.execute('SELECT payload FROM outbox ORDER BY rowid DESC LIMIT 100').fetchall()
-            movements = c.execute('SELECT payload FROM movement ORDER BY created DESC LIMIT 100').fetchall()
-        return {'products': [dict(x) for x in products], 'customers': [dict(x) for x in customers],
-                'sales': [json.loads(x[0]) for x in sales], 'events': [json.loads(x[0]) for x in events],
-                'movements': [json.loads(x[0]) for x in movements]}
+        # Also bound direct/internal callers that do not enter the HTTP limiter.
+        with self._snapshot_slots:
+            with closing(self.connect()) as c:
+                c.execute('BEGIN')
+                products = c.execute('SELECT * FROM product ORDER BY name').fetchall()
+                customers = c.execute('SELECT * FROM customer ORDER BY name').fetchall()
+                sales = c.execute('SELECT payload FROM sale ORDER BY created DESC LIMIT 100').fetchall()
+                events = c.execute('SELECT payload FROM outbox ORDER BY rowid DESC LIMIT 100').fetchall()
+                movements = c.execute('SELECT payload FROM movement ORDER BY created DESC LIMIT 100').fetchall()
+            return {'products': [dict(x) for x in products], 'customers': [dict(x) for x in customers],
+                    'sales': [json.loads(x[0]) for x in sales], 'events': [json.loads(x[0]) for x in events],
+                    'movements': [json.loads(x[0]) for x in movements]}
     def read(self, kind, entity_id):
         table = {'products': 'product', 'customers': 'customer'}[kind]
         with closing(self.connect()) as conn:
@@ -141,26 +150,14 @@ class Store:
     @observed('database','summary')
     def summary(self, *, include_low_stock=True):
         with closing(self.connect()) as c:
-            # Keep the summary coherent with its stock/balance reads. SQLite extracts
-            # only the required scalars; Python integer accumulation avoids SUM overflow
-            # and floating-point conversion even for very large historical totals.
             c.execute('BEGIN')
-            count = total = cash = credit = 0
-            for row in c.execute("""SELECT json_extract(payload,'$.sale.total'),
-                json_extract(payload,'$.sale.cash'), json_extract(payload,'$.sale.credit') FROM sale"""):
-                if any(type(value) is not int for value in row):
-                    raise ValueError('Invalid stored sale amounts.')
-                count += 1
-                total += row[0]
-                cash += row[1]
-                credit += row[2]
-            paid = 0
-            for row in c.execute("SELECT json_extract(payload,'$.amount') FROM movement WHERE kind='repayment'"):
-                if type(row[0]) is not int:
-                    raise ValueError('Invalid stored repayment amount.')
-                paid += row[0]
-            summary = {'sale_count':count,'total_sales':total,'cash_sales':cash,'credit_sales':credit,
-                       'repayments':paid,'outstanding':sum(row[0] for row in c.execute('SELECT balance FROM customer'))}
+            summary = local_totals.read(c)
+            try:
+                summary['outstanding'] = c.execute('SELECT COALESCE(SUM(balance),0) FROM customer').fetchone()[0]
+            except sqlite3.OperationalError as exc:
+                if 'integer overflow' not in str(exc).lower():
+                    raise
+                summary['outstanding'] = sum(row[0] for row in c.execute('SELECT balance FROM customer'))
             if include_low_stock:
                 summary['low_stock'] = [dict(row) for row in c.execute('SELECT * FROM product WHERE stock<=threshold')]
             return summary

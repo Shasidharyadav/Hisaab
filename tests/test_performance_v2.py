@@ -1,6 +1,7 @@
 """Verify indexed history and exact, coherent local summaries."""
 from contextlib import closing
 import json
+import sqlite3
 import uuid
 
 import pytest
@@ -50,8 +51,46 @@ def test_summary_exact_after_mixed_financial_operations(tmp_path):
 
 def test_summary_refuses_noninteger_historical_amount(tmp_path):
     store = Store(tmp_path / 'invalid.sqlite3')
+    for invalid in (1.5, True, None):
+        with pytest.raises(sqlite3.IntegrityError, match='Invalid stored sale amounts'):
+            with closing(store.connect()) as c, c:
+                c.execute('INSERT INTO sale VALUES(?,?,?)', (str(uuid.uuid4()),
+                          json.dumps({'sale': {'total': invalid, 'cash': invalid, 'credit': 0}}), 1))
+    assert store.summary()['sale_count'] == 0
+
+
+def test_transactional_totals_rebuild_and_rollback(tmp_path):
+    from app.local_totals import history_totals
+    path = tmp_path / 'legacy-totals.sqlite3'
+    store = Store(path)
+    p = store.add_product('Rice', 'unit', 199, 10, 0)
+    customer = store.add_customer('Buyer', 10000)
+    d = store.prepare({'customer_id': customer['id'], 'cash_paise': 0,
+                       'items': [{'product_id': p['id'], 'quantity': 2}]})
+    store.commit(d['draft_id'], True, d['confirmation_token'])
+    store.movement('repayment', customer['id'], 100, str(uuid.uuid4()), True)
+    expected = store.summary(include_low_stock=False)
     with closing(store.connect()) as c, c:
-        c.execute('INSERT INTO sale VALUES(?,?,?)', (str(uuid.uuid4()),
-                  json.dumps({'sale': {'total': 1.5, 'cash': 1.5, 'credit': 0}}), 1))
-    with pytest.raises(ValueError, match='Invalid stored sale amounts'):
-        store.summary()
+        for row in c.execute("SELECT name FROM sqlite_master WHERE name LIKE 'hisaab_totals_v1_%'").fetchall():
+            c.execute(f'DROP TRIGGER {row[0]}')
+        c.execute('DROP TABLE local_history_totals_v1')
+    reopened = Store(path)
+    assert reopened.summary(include_low_stock=False) == expected
+    with closing(reopened.connect()) as c:
+        assert all(expected[k] == v for k, v in history_totals(c).items())
+        c.execute('BEGIN IMMEDIATE')
+        c.execute('DELETE FROM sale')
+        c.execute('DELETE FROM movement')
+        c.rollback()
+    assert reopened.summary(include_low_stock=False) == expected
+    with closing(reopened.connect()) as c, c:
+        c.execute('UPDATE sale SET payload=payload')
+        c.execute('UPDATE movement SET payload=payload')
+    assert reopened.summary(include_low_stock=False) == expected
+    assert Store(path).summary(include_low_stock=False) == expected
+
+
+def test_exact_aggregate_math_beyond_sqlite_integer_range():
+    from app.local_totals import add_int
+    assert add_int('9223372036854775807', 1, 1) == '9223372036854775808'
+    assert add_int('9223372036854775808', 1, -1) == '9223372036854775807'
