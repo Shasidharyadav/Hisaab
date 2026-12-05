@@ -125,6 +125,15 @@ class Store:
                            for row in values] for kind, values in changed.items()}
         return {'version': version, 'changed': rows}
 
+    def snapshot_records(self, since=None):
+        with self._snapshot_slots:
+            with closing(self.connect()) as c:
+                c.execute('BEGIN')
+                version,changed,patches=local_sync.read_records(c,since)
+            rows={kind:[dict(row) if kind in ('products','customers') else json.loads(row[0])
+                        for row in values] for kind,values in changed.items()}
+        return {'version':version,'changed':rows,'patches':patches}
+
     def catalogue_page(self, kind, limit=100, after=None):
         table = {'products': 'product', 'customers': 'customer'}[kind]
         limit = min(integer(limit, 1), 100)

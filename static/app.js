@@ -106,13 +106,28 @@ showRows('trace',telemetry.slice(0,12).map(t=>[t.kind==='gemini_live_turn'?'Gemi
 let workflows=[],alerts=null;
 function renderIntelligence(){const count=(alerts?.low_stock?.count||0)+(alerts?.near_credit_limit_count||0);$('briefingHint').textContent=!loaded?'Stock, sales and credit insights':count?count+' stock or credit signal'+(count===1?'':'s')+' to review':'No stock or credit risk signals';const h=$('workflowList');h.replaceChildren();if(!workflows.length){h.textContent=tr('No agent workflows recorded yet.')}for(const w of workflows.slice(0,12)){const d=document.createElement('div');d.className='trace-card';const title=document.createElement('strong');title.textContent=({voice:'Voice request',text:'Typed request',briefing:'Business briefing',scheduled:'Daily briefing',document:'Invoice review'})[w.channel]||'Assistant request';title.textContent+=' · '+(w.status==='completed'?'Complete':'Needs attention');d.append(title);const sub=document.createElement('p');sub.textContent=w.steps.length+' tool steps · '+(w.draft_kind?'Reviewable '+w.draft_kind:'Read-only / no draft');d.append(sub);for(const s of w.steps){const row=document.createElement('div');row.className='step-line';const label=document.createElement('span'),time=document.createElement('small');label.textContent=userTool(s.tool);time.textContent=(s.status==='ok'?'Done':'Check')+' · '+Math.round(s.elapsed_ms)+' ms';row.append(label,time);d.append(row)}h.append(d)}
 const rows=[];for(const p of alerts?.low_stock?.products||[])rows.push([p.name+' · low stock',p.stock+' '+p.unit]);for(const c of alerts?.near_credit_limit||[])rows.push([c.name+' · near credit limit',money(c.balance)]);showRows('businessAlerts',rows,loaded?'No stock or credit risk signals.':'Connect to load signals.')}
+// Match SQLite NOCASE (ASCII folding, then Unicode code point order).
+function localNameOrder(a,b){
+    const fold=s=>Array.from(s.replace(/[A-Z]/g,x=>x.toLowerCase()),x=>x.codePointAt(0));
+    const x=fold(a.name),y=fold(b.name);
+    for(let i=0;i<Math.min(x.length,y.length);i++)if(x[i]!==y[i])return x[i]-y[i];
+    return x.length-y.length;
+}
+function applyRecordPatch(rows,patch){
+    const byId=new Map(rows.map(row=>[row.id,row]));
+    for(const id of patch.deleted)byId.delete(id);
+    for(const row of patch.upserts)byId.set(row.id,row);
+    return [...byId.values()].sort(localNameOrder);
+}
 async function readState(){
     if(!localSync)return {state:await api('state'),version:null};
     const previous=state,version=stateVersion;
-    const response=await api('state',undefined,{'X-Hisaab-State-Version':version||'0'});
+    const response=await api('state',undefined,{'X-Hisaab-State-Version':version||'0','X-Hisaab-State-Mode':'records'});
     // Older servers ignore the opt-in header; retain full-snapshot compatibility.
     if(!response.changed||typeof response.version!=='string')return {state:response,version:null};
-    return {state:{...previous,...response.changed},version:response.version};
+    const next={...previous,...response.changed};
+    for(const kind of ['products','customers'])if(response.patches?.[kind])next[kind]=applyRecordPatch(next[kind],response.patches[kind]);
+    return {state:next,version:response.version};
 }
 async function refreshLedger(){
     const epoch=sessionEpoch,generation=++refreshGeneration;

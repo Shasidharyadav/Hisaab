@@ -287,16 +287,16 @@ def _accepts_gzip(header):
     return bool(explicit if explicit is not None else wildcard)
 
 
-def _state_response(store, version=None, compress=False):
-    data = store.snapshot_changes(version) if version is not None else store.snapshot()
+def _state_response(store, version=None, compress=False, records=False):
+    data = (store.snapshot_records(version) if records else store.snapshot_changes(version)) if version is not None else store.snapshot()
     response = JSONResponse(data)
     # Only the loopback demo, only bounded read responses, never auth/draft/agent/SSE.
     if compress and len(response.body) >= 1024:
         return Response(gzip.compress(response.body, compresslevel=1, mtime=0),
                         media_type='application/json',
-                        headers={'Content-Encoding':'gzip', 'Vary':'Accept-Encoding, X-Hisaab-State-Version'})
+                        headers={'Content-Encoding':'gzip', 'Vary':'Accept-Encoding, X-Hisaab-State-Version, X-Hisaab-State-Mode'})
     if isinstance(store, Store):
-        response.headers['Vary'] = 'Accept-Encoding, X-Hisaab-State-Version'
+        response.headers['Vary'] = 'Accept-Encoding, X-Hisaab-State-Version, X-Hisaab-State-Mode'
     return response
 
 
@@ -311,7 +311,8 @@ async def state(store=Depends(store_for), request: Request=None):
         if version is not None and len(version)>164:
             raise HTTPException(400,'Invalid state version.')
         compress = bool(request and not security.production and _accepts_gzip(request.headers.get('accept-encoding','')))
-        return await to_thread.run_sync(_state_response, store, version, compress, limiter=limiter)
+        records = bool(version is not None and request.headers.get('x-hisaab-state-mode')=='records')
+        return await to_thread.run_sync(_state_response, store, version, compress, records, limiter=limiter)
     # Firestore is unchanged: use the usual worker pool with no local SQLite limit.
     return await run_in_threadpool(_state_response, store)
 
