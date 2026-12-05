@@ -1,12 +1,13 @@
 """Review boundaries, scoped reads and asynchronous cancellation for interactive tools."""
 import asyncio
 import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
 from app.core import Conflict, Store
-from app.live import LiveWorkflows
+from app.live import LiveTurn, LiveWorkflows
 from hisaab_agent.agent import run_command
 from hisaab_agent.tools import ToolRegistry
 
@@ -132,15 +133,24 @@ def test_live_uses_business_tool_and_releases_approval_only_at_turn_end(shop):
             delivered.extend(results)
 
         workflow = LiveWorkflows(socket, store, respond)
+        workflow.turn.end_at = time.perf_counter()
         await workflow.start([live_call()])
         assert workflow.is_cancelled_by(['provider-call'])
         await workflow.pending
         draft_id = delivered[0][2]['draft_id']
         assert 'confirmation_token' not in delivered[0][2]
+        preview = next(message['data'] for message in socket.messages if message['type'] == 'draft_preview')
+        assert preview['can_confirm'] is False
+        assert 'confirmation_token' not in preview and 'draft_id' not in preview and 'customer_id' not in preview
+        assert all('product_id' not in item for item in preview['items'])
         assert all(message['type'] != 'draft' for message in socket.messages)
-        await workflow.finish(lambda: None)
+        timings = (await workflow.finish()).metrics()
         draft = next(message['data'] for message in socket.messages if message['type'] == 'draft')
         assert draft['draft_id'] == draft_id and draft['confirmation_token']
+        assert draft['preview']['total'] == preview['total']
+        assert 0 <= timings['server_end_to_first_tool_ms'] <= timings['server_end_to_preview_ms']
+        assert timings['server_end_to_preview_ms'] <= timings['server_end_to_draft_ms']
+        assert timings['server_tool_work_ms'] > 0
         await workflow.start([live_call()])
         await workflow.pending
         assert 'already handled' in delivered[-1][2]['error']
@@ -184,6 +194,78 @@ def test_live_disconnect_during_storage_prepare_discards_unpublished_draft(shop,
         assert store.snapshot()['sales'] == []
 
     asyncio.run(scenario())
+
+
+def test_live_tool_cancellation_clears_visible_preview(shop):
+    async def scenario():
+        store, _, _, _ = shop
+        socket = Socket()
+
+        async def respond(_):
+            pass
+
+        workflow = LiveWorkflows(socket, store, respond)
+        await workflow.start([live_call()])
+        await workflow.pending
+        preview = next(message for message in socket.messages if message['type'] == 'draft_preview')
+        draft = workflow.registry.draft
+        assert workflow.is_cancelled_by(['provider-call'])
+        await workflow.discard()
+        await workflow.finish()
+        assert socket.messages[-1] == {'type': 'draft_preview_cleared', 'turn_index': preview['turn_index']}
+        assert not any(message['type'] == 'draft' for message in socket.messages)
+        with pytest.raises(Conflict):
+            store.commit(draft['draft_id'], True, draft['confirmation_token'])
+
+    asyncio.run(scenario())
+
+
+def test_live_client_timings_require_a_published_stage_and_are_logged_once(shop, monkeypatch):
+    store, _, _, _ = shop
+    entries = []
+    monkeypatch.setattr('app.live.emit', lambda event, **fields: entries.append((event, fields)))
+    workflow = LiveWorkflows(Socket(), store, None)
+    workflow.previous_turn = LiveTurn(1, preview_sent_at=time.perf_counter())
+    workflow.turn = LiveTurn(2)
+    report = {'type': 'client_timing', 'turn_index': 1, 'stage': 'preview', 'elapsed_ms': 123}
+    for supplied in (dict(report, turn_index=2), dict(report, stage='draft'),
+                     dict(report, stage=[]), dict(report, elapsed_ms=float('nan')), report, report):
+        workflow.report_client_timing(supplied)
+    assert len(entries) == 1
+    assert entries[0][0] == 'client_event'
+    assert entries[0][1]['operation'] == 'voice_preview_rendered'
+    assert entries[0][1]['client_duration_ms'] == 123
+
+
+def test_name_cache_is_per_registry_and_sale_reads_current_stock(shop, monkeypatch):
+    store, rice, _, _ = shop
+    reads = []
+
+    def indexed(kind, folded_name):
+        reads.append((kind, folded_name))
+        row = store.read('products', rice['id'])
+        if kind == 'products' and row['name'].casefold() == folded_name:
+            return row
+
+    monkeypatch.setattr(store, 'find_exact_name', indexed)
+    workflow = ToolRegistry(store)
+    assert workflow.invoke('search_products', {'query': 'Rice'})['count'] == 1
+    with store.connect() as conn:
+        conn.execute('update product set stock=10 where id=?', (rice['id'],))
+    sale = workflow.invoke('prepare_sale_by_name', {
+        'items': [
+            {'name': ' rice ', 'quantity': '1', 'unit': 'kg'},
+            {'name': 'RICE', 'quantity': '1', 'unit': 'kg'},
+        ],
+    })
+    assert reads == [('products', 'rice')]
+    assert workflow.catalogue_index_lookups == 1 and workflow.catalogue_cache_hits == 2
+    assert sale['preview']['can_confirm'] is False
+    with store.connect() as conn:
+        conn.execute('update product set name=? where id=?', ('Brown rice', rice['id']))
+    next_request = ToolRegistry(store)
+    assert next_request.invoke('search_products', {'query': 'Brown rice'})['matches'][0]['stock'] == 10
+    assert reads[-1] == ('products', 'brown rice')
 
 
 def test_operator_has_sale_and_read_tools_but_cannot_prepare_owner_movements(shop):

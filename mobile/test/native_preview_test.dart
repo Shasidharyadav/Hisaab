@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hisaab/core/api.dart';
+import 'package:hisaab/features/workspace.dart';
 import 'package:hisaab/main.dart';
 
 /// Test-only fixtures. No records are added to the application or its database.
@@ -104,5 +105,40 @@ void main(){
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('voice sale preview clears on interruption and only the final draft can be approved', (tester) async {
+    await tester.pumpWidget(HisaabApp(api: PreviewApi()));
+    await tester.pumpAndSettle();
+    final dynamic workspace = tester.state(find.byType(Workspace));
+    final preview = <String, dynamic>{
+      'customer': 'QA buyer',
+      'items': [{'name': 'Spoken sale item', 'quantity': 1, 'unit': 'unit', 'amount': 500}],
+      'total': 500, 'cash': 500, 'credit': 0,
+      'new_balance': 20000, 'credit_limit': 100000, 'issues': [], 'can_confirm': false,
+    };
+    workspace.onVoice({'type': 'draft_preview', 'turn_index': 1, 'data': preview});
+    await tester.pumpAndSettle();
+    expect(find.text('Spoken sale item'), findsOneWidget);
+    expect(find.text('Confirm & record'), findsNothing);
+
+    workspace.onVoice({'type': 'interrupted'});
+    await tester.pumpAndSettle();
+    expect(find.text('Spoken sale item'), findsNothing);
+
+    workspace.onVoice({'type': 'draft_preview', 'turn_index': 2, 'data': preview});
+    workspace.onVoice({'type': 'draft_preview_cleared', 'turn_index': 1});
+    await tester.pumpAndSettle();
+    expect(find.text('Spoken sale item'), findsOneWidget);
+    expect(find.text('Confirm & record'), findsNothing);
+
+    workspace.onVoice({'type': 'draft', 'turn_index': 2, 'data': {
+      'draft_id': 'test-draft',
+      'confirmation_token': 'test-token',
+      'preview': {...preview, 'can_confirm': true},
+    }});
+    await tester.pumpAndSettle();
+    expect(find.text('Working on your request'), findsNothing);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Confirm & record')).onPressed, isNotNull);
   });
 }

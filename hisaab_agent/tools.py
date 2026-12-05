@@ -56,6 +56,8 @@ class ToolRegistry:
         self.max_model_calls=max_model_calls;self.single_draft=single_draft
         self.trace=[];self.draft=None;self.abandoned=False;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
         self.calls=0;self.model_calls=0;self.semantic_used=False;self.unconfirmed_suggestions=set();self.agents=[];self.context={};self.catalogues={};self.functions=self._build()
+        self.exact_names = {}
+        self.catalogue_index_lookups = self.catalogue_cache_hits = 0
         if getattr(store, 'role', 'owner') != 'owner':
             self.functions = {key: entry for key, entry in self.functions.items()
                               if key not in OWNER_WORKFLOW_TOOLS}
@@ -122,7 +124,13 @@ class ToolRegistry:
         if not isinstance(query, str) or len(query) > 120 or not query.strip():
             raise Conflict('Enter a short record name.')
         q = query.strip().casefold()
-        indexed = self.store.find_exact_name(kind, q)
+        cache_key = (kind, q)
+        if cache_key in self.exact_names:
+            self.catalogue_cache_hits += 1
+        else:
+            self.catalogue_index_lookups += 1
+            self.exact_names[cache_key] = self.store.find_exact_name(kind, q)
+        indexed = self.exact_names[cache_key]
         if indexed:
             selected = [indexed]
         else:

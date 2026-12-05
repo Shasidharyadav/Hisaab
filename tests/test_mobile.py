@@ -1,4 +1,5 @@
 """Browser regression test against actual API and a fresh disposable database."""
+import json
 import os
 import subprocess
 import sys
@@ -241,3 +242,161 @@ def test_receipt_survives_failed_post_commit_refresh(server):
         expect(page.locator('#notice')).to_have_text('Transaction recorded. Refresh to see updated totals.')
         expect(page.locator('#approve')).to_be_disabled()
         assert page.request.get(server + '/api/summary').json()['sale_count'] == 1
+
+
+def test_voice_shows_bill_before_releasing_approval(server):
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers='block')
+        # Exercise the real media graph and AudioWorklet, independently of the
+        # hosted runner's physical capture device and microphone permissions.
+        page.add_init_script("""(() => {
+            Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+                configurable: true,
+                value: async () => {
+                    // app.js is an ES module; its private ctx is not a global.
+                    const audio = new AudioContext();
+                    await audio.resume();
+                    const destination = audio.createMediaStreamDestination();
+                    const tone = audio.createOscillator();
+                    tone.frequency.value = 440;
+                    tone.connect(destination);
+                    tone.start();
+                    return destination.stream;
+                }
+            });
+        })();""")
+        headers = {'Origin': server}
+        product = page.request.post(server + '/api/products', headers=headers, data={
+            'name': 'QA cup', 'unit': 'unit', 'price': 500, 'stock': 10, 'threshold': 0,
+        })
+        assert product.ok
+        prepared = page.request.post(server + '/api/drafts', headers=headers, data={
+            'items': [{'product_id': product.json()['id'], 'quantity': 2}],
+        })
+        assert prepared.ok
+        draft = prepared.json()
+        preview = {**draft['preview'], 'can_confirm': False}
+        sockets, messages = [], []
+
+        def cloud_config(route):
+            route.fulfill(json={**route.fetch().json(), 'cloud_configured': True})
+
+        def voice_socket(socket):
+            sockets.append(socket)
+            socket.send(json.dumps({'type': 'ready'}))
+
+            def receive(data):
+                first_pcm = isinstance(data, bytes) and not any(isinstance(m, bytes) for m in messages)
+                messages.append(data)
+                if first_pcm:
+                    socket.send(json.dumps({'type': 'workflow_progress', 'data': {'tool': 'pcm_received'}}))
+                if isinstance(data, str):
+                    control = json.loads(data)
+                    if control['type'] == 'end_audio':
+                        socket.send(json.dumps({'type': 'draft_preview', 'turn_index': 1, 'data': preview}))
+                    if control['type'] == 'client_timing':
+                        socket.send(json.dumps({'type': 'workflow_progress',
+                                                'data': {'tool': control['stage'] + '_rendered'}}))
+
+            socket.on_message(receive)
+
+        page.route('**/api/config', cloud_config)
+        page.route_web_socket('**/ws/live', voice_socket)
+        page.goto(server)
+        expect(page.locator('#metrics')).to_contain_text('₹0')
+        page.locator('[data-nav=voice]').click()
+        page.locator('#mic').click()
+        try:
+            expect(page.locator('#liveLabel')).to_have_text('LISTENING')
+            # Observe actual PCM sent through the intercepted WebSocket, not
+            # private module variables or a fixed sleep.
+            expect(page.locator('#liveProgress')).to_have_text('pcm received')
+        except AssertionError as exc:
+            raise AssertionError(
+                f'{exc}\nVoice status: {page.locator("#voiceStatus").inner_text()}; '
+                f'notice: {page.locator("#notice").inner_text()}'
+            ) from exc
+        page.locator('#stop').click()
+        expect(page.locator('#voicePreview')).to_contain_text('QA cup')
+        expect(page.locator('#voicePreview')).to_contain_text('₹10.00')
+        expect(page.locator('#approve')).to_be_disabled()
+        expect(page.locator('#liveProgress')).to_have_text('preview rendered')
+        end_at = messages.index('{"type":"end_audio"}')
+        assert any(isinstance(data, bytes) for data in messages[:end_at])
+        assert all(isinstance(data, str) for data in messages[end_at:])
+        assert page.request.get(server + '/api/summary').json()['sale_count'] == 0
+
+        sockets[0].send(json.dumps({'type': 'draft_preview_cleared', 'turn_index': 1}))
+        expect(page.locator('#voicePreview')).to_be_hidden()
+        expect(page.locator('#sheet-review')).to_be_hidden()
+        sockets[0].send(json.dumps({'type': 'draft_preview', 'turn_index': 2, 'data': preview}))
+        sockets[0].send(json.dumps({'type': 'draft_preview_cleared', 'turn_index': 1}))
+        expect(page.locator('#voicePreview')).to_be_visible()
+        sockets[0].send(json.dumps({'type': 'draft', 'turn_index': 2, 'data': draft}))
+        expect(page.locator('#voicePreview')).to_be_hidden()
+        expect(page.locator('#approve')).to_be_enabled()
+        expect(page.locator('#liveProgress')).to_have_text('draft rendered')
+        page.locator('#approve').click()
+        expect(page.locator('#sheet-receipt')).to_be_visible()
+        assert page.request.get(server + '/api/summary').json()['sale_count'] == 1
+
+
+def test_voice_microphone_failure_resets_recording_state(server):
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers='block')
+        page.add_init_script("""(() => {
+            Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+                configurable: true,
+                value: async () => { throw new DOMException('Microphone unavailable', 'NotReadableError'); }
+            });
+        })();""")
+        page.route('**/api/config', lambda route: route.fulfill(
+            json={**route.fetch().json(), 'cloud_configured': True}))
+        page.route_web_socket('**/ws/live', lambda socket: socket.send(json.dumps({'type': 'ready'})))
+        page.goto(server)
+        expect(page.locator('#metrics')).to_contain_text('₹0')
+        page.locator('[data-nav=voice]').click()
+        page.locator('#mic').click()
+        expect(page.locator('#notice')).to_have_text('Microphone unavailable')
+        expect(page.locator('#liveLabel')).to_have_text('READY')
+        expect(page.locator('#voiceStatus')).to_contain_text('Microphone could not start')
+        expect(page.locator('#mic')).to_be_enabled()
+        expect(page.locator('#stop')).to_be_disabled()
+        assert not page.locator('#orb').evaluate("(node) => node.classList.contains('recording')")
+
+
+def test_audio_worklet_flushes_final_samples_before_acknowledgement(server):
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers='block')
+        page.goto(server)
+        packets = page.evaluate("""async () => {
+            const messages = [];
+            let Processor;
+            window.sampleRate = 48000;
+            window.AudioWorkletProcessor = class {
+                port = {
+                    postMessage(event, transfer = []) {
+                        if (event.pcm) {
+                            const frame = new Int16Array(structuredClone(event, {transfer}).pcm);
+                            messages.push([frame.length, frame.at(-1)]);
+                        } else if (event.flushed) {
+                            messages.push('flushed');
+                        }
+                    }
+                };
+            };
+            window.registerProcessor = (_, type) => { Processor = type; };
+            await import('/assets/audio-worklet.js');
+            const recorder = new Processor();
+            const audio = new Float32Array(4802).fill(0.25);
+            audio.fill(-0.75, 4800);
+            recorder.process([[audio]]);
+            recorder.port.onmessage({data:'flush'});
+            recorder.process([[audio]]);
+            recorder.port.onmessage({data:'flush'});
+            return messages;
+        }""")
+        assert packets == [[1600, 8191], [1, -24576], 'flushed']

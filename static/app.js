@@ -124,7 +124,10 @@ form('product',async(f,el)=>{await api('products',{name:f.get('name'),unit:f.get
 form('customer',async(f,el)=>{await api('customers',{name:f.get('name'),credit_limit:Math.round(Number(f.get('limit'))*100)});el.reset();note('Customer saved.')});
 $('addItem').onclick=itemRow;
 let committing=false;
-function showDraft(d){draft=d;$('reviewShortcut').hidden=!d;const host=$('draft');host.replaceChildren();$('draftPanel').classList.toggle('has-draft',!!d);$('cancel').disabled=!d||committing;$('approve').disabled=!d?.preview.can_confirm||committing;if(!d){const p=document.createElement('div');p.className='empty';p.textContent='No pending sale. Review a bill before it is recorded.';host.append(p);return}const p=d.preview;if(d.kind==='movement'){const title=document.createElement('strong');title.textContent=tr(p.kind==='repayment'?'Review repayment':'Review stock receipt');const val=document.createElement('div');val.className='draft-total';const fmt=x=>p.kind==='repayment'?money(x):x+' '+p.unit;val.textContent=fmt(p.amount);host.append(title,val);const who=document.createElement('p');who.textContent=p.name;host.append(who);for(const [label,value] of [['Before',p.prior_value],['After',p.new_value]]){const row=document.createElement('div');row.className='row';const l=document.createElement('span'),v=document.createElement('strong');l.textContent=tr(label);v.textContent=fmt(value);row.append(l,v);host.append(row)}for(const issue of p.issues){const e=document.createElement('div');e.className='draft-error';e.textContent=tr(issue);host.append(e)}return}const name=document.createElement('strong');name.textContent=p.customer;const total=document.createElement('div');total.className='draft-total';total.textContent=money(p.total);host.append(name,total);for(const item of p.items){const row=document.createElement('div');row.className='row';const l=document.createElement('span'),v=document.createElement('strong');l.textContent=item.name+' · '+item.quantity+' '+item.unit;v.textContent=money(item.amount);row.append(l,v);host.append(row)}const cards=document.createElement('div');cards.className='draft-breakdown';for(const [label,value] of [['Cash',p.cash],['Credit',p.credit],['New outstanding',p.new_balance],['Credit limit',p.credit_limit]]){const c=document.createElement('div'),v=document.createElement('strong');c.textContent=tr(label);v.textContent=money(value);c.append(v);cards.append(c)}host.append(cards);for(const issue of p.issues){const line=document.createElement('div');line.className='draft-error';line.textContent=tr(issue);host.append(line)}if(p.can_confirm){const ok=document.createElement('div');ok.className='draft-ready';ok.textContent='✓ Validated · Awaiting owner approval';host.append(ok)}}
+function renderSaleDetails(host,p){
+    const name=document.createElement('strong');name.textContent=p.customer;const total=document.createElement('div');total.className='draft-total';total.textContent=money(p.total);host.append(name,total);for(const item of p.items){const row=document.createElement('div');row.className='row';const l=document.createElement('span'),v=document.createElement('strong');l.textContent=item.name+' · '+item.quantity+' '+item.unit;v.textContent=money(item.amount);row.append(l,v);host.append(row)}const cards=document.createElement('div');cards.className='draft-breakdown';for(const [label,value] of [['Cash',p.cash],['Credit',p.credit],['New outstanding',p.new_balance],['Credit limit',p.credit_limit]]){const c=document.createElement('div'),v=document.createElement('strong');c.textContent=tr(label);v.textContent=money(value);c.append(v);cards.append(c)}host.append(cards);for(const issue of p.issues){const line=document.createElement('div');line.className='draft-error';line.textContent=tr(issue);host.append(line)}
+}
+function showDraft(d){draft=d;$('reviewShortcut').hidden=!d;const host=$('draft');host.replaceChildren();$('draftPanel').classList.toggle('has-draft',!!d);$('cancel').disabled=!d||committing;$('approve').disabled=!d?.preview.can_confirm||committing;if(!d){const p=document.createElement('div');p.className='empty';p.textContent='No pending sale. Review a bill before it is recorded.';host.append(p);return}const p=d.preview;if(d.kind==='movement'){const title=document.createElement('strong');title.textContent=tr(p.kind==='repayment'?'Review repayment':'Review stock receipt');const val=document.createElement('div');val.className='draft-total';const fmt=x=>p.kind==='repayment'?money(x):x+' '+p.unit;val.textContent=fmt(p.amount);host.append(title,val);const who=document.createElement('p');who.textContent=p.name;host.append(who);for(const [label,value] of [['Before',p.prior_value],['After',p.new_value]]){const row=document.createElement('div');row.className='row';const l=document.createElement('span'),v=document.createElement('strong');l.textContent=tr(label);v.textContent=fmt(value);row.append(l,v);host.append(row)}for(const issue of p.issues){const e=document.createElement('div');e.className='draft-error';e.textContent=tr(issue);host.append(e)}return}renderSaleDetails(host,p);if(p.can_confirm){const ok=document.createElement('div');ok.className='draft-ready';ok.textContent='✓ Validated · Awaiting owner approval';host.append(ok)}}
 function draftRoute(d){return (d.kind==='movement'?'actions/':'drafts/')+d.draft_id}async function discard(d){if(d)await api(draftRoute(d)+'/cancel',{confirmation_token:d.confirmation_token})}
 async function acceptDraft(d){const epoch=sessionEpoch;if(committing){await discard(d).catch(()=>{});return}if(draft&&draft.draft_id!==d.draft_id)await discard(draft).catch(()=>note('Old draft expires automatically. Do not reuse it.',true));if(epoch!==sessionEpoch)return;showDraft(d);navigate('voice');openSheet('review')}
 form('sale',async()=>{if(committing)throw Error('Finish the current approval first.');const items=[...$('items').querySelectorAll('.item')].map(d=>({product_id:d.querySelector('select').value,quantity:Number(d.querySelector('input').value)}));await acceptDraft(await api('drafts',{customer_id:$('saleCustomer').value||null,items,cash_paise:$('cash').value===''?null:Math.round(Number($('cash').value)*100)}))});
@@ -148,15 +151,259 @@ $('clearTranscript').onclick=()=>{$('transcript').replaceChildren();$('reply').t
 function openDB(owner=sessionKey){if(!owner)return Promise.reject(Error('Sign in required.'));return new Promise((resolve,reject)=>{let req=indexedDB.open('hisaab-audio-'+owner,1);req.onupgradeneeded=()=>req.result.createObjectStore('queue',{keyPath:'id'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
 async function dbOp(mode,fn,owner=sessionKey){const db=await openDB(owner);try{return await new Promise((res,rej)=>{const tx=db.transaction('queue',mode);const req=fn(tx.objectStore('queue'));tx.oncomplete=()=>res(req.result);tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error)})}finally{db.close()}}
 async function queueAudio(parts){const epoch=sessionEpoch,owner=sessionKey;if(!parts.length||!owner)return;const total=parts.reduce((a,b)=>a+b.byteLength,0);if(total<3200)return;if(!confirm(tr('Save this recording locally for later review and processing? It will not commit anything.')))return;const records=await dbOp('readonly',s=>s.getAll(),owner);if(epoch!==sessionEpoch)return;if(records.length>=10)throw Error('Offline queue is full; delete an old recording.');await dbOp('readwrite',s=>s.put({id:crypto.randomUUID(),created:Date.now(),pcm:new Blob(parts,{type:'application/octet-stream'})}),owner);if(epoch===sessionEpoch)await renderQueue()}
-async function renderQueue(){const epoch=sessionEpoch,owner=sessionKey;const records=await dbOp('readonly',s=>s.getAll(),owner);if(epoch!==sessionEpoch)return;const recent=records.filter(x=>Date.now()-x.created<86400000);for(const x of records.filter(x=>Date.now()-x.created>=86400000))await dbOp('readwrite',s=>s.delete(x.id),owner);if(epoch!==sessionEpoch)return;$('queueCount').textContent=recent.length+' queued';const el=$('queue');el.replaceChildren();if(!recent.length){el.textContent='No saved recordings. Audio expires after 24 hours.';return}for(const item of recent){const d=document.createElement('div');d.className='queue-row';d.textContent='Queued audio · '+new Date(item.created).toLocaleString()+' ';const replay=document.createElement('button');replay.type='button';replay.className='primary';replay.textContent=item.processed?'Process again':'Process';replay.disabled=!cloud||!navigator.onLine;replay.onclick=async()=>{if(epoch!==sessionEpoch||draft||recording||connecting||replaying)return;if(item.processed&&!confirm('This audio was already processed. Review carefully to avoid a duplicate sale. Continue?'))return;try{await ensureAudio();await connect();if(epoch!==sessionEpoch)return;const socket=ws;replaying=item.id;const buf=await item.pcm.arrayBuffer();for(let i=0;i<buf.byteLength;i+=3200){if(epoch!==sessionEpoch||socket!==ws||socket.readyState!==WebSocket.OPEN)throw Error('Voice session closed.');socket.send(buf.slice(i,i+3200));await new Promise(r=>setTimeout(r,100))}if(epoch===sessionEpoch&&socket===ws&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'end_audio'}))}catch(e){if(epoch===sessionEpoch)replaying=null;note(e.message,true)}};const del=document.createElement('button');del.type='button';del.className='secondary';del.textContent='Delete';del.onclick=async()=>{if(epoch!==sessionEpoch)return;await dbOp('readwrite',s=>s.delete(item.id),owner);if(epoch===sessionEpoch)await renderQueue()};d.append(replay,del);el.append(d)}}
-async function ensureAudio(){if(!ctx){const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('Audio is not supported.');ctx=new AC();if(!ctx.audioWorklet)throw Error('Use a current browser over HTTPS.');await ctx.audioWorklet.addModule('/assets/audio-worklet.js')}await ctx.resume()}
+async function renderQueue(){const epoch=sessionEpoch,owner=sessionKey;const records=await dbOp('readonly',s=>s.getAll(),owner);if(epoch!==sessionEpoch)return;const recent=records.filter(x=>Date.now()-x.created<86400000);for(const x of records.filter(x=>Date.now()-x.created>=86400000))await dbOp('readwrite',s=>s.delete(x.id),owner);if(epoch!==sessionEpoch)return;$('queueCount').textContent=recent.length+' queued';const el=$('queue');el.replaceChildren();if(!recent.length){el.textContent='No saved recordings. Audio expires after 24 hours.';return}for(const item of recent){const d=document.createElement('div');d.className='queue-row';d.textContent='Queued audio · '+new Date(item.created).toLocaleString()+' ';const replay=document.createElement('button');replay.type='button';replay.className='primary';replay.textContent=item.processed?'Process again':'Process';replay.disabled=!cloud||!navigator.onLine;replay.onclick=async()=>{if(epoch!==sessionEpoch||draft||recording||connecting||replaying)return;if(item.processed&&!confirm('This audio was already processed. Review carefully to avoid a duplicate sale. Continue?'))return;try{await ensureAudio();await connect();if(epoch!==sessionEpoch)return;const socket=ws;replaying=item.id;const buf=await item.pcm.arrayBuffer();for(let i=0;i<buf.byteLength;i+=3200){if(epoch!==sessionEpoch||socket!==ws||socket.readyState!==WebSocket.OPEN)throw Error('Voice session closed.');socket.send(buf.slice(i,i+3200));await new Promise(r=>setTimeout(r,100))}if(epoch===sessionEpoch&&socket===ws&&socket.readyState===WebSocket.OPEN){socket.voiceStoppedAt=performance.now();socket.send(JSON.stringify({type:'end_audio'}))}}catch(e){if(epoch===sessionEpoch)replaying=null;note(e.message,true)}};const del=document.createElement('button');del.type='button';del.className='secondary';del.textContent='Delete';del.onclick=async()=>{if(epoch!==sessionEpoch)return;await dbOp('readwrite',s=>s.delete(item.id),owner);if(epoch===sessionEpoch)await renderQueue()};d.append(replay,del);el.append(d)}}
+async function ensureAudio(){
+    if(!ctx){
+        const AC=window.AudioContext||window.webkitAudioContext;
+        if(!AC)throw Error('Audio is not supported.');
+        const audio=new AC();
+        try{
+            if(!audio.audioWorklet)throw Error('Use a current browser over HTTPS.');
+            await audio.audioWorklet.addModule('/assets/audio-worklet.js');
+            ctx=audio;
+        }catch(error){await audio.close().catch(()=>{});throw error}
+    }
+    await ctx.resume();
+}
 function stopPlayback(){ttsEpoch++;try{ttsNode?.stop()}catch{};ttsNode=null;for(const node of playing){try{node.stop()}catch{}}playing=[];playAt=0;$('waveform').classList.remove('speaking');$('mutePlayback').hidden=true} $('mutePlayback').onclick=()=>stopPlayback();
 function playPCM(buf){if(!ctx)return;const raw=new Int16Array(buf);const audio=ctx.createBuffer(1,raw.length,24000),out=audio.getChannelData(0);for(let i=0;i<raw.length;i++)out[i]=raw[i]/32768;const node=ctx.createBufferSource();node.buffer=audio;node.connect(ctx.destination);playAt=Math.max(ctx.currentTime,playAt);node.start(playAt);playAt+=audio.duration;playing.push(node);$('waveform').classList.add('speaking');$('mutePlayback').hidden=false;node.onended=()=>{playing=playing.filter(x=>x!==node);if(!playing.length){$('waveform').classList.remove('speaking');$('mutePlayback').hidden=true}}}
-async function connect(){const epoch=sessionEpoch;if(ws&&ws.readyState===WebSocket.OPEN&&ws.ready)return;if(connecting)throw Error('Already connecting');connecting=true;try{await new Promise((resolve,reject)=>{const protocol=location.protocol==='https:'?'wss:':'ws:';const sock=new WebSocket(protocol+'//'+location.host+'/ws/live');ws=sock;sock.binaryType='arraybuffer';const timeout=setTimeout(()=>{sock.close();reject(Error('Live connection timed out'))},12000);sock.onmessage=async e=>{if(sock!==ws||epoch!==sessionEpoch)return;if(e.data instanceof ArrayBuffer){playPCM(e.data);return}const m=JSON.parse(e.data);if(m.type==='ready'){clearTimeout(timeout);sock.ready=true;resolve();$('voiceStatus').textContent='Assistant connected.';$('liveLabel').textContent='CONNECTED'}else if(m.type==='error'){clearTimeout(timeout);reject(Error(m.text));note(m.text,true);replaying=null}else if(m.type==='draft')await acceptDraft(m.data);else if(m.type==='workflow'){rememberWorkflow(m.data);$('liveProgress').textContent='Review complete'}else if(m.type==='workflow_progress'){$('liveProgress').textContent=progressText(m.data)}else if(m.type==='input_transcription'||m.type==='output_transcription')appendMessage(m.type==='input_transcription'?'user':'agent',m.text);else if(m.type==='interrupted')stopPlayback();else if(m.type==='turn_complete'){$('orb').classList.remove('processing');$('voiceHeading').textContent=tr('Tap to speak');$('mic').disabled=false;$('liveLabel').textContent=tr('READY');$('voiceStatus').textContent='Ready for your next request.';if(replaying){const id=replaying;replaying=null;const item=await dbOp('readonly',s=>s.get(id));if(item){item.processed=true;await dbOp('readwrite',s=>s.put(item))}await renderQueue()}}};sock.onerror=()=>{clearTimeout(timeout);reject(Error('Cannot connect to Gemini Live.'))};sock.onclose=()=>{clearTimeout(timeout);sock.ready=false;reject(Error('Live connection closed'));if(sock!==ws||epoch!==sessionEpoch)return;replaying=null;$('orb').classList.remove('processing');if(!recording)$('mic').disabled=false;$('liveLabel').textContent='DISCONNECTED';$('voiceStatus').textContent='Connection lost. You can save recordings for later.'}})}finally{connecting=false}}
+let voicePreview = null;
+function clearVoicePreview(turn){
+    if(turn!==undefined&&voicePreview?.turn_index!==turn)return;
+    voicePreview=null;
+    const card=$('voicePreview');
+    card.hidden=true;
+    $('voicePreviewDetails').replaceChildren();
+}
+function renderVoicePreview(message){
+    voicePreview=message;
+    const details=$('voicePreviewDetails');
+    details.replaceChildren();
+    renderSaleDetails(details,message.data);
+    $('voicePreview').hidden=false;
+}
+function reportVoiceRender(socket,turn,stage,isVisible){
+    const stopped=socket.voiceStoppedAt;
+    if(stopped===undefined||!Number.isSafeInteger(turn))return;
+    // Wait until the DOM update has had a frame to render.
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(ws!==socket||socket.readyState!==WebSocket.OPEN||document.hidden||!isVisible())return;
+        socket.send(JSON.stringify({type:'client_timing',turn_index:turn,stage,elapsed_ms:performance.now()-stopped}));
+    }));
+}
+async function connect(){
+    const epoch=sessionEpoch;
+    if(ws&&ws.readyState===WebSocket.OPEN&&ws.ready)return;
+    if(connecting)throw Error('Already connecting');
+    connecting=true;
+    try{
+        await new Promise((resolve,reject)=>{
+            const protocol=location.protocol==='https:'?'wss:':'ws:';
+            const sock=new WebSocket(protocol+'//'+location.host+'/ws/live');
+            ws=sock;
+            sock.binaryType='arraybuffer';
+            const timeout=setTimeout(()=>{sock.close();reject(Error('Live connection timed out'))},12000);
+            sock.onmessage=async e=>{
+                if(sock!==ws||epoch!==sessionEpoch)return;
+                if(e.data instanceof ArrayBuffer){playPCM(e.data);return}
+                const m=JSON.parse(e.data);
+                if(m.type==='ready'){
+                    clearTimeout(timeout);sock.ready=true;resolve();
+                    $('voiceStatus').textContent='Assistant connected.';
+                    $('liveLabel').textContent='CONNECTED';
+                }else if(m.type==='error'){
+                    clearTimeout(timeout);reject(Error(m.text));note(m.text,true);replaying=null;
+                    clearVoicePreview();
+                }else if(m.type==='draft_preview'){
+                    if(draft||committing)return;
+                    renderVoicePreview(m);
+                    reportVoiceRender(sock,m.turn_index,'preview',()=>voicePreview===m&&!$('page-voice').hidden);
+                }else if(m.type==='draft_preview_cleared'){
+                    clearVoicePreview(m.turn_index);
+                }else if(m.type==='draft'){
+                    clearVoicePreview();
+                    await acceptDraft(m.data);
+                    reportVoiceRender(sock,m.turn_index,'draft',()=>draft===m.data&&$('sheet-review').open);
+                }else if(m.type==='workflow'){
+                    rememberWorkflow(m.data);$('liveProgress').textContent='Review complete';
+                }else if(m.type==='workflow_progress'){
+                    $('liveProgress').textContent=progressText(m.data);
+                }else if(m.type==='input_transcription'||m.type==='output_transcription'){
+                    appendMessage(m.type==='input_transcription'?'user':'agent',m.text);
+                }else if(m.type==='interrupted'){
+                    clearVoicePreview();stopPlayback();
+                }else if(m.type==='turn_complete'){
+                    $('orb').classList.remove('processing');
+                    $('voiceHeading').textContent=tr('Tap to speak');
+                    $('mic').disabled=false;
+                    $('liveLabel').textContent=tr('READY');
+                    $('voiceStatus').textContent='Ready for your next request.';
+                    if(replaying){
+                        const id=replaying;replaying=null;
+                        const item=await dbOp('readonly',s=>s.get(id));
+                        if(item){item.processed=true;await dbOp('readwrite',s=>s.put(item))}
+                        await renderQueue();
+                    }
+                }
+            };
+            sock.onerror=()=>{clearTimeout(timeout);reject(Error('Cannot connect to Gemini Live.'))};
+            sock.onclose=()=>{
+                clearTimeout(timeout);sock.ready=false;reject(Error('Live connection closed'));
+                if(sock!==ws||epoch!==sessionEpoch)return;
+                clearVoicePreview();
+                replaying=null;
+                $('orb').classList.remove('processing');
+                if(!recording)$('mic').disabled=false;
+                $('liveLabel').textContent='DISCONNECTED';
+                $('voiceStatus').textContent='Connection lost. You can save recordings for later.';
+            };
+        });
+    }finally{connecting=false}
+}
+
 function pcm16(input,rate){const ratio=rate/16000,len=Math.floor(input.length/ratio),out=new Int16Array(len);for(let i=0;i<len;i++){const start=Math.floor(i*ratio),end=Math.max(start+1,Math.floor((i+1)*ratio));let sum=0;for(let k=start;k<end&&k<input.length;k++)sum+=input[k];const v=Math.max(-1,Math.min(1,sum/(end-start)));out[i]=v<0?v*32768:v*32767}return out.buffer}
-let maxTimer=null,recordTimer=null,recordStart=0,stopping=false;
-$('mic').onclick=async()=>{const epoch=sessionEpoch;if(draft||recording||connecting||replaying||stopping||$('command').dataset.busy||$('orb').classList.contains('processing'))return;try{$('liveProgress').textContent='';$('currentWorkflow').replaceChildren();if(!navigator.mediaDevices)throw Error('Microphone requires localhost or HTTPS.');await ensureAudio();if(speechFallback){if(!navigator.onLine)throw Error('Speech fallback requires internet.');if(ws){const previous=ws;ws=null;try{previous.close()}catch{}}}else if(cloud&&navigator.onLine){try{await connect()}catch(e){note(e.message+' Recording may be queued locally.',true)}}else if(!confirm('Cloud unavailable. Record audio to queue for later review?'))return;stopPlayback();const acquired=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});if(epoch!==sessionEpoch){acquired.getTracks().forEach(t=>t.stop());return}stream=acquired;source=ctx.createMediaStreamSource(stream);processor=new AudioWorkletNode(ctx,'hisaab-pcm');chunks=[];recording=true;processor.port.onmessage=e=>{if(!recording)return;if(e.data.level!==undefined)$('waveform').style.setProperty('--level',String(Math.max(.25,Math.min(1.25,e.data.level*8))));if(e.data.pcm){chunks.push(e.data.pcm);if(!speechFallback&&ws&&ws.readyState===WebSocket.OPEN&&ws.ready)ws.send(e.data.pcm)}};source.connect(processor);const mute=ctx.createGain();mute.gain.value=0;processor.connect(mute);mute.connect(ctx.destination);$('orb').classList.add('recording');$('waveform').classList.add('recording');$('voiceHeading').textContent=tr('Listening…');$('liveLabel').textContent='LISTENING';$('timer').hidden=false;recordStart=Date.now();$('timer').textContent='00:00';recordTimer=setInterval(()=>{$('timer').textContent='00:'+String(Math.min(59,Math.floor((Date.now()-recordStart)/1000))).padStart(2,'0')},250);$('mic').disabled=true;$('stop').disabled=false;$('voiceStatus').textContent=tr('Listening…');maxTimer=setTimeout(()=>stopRecording(),speechFallback?29000:60000)}catch(e){note(e.message,true)}};
-async function stopRecording(){if(!recording||stopping)return;const session=sessionEpoch;stopping=true;try{$('stop').disabled=true;clearTimeout(maxTimer);clearInterval(recordTimer);$('timer').hidden=true;processor.port.postMessage('flush');await new Promise(r=>setTimeout(r,100));if(session!==sessionEpoch)return;recording=false;processor.disconnect();source.disconnect();stream.getTracks().forEach(t=>t.stop());$('orb').classList.remove('recording');$('waveform').classList.remove('recording');$('voiceHeading').textContent=tr('Tap to speak');$('mic').disabled=false;$('stop').disabled=true;if(speechFallback){const epoch=speechEpoch;try{const blob=new Blob(chunks);if(blob.size>960000)throw Error('Recording exceeds 30 seconds.');const bytes=new Uint8Array(await blob.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));const result=await api('agent/transcribe',{data:btoa(binary),language:'auto'});if(epoch===speechEpoch){$('instruction').value=result.transcript;$('voiceStatus').textContent='Review the transcript before sending.';}}catch(e){note(e.message,true)}finally{speechFallback=false;$('liveLabel').textContent=tr('READY')}}else if(ws&&ws.readyState===WebSocket.OPEN&&ws.ready){ws.send(JSON.stringify({type:'end_audio'}));$('voiceHeading').textContent='Working on it';$('liveLabel').textContent='PROCESSING';$('orb').classList.add('processing');$('liveProgress').textContent='Interpreting your request';$('voiceStatus').textContent='Checking your business records.';$('mic').disabled=true}else{await queueAudio(chunks);$('voiceStatus').textContent='Recording ended.';$('liveLabel').textContent=tr('READY')}}catch(e){if(session===sessionEpoch)note(e.message,true)}finally{if(session===sessionEpoch){chunks=[];stopping=false;}}}
+let maxTimer=null,recordTimer=null,recordStart=0,stopping=false,startingRecording=false,recordMute=null;
+$('mic').onclick=async()=>{
+    const epoch=sessionEpoch;
+    if(draft||recording||connecting||startingRecording||replaying||stopping||$('command').dataset.busy||$('orb').classList.contains('processing'))return;
+    startingRecording=true;
+    $('mic').disabled=true;
+    let acquired=null,input=null,worklet=null,mute=null;
+    try{
+        clearVoicePreview();$('liveProgress').textContent='';$('currentWorkflow').replaceChildren();
+        if(!navigator.mediaDevices)throw Error('Microphone requires localhost or HTTPS.');
+        await ensureAudio();
+        if(epoch!==sessionEpoch)return;
+        if(speechFallback){
+            if(!navigator.onLine)throw Error('Speech fallback requires internet.');
+            if(ws){const previous=ws;ws=null;try{previous.close()}catch{}}
+        }else if(cloud&&navigator.onLine){
+            try{await connect()}catch(e){if(epoch!==sessionEpoch)return;note(e.message+' Recording may be queued locally.',true)}
+        }else if(!confirm('Cloud unavailable. Record audio to queue for later review?'))return;
+        if(epoch!==sessionEpoch)return;
+        if(ws)delete ws.voiceStoppedAt;
+        stopPlayback();
+        $('voiceStatus').textContent='Starting microphone…';
+        acquired=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+        if(epoch!==sessionEpoch)return;
+        input=ctx.createMediaStreamSource(acquired);
+        worklet=new AudioWorkletNode(ctx,'hisaab-pcm');
+        mute=ctx.createGain();mute.gain.value=0;
+        chunks=[];
+        worklet.port.onmessage=e=>{
+            if(epoch!==sessionEpoch||!recording||processor!==worklet)return;
+            if(e.data.level!==undefined)$('waveform').style.setProperty('--level',String(Math.max(.25,Math.min(1.25,e.data.level*8))));
+            if(e.data.pcm){
+                chunks.push(e.data.pcm);
+                if(!speechFallback&&ws&&ws.readyState===WebSocket.OPEN&&ws.ready)ws.send(e.data.pcm);
+            }
+        };
+        input.connect(worklet);worklet.connect(mute);mute.connect(ctx.destination);
+        stream=acquired;source=input;processor=worklet;recordMute=mute;recording=true;
+        acquired=null;input=null;mute=null;
+        $('orb').classList.add('recording');$('waveform').classList.add('recording');
+        $('voiceHeading').textContent=tr('Listening…');$('liveLabel').textContent='LISTENING';
+        $('timer').hidden=false;recordStart=Date.now();$('timer').textContent='00:00';
+        recordTimer=setInterval(()=>{$('timer').textContent='00:'+String(Math.min(59,Math.floor((Date.now()-recordStart)/1000))).padStart(2,'0')},250);
+        $('stop').disabled=false;$('voiceStatus').textContent=tr('Listening…');
+        maxTimer=setTimeout(()=>stopRecording(),speechFallback?29000:60000);
+    }catch(e){
+        if(epoch!==sessionEpoch)return;
+        if(recording)releaseRecording();
+        speechFallback=false;
+        const failedSocket=ws;ws=null;try{failedSocket?.close()}catch{}
+        $('liveLabel').textContent=tr('READY');
+        $('voiceStatus').textContent='Microphone could not start. Try again.';
+        note(e.message||'Microphone could not start.',true);
+    }finally{
+        if(acquired){
+            try{input?.disconnect()}catch{}
+            try{worklet?.disconnect()}catch{}
+            try{mute?.disconnect()}catch{}
+            acquired.getTracks().forEach(t=>t.stop());
+        }
+        if(epoch===sessionEpoch){startingRecording=false;if(!recording)$('mic').disabled=false}
+    }
+};
+function flushRecording(port){
+    return new Promise((resolve,reject)=>{
+        function complete(){
+            clearTimeout(timeout);
+            port.removeEventListener('message',onMessage);
+        }
+        function onMessage(event){
+            if(event.data?.flushed){complete();resolve()}
+        }
+        const timeout=setTimeout(()=>{
+            complete();
+            reject(Error('Recording ended unexpectedly.'));
+        },1000);
+        port.addEventListener('message',onMessage);
+        try{port.postMessage('flush')}catch(error){complete();reject(error)}
+    });
+}
+function releaseRecording(){
+    recording=false;
+    try{processor?.disconnect()}catch{}
+    try{source?.disconnect()}catch{}
+    try{recordMute?.disconnect()}catch{}
+    stream?.getTracks().forEach(track=>track.stop());
+    processor=null;source=null;stream=null;recordMute=null;
+    clearTimeout(maxTimer);clearInterval(recordTimer);$('timer').hidden=true;$('stop').disabled=true;
+    $('orb').classList.remove('recording');
+    $('waveform').classList.remove('recording');
+    $('voiceHeading').textContent=tr('Tap to speak');
+    $('mic').disabled=false;
+}
+async function stopRecording(){
+    if(!recording||stopping)return;
+    const session=sessionEpoch;
+    const stopped=performance.now();
+    stopping=true;
+    try{
+        $('stop').disabled=true;
+        clearTimeout(maxTimer);clearInterval(recordTimer);$('timer').hidden=true;
+        await flushRecording(processor.port);
+        if(session!==sessionEpoch)return;
+        releaseRecording();
+        if(speechFallback){
+            const epoch=speechEpoch;
+            try{
+                const blob=new Blob(chunks);
+                if(blob.size>960000)throw Error('Recording exceeds 30 seconds.');
+                const bytes=new Uint8Array(await blob.arrayBuffer());
+                let binary='';
+                for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+                const result=await api('agent/transcribe',{data:btoa(binary),language:'auto'});
+                if(epoch===speechEpoch){$('instruction').value=result.transcript;$('voiceStatus').textContent='Review the transcript before sending.'}
+            }catch(e){note(e.message,true)}finally{speechFallback=false;$('liveLabel').textContent=tr('READY')}
+        }else if(ws&&ws.readyState===WebSocket.OPEN&&ws.ready){
+            ws.voiceStoppedAt=stopped;
+            ws.send(JSON.stringify({type:'end_audio'}));
+            $('voiceHeading').textContent='Working on it';
+            $('liveLabel').textContent='PROCESSING';
+            $('orb').classList.add('processing');
+            $('liveProgress').textContent='Interpreting your request';
+            $('voiceStatus').textContent='Checking your business records.';
+            $('mic').disabled=true;
+        }else{
+            await queueAudio(chunks);
+            $('voiceStatus').textContent='Recording ended.';
+            $('liveLabel').textContent=tr('READY');
+        }
+    }catch(e){
+        if(session!==sessionEpoch)return;
+        if(recording)releaseRecording();
+        speechFallback=false;
+        clearVoicePreview();
+        ws?.close();
+        $('voiceStatus').textContent=e.message;
+        note(e.message,true);
+    }finally{
+        if(session===sessionEpoch){chunks=[];stopping=false}
+    }
+}
+
 $('stop').onclick=()=>stopRecording().catch(e=>{stopping=false;note(e.message,true)});$('homeMic').onclick=()=>{navigate('voice');$('mic').focus({preventScroll:true});$('mic').click()};window.addEventListener('online',()=>renderQueue().catch(()=>{}));window.addEventListener('offline',()=>renderQueue().catch(()=>{}));
 $('briefing').onclick=async()=>{const b=$('briefing');b.disabled=true;$('briefingResult').textContent='Reviewing business signals…';try{const r=await api('agent/briefing',{});$('briefingResult').textContent=r.reply;showObservations($('briefingResult'),r.observations);rememberWorkflow(r.workflow)}catch(e){$('briefingResult').textContent=e.message}finally{b.disabled=false}};
 $('clearMemory').onclick=async()=>{if(!confirm(tr('Clear remembered product and customer references? Business records remain unchanged.')))return;try{await api('agent/context/clear',{});note('Remembered context cleared.')}catch(e){note(e.message,true)}};
@@ -166,19 +413,19 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installProm
 $('install').onclick=async()=>{closeSheet('settings');if(installPrompt){await installPrompt.prompt();installPrompt=null}else $('installDialog').showModal()};$('closeInstall').onclick=()=>$('installDialog').close();
 function net(){const p=$('cloud'),label=$('connectionLabel');for(const el of [p,label]){el.classList.toggle('offline',!navigator.onLine);el.classList.toggle('online',navigator.onLine&&cloud)}const status=!navigator.onLine?'Offline':cloud?'Assistant available':'Local workspace';$('cloudText').textContent=tr(status);label.lastElementChild.textContent=tr(status)}
 window.addEventListener('online',()=>{net();refresh().catch(()=>{})});window.addEventListener('offline',net);
-function lock(){sessionEpoch++;stopping=false;replaying=null;speechEpoch++;speechFallback=false;ttsEpoch++;try{ttsNode?.stop()}catch{};sessionKey=null;$('engineeringDiagnostics').textContent='Load measured, shop-scoped statistics.';$('diagnosticsScope').textContent='';const oldSocket=ws;ws=null;try{oldSocket?.close()}catch{};if(recording){recording=false;clearTimeout(maxTimer);clearInterval(recordTimer);try{processor.disconnect();source.disconnect();stream.getTracks().forEach(t=>t.stop())}catch{}chunks=[];$('timer').hidden=true;$('orb').classList.remove('recording','processing');$('waveform').classList.remove('recording');$('stop').disabled=true;$('mic').disabled=false}for(const d of document.querySelectorAll('dialog[open]'))d.close();stopPlayback();$('receiptBody').replaceChildren();receiptReference='';$('currentWorkflow').replaceChildren();$('liveProgress').textContent='';workflows=[];alerts=null;$('documentResult').textContent='';$('briefingResult').textContent='';renderIntelligence();state={products:[],customers:[],sales:[],events:[],movements:[]};summary=null;telemetry=[];loaded=false;showDraft(null);render();$('transcript').replaceChildren();$('reply').textContent='';$('instruction').value='';$('queue').replaceChildren();$('queueCount').textContent='0 '+tr('Saved recordings');$('main').hidden=true;document.querySelector('.bottom-nav').hidden=true;$('authGate').hidden=false;$('logout').hidden=true}
+function lock(){sessionEpoch++;clearVoicePreview();stopping=false;startingRecording=false;replaying=null;speechEpoch++;speechFallback=false;ttsEpoch++;try{ttsNode?.stop()}catch{};sessionKey=null;$('engineeringDiagnostics').textContent='Load measured, shop-scoped statistics.';$('diagnosticsScope').textContent='';const oldSocket=ws;ws=null;try{oldSocket?.close()}catch{};if(recording){releaseRecording();chunks=[];$('timer').hidden=true;$('orb').classList.remove('recording','processing');$('waveform').classList.remove('recording');$('stop').disabled=true;$('mic').disabled=false}$('mic').disabled=false;$('orb').classList.remove('processing');for(const d of document.querySelectorAll('dialog[open]'))d.close();stopPlayback();$('receiptBody').replaceChildren();receiptReference='';$('currentWorkflow').replaceChildren();$('liveProgress').textContent='';workflows=[];alerts=null;$('documentResult').textContent='';$('briefingResult').textContent='';renderIntelligence();state={products:[],customers:[],sales:[],events:[],movements:[]};summary=null;telemetry=[];loaded=false;showDraft(null);render();$('transcript').replaceChildren();$('reply').textContent='';$('instruction').value='';$('queue').replaceChildren();$('queueCount').textContent='0 '+tr('Saved recordings');$('main').hidden=true;document.querySelector('.bottom-nav').hidden=true;$('authGate').hidden=false;$('logout').hidden=true}
 async function enter(){const s=await api('session');sessionEpoch++;sessionKey=s.shop_id+'-'+s.uid;$('authGate').hidden=true;$('main').hidden=false;document.querySelector('.bottom-nav').hidden=false;$('logout').hidden=!authRequired;await refresh();await renderQueue().catch(()=>{})}
 $('loginForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const b=e.target.querySelector('button');b.disabled=true;$('authError').textContent='';try{await api('login',{email:f.get('email'),password:f.get('password')});e.target.reset();await enter()}catch(err){$('authError').textContent=err.message}finally{b.disabled=false}};
-$('logout').onclick=async()=>{if(recording||committing||$('command').dataset.busy){note('Finish the current operation before signing out.',true);return}try{await api('logout',{});location.reload()}catch(err){note(err.message,true)}};
+$('logout').onclick=async()=>{if(recording||startingRecording||committing||$('command').dataset.busy){note('Finish the current operation before signing out.',true);return}try{await api('logout',{});location.reload()}catch(err){note(err.message,true)}};
 document.querySelectorAll('[data-prompt]').forEach(b=>b.onclick=()=>{navigate('voice');$('instruction').value=tr(b.dataset.prompt);$('instruction').focus();});
 function updateEstimate(){let total=0n;try{for(const row of $('items').querySelectorAll('.item')){const p=state.products.find(x=>x.id===row.querySelector('select').value),q=Number(row.querySelector('input').value);if(p&&Number.isSafeInteger(q)&&q>0){const basis=BigInt(p.basis);total+=(BigInt(p.price)*BigInt(q)+basis/2n)/basis}}$('saleEstimate').textContent=total<=1000000000000n?money(Number(total)):'Review required'}catch{$('saleEstimate').textContent=tr('Review required')}}
 $('sale').addEventListener('input',updateEstimate);$('sale').addEventListener('change',updateEstimate);new MutationObserver(updateEstimate).observe($('items'),{childList:true,subtree:true});
 async function init(){initLocalization();navigate(location.hash.slice(1));showDraft(null);render();try{const c=await api('config');cloud=c.cloud_configured;providerCaps=c.capabilities||{};$('speechFallbackActions').hidden=!providerCaps.speech;$('ttsActions').hidden=!providerCaps.tts;authRequired=!!c.authentication_required;if(authRequired){lock();try{await enter()}catch{}}else{await enter()}}catch(e){lock();$('authError').textContent='Server unavailable. Reconnect to securely open your workspace.';note('Server unavailable. Reconnect to open your workspace.',true)}net();if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{})}
 init().catch(e=>note(e.message,true));
 
-window.addEventListener('hisaab-language-change',()=>{render();renderIntelligence();net();if(draft)showDraft(draft);});
+window.addEventListener('hisaab-language-change',()=>{render();renderIntelligence();net();if(draft)showDraft(draft);if(voicePreview)renderVoicePreview(voicePreview);});
 
-$('refreshDiagnostics').onclick=async()=>{const host=$('engineeringDiagnostics'),btn=$('refreshDiagnostics'),owner=sessionKey,epoch=sessionEpoch;btn.disabled=true;try{const d=await api('diagnostics');if(epoch!==sessionEpoch||owner!==sessionKey||$('authGate').hidden===false)return;host.replaceChildren();const rate=d.workflows.completion_rate;cardMetric(host,'Workflow completion',rate===null?'—':(rate*100).toFixed(1)+'%',d.workflows.samples+' recent workflows');for(const [key,label] of [['typed_and_agent','ADK'],['voice_first_audio','Voice first audio'],['voice_draft','Voice draft'],['speech_fallback','STT fallback']]){const g=d.latency[key];cardMetric(host,label+' P95',g.p95_ms===null?'—':Math.round(g.p95_ms)+' ms',g.samples+' samples');}cardMetric(host,'Tool errors',d.tools.errors,d.tools.samples+' recent tool calls');cardMetric(host,'Reported ADK tokens',d.reported_adk_token_counts.total_tokens??'—','Recent usage reports');cardMetric(host,'Cost / transaction','—','Billing reconciliation pending');$('diagnosticsScope').textContent=d.scope_note;}catch(e){host.textContent='Diagnostics unavailable or owner access required.';}finally{btn.disabled=false;}};
+$('refreshDiagnostics').onclick=async()=>{const host=$('engineeringDiagnostics'),btn=$('refreshDiagnostics'),owner=sessionKey,epoch=sessionEpoch;btn.disabled=true;try{const d=await api('diagnostics');if(epoch!==sessionEpoch||owner!==sessionKey||$('authGate').hidden===false)return;host.replaceChildren();const rate=d.workflows.completion_rate;cardMetric(host,'Workflow completion',rate===null?'—':(rate*100).toFixed(1)+'%',d.workflows.samples+' recent workflows');for(const [key,label] of [['typed_and_agent','ADK'],['voice_first_audio','Voice first audio'],['voice_first_tool','Voice first tool'],['voice_context_load','Voice context load'],['voice_tool_work','Voice tool work'],['voice_preview','Voice preview'],['voice_draft_wait','Voice draft to turn completion'],['voice_draft_send','Voice draft release'],['voice_draft','Voice draft'],['speech_fallback','STT fallback']]){const g=d.latency[key];if(!g)continue;cardMetric(host,label+' P95',g.p95_ms===null?'—':Math.round(g.p95_ms)+' ms',g.samples+' samples');}cardMetric(host,'Tool errors',d.tools.errors,d.tools.samples+' recent tool calls');cardMetric(host,'Reported ADK tokens',d.reported_adk_token_counts.total_tokens??'—','Recent usage reports');cardMetric(host,'Cost / transaction','—','Billing reconciliation pending');$('diagnosticsScope').textContent=d.scope_note;}catch(e){host.textContent='Diagnostics unavailable or owner access required.';}finally{btn.disabled=false;}};
 
 $('speechFallback').onclick=async()=>{if(recording||connecting||stopping||replaying||draft||$('command').dataset.busy)return;if(!confirm('Send a short recording to Google Speech-to-Text for transcript review? No transaction will be recorded.'))return;speechFallback=true;try{await $('mic').onclick();}finally{if(!recording)speechFallback=false;}};
 $('readReply').onclick=async()=>{if(recording||stopping||connecting)return;const text=$('reply').textContent.trim();if(!text||text.length>1000){note('Choose a reply of at most 1000 characters.',true);return}try{await ensureAudio();stopPlayback();const epoch=ttsEpoch;const result=await api('agent/speak',{text,language:$('ttsLanguage').value});if(epoch!==ttsEpoch)return;const bytes=Uint8Array.from(atob(result.data),c=>c.charCodeAt(0));const audio=await ctx.decodeAudioData(bytes.buffer);if(epoch!==ttsEpoch)return;ttsNode=ctx.createBufferSource();ttsNode.buffer=audio;ttsNode.connect(ctx.destination);ttsNode.onended=()=>{if(epoch===ttsEpoch){ttsNode=null;$('mutePlayback').hidden=true;}};ttsNode.start();$('mutePlayback').hidden=false;}catch(e){note(e.message,true)}};
