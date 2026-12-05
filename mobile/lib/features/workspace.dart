@@ -30,7 +30,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  List<Json> get products=>rows(state['products']);
  List<Json> get customers=>rows(state['customers']);
  @override void initState(){super.initState();WidgetsBinding.instance.addObserver(this);notifications=ShopNotifications(api);live=LiveVoice(api,onVoice, (s){if(mounted)setState(()=>voiceStatus=s);});unawaited(restore());}
- @override void dispose(){WidgetsBinding.instance.removeObserver(this);unawaited(live.dispose());unawaited(notifications.dispose());for(final c in [email,password,query,instruction]){c.dispose();}super.dispose();}
+ @override void dispose(){WidgetsBinding.instance.removeObserver(this);unawaited(live.dispose());unawaited(notifications.dispose());api.dispose();for(final c in [email,password,query,instruction]){c.dispose();}super.dispose();}
  @override void didChangeAppLifecycleState(AppLifecycleState s){if(s==AppLifecycleState.paused||s==AppLifecycleState.detached){unawaited(live.close());}}
  Future<void> restore() async {
   try{if(await api.restore()){session=await api.call('session') as Json;await refresh();await renewNotifications();}}
@@ -41,6 +41,16 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   final g=generation;final list=await Future.wait([api.call('state'),api.call('summary'),api.call('agent/alerts'),api.call('agent/workflows'),api.call('agent/briefing'),api.call('config')]);
   if(!mounted||g!=generation)return;
   setState((){state=list[0] as Json;summary=list[1] as Json;alerts=list[2] as Json;workflows=rows(list[3]);briefing=(list[4] as Map?)?['reply']?.toString()??'';cloud=(list[5] as Map)['cloud_configured']==true;capabilities=Map<String,dynamic>.from((list[5] as Map)['capabilities'] as Map? ?? {});});
+ }
+ Future<void> refreshLedger() async{
+  final g=generation;
+  final list=await Future.wait([api.call('state'),api.call('summary'),api.call('agent/alerts')]);
+  if(!mounted||g!=generation)return;
+  setState((){state=list[0] as Json;summary=list[1] as Json;alerts=list[2] as Json;});
+ }
+ void rememberWorkflow(dynamic value){
+  if(!mounted||value is! Map<String,dynamic>)return;
+  setState(()=>workflows=[value,...workflows.where((item)=>item['workflow_id']!=value['workflow_id'])].take(30).toList());
  }
  Future<void> run(Future<void> Function() operation) async{
   if(busy)return;setState((){busy=true;error='';});
@@ -65,24 +75,25 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
    final role=type=='input_transcription'?'You':'Hisaab';
    setState((){if(conversation.isNotEmpty&&conversation.last['role']==role){conversation.last['text']='${conversation.last['text']}${message['text']}';}else{conversation.add({'role':role,'text':message['text']});}if(conversation.length>80)conversation.removeAt(0);});
   }else if(type=='workflow_progress'){setState(()=>voiceStatus=stepLabel(message['data'] as Map));}
-  else if(type=='workflow'){setState(()=>workflows=[message['data'] as Json,...workflows]);}
-  else if(type=='turn_complete'){unawaited(refresh().catchError((Object e){if(mounted)setState(()=>error=e.toString());}));}
+  else if(type=='workflow'){rememberWorkflow(message['data']);}
  }
  String stepLabel(Map s)=>(s['tool']??s['agent']??'Checking request').toString().replaceAll('_',' ');
  Future<void> acceptDraft(Json d) async{
   if(!mounted||session==null)return;
+  final g=generation;
   if(busy&&draft!=null){try{await api.call('${draftPath(d)}/cancel',{'confirmation_token':d['confirmation_token']});}catch(_){}return;}
   if(draft!=null&&draft!['draft_id']!=d['draft_id']){
    try{await api.call('${draftPath(draft!)}/cancel',{'confirmation_token':draft!['confirmation_token']});}
    catch(_){try{await api.call('${draftPath(d)}/cancel',{'confirmation_token':d['confirmation_token']});}catch(_){}if(mounted)setState(()=>error='Previous draft could not be discarded. Review it first.');return;}
   }
-  if(mounted)setState(()=>draft=d);
+  if(mounted&&g==generation)setState(()=>draft=d);
  }
  Future<void> approve() async{
   final d=draft;if(d==null||d['preview']['can_confirm']!=true)return;
   await run(()async{
+   final g=generation;
    final result=await api.call('${draftPath(d)}/commit',{'approved':true,'confirmation_token':d['confirmation_token']}) as Json;
-   if(!mounted)return;
+   if(!mounted||g!=generation)return;
    setState((){draft=null;});
    await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(24,0,24,24),child:Column(mainAxisSize:MainAxisSize.min,children:[
      const CircleAvatar(radius:30,backgroundColor:accent,child:Icon(Icons.check,color:forest,size:32)),
@@ -95,7 +106,14 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
      TextButton.icon(onPressed:()async{await Clipboard.setData(ClipboardData(text:'${result['transaction_id']??result['id']}'));},icon:const Icon(Icons.copy),label:const LText('Copy reference')),
      SizedBox(width:double.infinity,child:FilledButton(onPressed:()=>Navigator.pop(ctx),child:const LText('Done')))
    ]))));
-   await refresh();
+   if(!mounted||g!=generation)return;
+   try{await refreshLedger();}
+   catch(e){
+    if(e is ApiException&&e.status==401)rethrow;
+    if(mounted&&g==generation){
+     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:LText('Transaction recorded. Refresh to see updated totals.')));
+    }
+   }
   });
  }
  Future<void> discard() async{final d=draft;if(d==null)return;await run(()async{await api.call('${draftPath(d)}/cancel',{'confirmation_token':d['confirmation_token']});if(mounted)setState(()=>draft=null);});}
@@ -103,11 +121,12 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   final text=instruction.text.trim();if(text.isEmpty||live.recording||live.processing||live.connecting||draft!=null)return;
   await run(()async{
    setState((){conversation.add({'role':'You','text':text});reply='Checking your records…';instruction.clear();});
+   final g=generation;
    final result=await api.call('agent/command',{'text':text}) as Json;
-   if(!mounted)return;
+   if(!mounted||g!=generation)return;
    setState((){reply='';conversation.add({'role':'Hisaab','text':result['reply']});if(result['observations'] is List&&(result['observations'] as List).isNotEmpty){conversation.add({'role':'Supporting records','text':const JsonEncoder.withIndent('  ').convert(result['observations'])});}});
+   rememberWorkflow(result['workflow']);
    if(result['draft'] is Map)await acceptDraft(result['draft'] as Json);
-   await refresh();
   });
  }
  Future<void> pickInvoice(ImageSource source) async{
@@ -132,7 +151,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
     ...rows((result['catalogue_review'] as Map?)?['lines']).map((i)=>Text('${i['name']}: ${(i['catalogue'] as Map)['ambiguous']==true?'Needs manual matching':'Catalogue match found'}')),
     ...((invoice['uncertainties'] as List?)??[]).map((v)=>Text('Check: $v')),const SizedBox(height:12),FilledButton(onPressed:()=>Navigator.pop(ctx),child:const LText('Done'))
    ]))));
-   await refresh();
+   rememberWorkflow(result['workflow']);
   });
  }
  Future<void> invoiceMenu() async{final source=await showModalBottomSheet<ImageSource>(context:context,showDragHandle:true,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[ListTile(leading:const Icon(Icons.camera_alt_outlined),title:const LText('Take photo'),onTap:()=>Navigator.pop(ctx,ImageSource.camera)),ListTile(leading:const Icon(Icons.photo_library_outlined),title:const LText('Choose image'),onTap:()=>Navigator.pop(ctx,ImageSource.gallery))])));if(source!=null)await pickInvoice(source);}
@@ -142,7 +161,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   final result=await showModalBottomSheet<Json>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>EntryForm(kind:kind,products:products,customers:customers,selected:selected));
   if(result==null)return;
   await run(()async{
-   if(kind=='product'||kind=='customer'){await api.call(kind=='product'?'products':'customers',result);await refresh();}
+   if(kind=='product'||kind=='customer'){await api.call(kind=='product'?'products':'customers',result);await refreshLedger();}
    else{final d=await api.call(kind=='sale'?'drafts':'actions',result) as Json;await acceptDraft(d);}
   });
  }
@@ -226,7 +245,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  }
  Widget activity()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   title('YOUR SHOP HISTORY','Activity.','Review what changed and why.'),
-  Container(width:double.infinity,padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(20)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Row(children:[BrandMark(),SizedBox(width:10),Expanded(child:LText('Business briefing',style:TextStyle(fontWeight:FontWeight.w700,fontSize:18)))]),const SizedBox(height:10),const LText('Review stock, sales and customer credit using your shop records.',style:TextStyle(color:muted)),const SizedBox(height:12),FilledButton.icon(onPressed:busy?null:()=>run(()async{final r=await api.call('agent/briefing',{}) as Json;if(mounted)setState(()=>briefing=r['reply']?.toString()??'');await refresh();}),icon:const Icon(Icons.auto_awesome),label:const LText('Generate briefing'))])),
+  Container(width:double.infinity,padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(20)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Row(children:[BrandMark(),SizedBox(width:10),Expanded(child:LText('Business briefing',style:TextStyle(fontWeight:FontWeight.w700,fontSize:18)))]),const SizedBox(height:10),const LText('Review stock, sales and customer credit using your shop records.',style:TextStyle(color:muted)),const SizedBox(height:12),FilledButton.icon(onPressed:busy?null:()=>run(()async{final r=await api.call('agent/briefing',{}) as Json;if(mounted)setState(()=>briefing=r['reply']?.toString()??'');rememberWorkflow(r['workflow']);}),icon:const Icon(Icons.auto_awesome),label:const LText('Generate briefing'))])),
   if(briefing.isNotEmpty)Padding(padding:const EdgeInsets.all(12),child:Text(briefing)),const Section('Transactions'),
   ...rows(state['sales']).take(50).map((x){final s=x['sale'] as Map;return LedgerRow(title:'${s['customer']}',detail:'Sale · ${rows(s['items']).map((i)=>i['name']).join(', ')}',value:money(s['total']));}),
   ...rows(state['movements']).take(50).map((x)=>LedgerRow(title:tr(x['kind']=='repayment'?'Repayment':'Stock receipt'),detail:'${[...products,...customers].where((a)=>a['id']==x['entity_id']).map((a)=>a['name']).firstOrNull??'Record'}',value:x['kind']=='repayment'?money(x['amount']):'+${x['amount']}')),
