@@ -1,4 +1,6 @@
 import {tr,initLocalization} from './i18n.js';
+import {WakeWord} from './wake.js';
+import {initSetup} from './setup.js';
 const $=id=>document.getElementById(id), money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(n/100);
 let providerCaps={},speechFallback=false,ttsNode=null,ttsEpoch=0,speechEpoch=0;
 let state={products:[],customers:[],sales:[],events:[],movements:[]},summary=null,telemetry=[],loaded=false,draft=null,cloud=false,ws=null,ctx=null,stream=null,processor=null,source=null,chunks=[],recording=false,playAt=0,playing=[],replaying=null,connecting=false;
@@ -10,7 +12,7 @@ function openSheet(id){const d=$('sheet-'+id);if(!d||d.open||id==='review'&&!dra
 document.querySelectorAll('[data-sheet]').forEach(b=>b.addEventListener('click',()=>openSheet(b.dataset.sheet)));
 document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.close==='review'&&committing)return;closeSheet(b.dataset.close)}));
 document.querySelectorAll('.sheet[id^="sheet-"]').forEach(d=>{d.addEventListener('cancel',e=>{if(d.id==='sheet-review'&&committing)e.preventDefault()});d.addEventListener('close',()=>{if(activeSheet===d.id.slice(6)){activeSheet=null;previousFocus?.focus({preventScroll:true});previousFocus=null}})});
-function navigate(name,focus){if(!['home','stock','voice','credit','activity'].includes(name))name='home';document.querySelectorAll('[data-page]').forEach(p=>p.hidden=p.dataset.page!==name);document.querySelectorAll('[data-nav]').forEach(b=>{b.classList.toggle('active',b.dataset.nav===name);if(b.dataset.nav===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});history.replaceState(null,'','#'+name);window.scrollTo(0,0);if(focus)requestAnimationFrame(()=>{if($('sheet-'+focus))openSheet(focus);else $(focus)?.scrollIntoView({block:'start'})})}
+function navigate(name,focus){if(!['home','stock','voice','credit','activity','setup'].includes(name))name='home';document.querySelectorAll('[data-page]').forEach(p=>p.hidden=p.dataset.page!==name);document.querySelectorAll('[data-nav]').forEach(b=>{b.classList.toggle('active',b.dataset.nav===name);if(b.dataset.nav===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});history.replaceState(null,'','#'+name);window.scrollTo(0,0);if(focus)requestAnimationFrame(()=>{if($('sheet-'+focus))openSheet(focus);else $(focus)?.scrollIntoView({block:'start'})})}
 document.querySelectorAll('[data-nav],[data-go]').forEach(b=>b.onclick=()=>navigate(b.dataset.nav||b.dataset.go,b.dataset.focus));window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)));
 $('date').textContent=new Intl.DateTimeFormat('en-IN',{weekday:'short',day:'numeric',month:'short'}).format(new Date());
 function cardMetric(h,label,value,sub){const d=document.createElement('div');for(const [tag,cls,val] of [['div','metric-label',label],['strong','',value],['small','',sub]]){const n=document.createElement(tag);n.className=cls;n.textContent=tag==='strong'?val:tr(val);d.append(n)}h.append(d)}
@@ -295,8 +297,24 @@ async function connect(){
 
 function pcm16(input,rate){const ratio=rate/16000,len=Math.floor(input.length/ratio),out=new Int16Array(len);for(let i=0;i<len;i++){const start=Math.floor(i*ratio),end=Math.max(start+1,Math.floor((i+1)*ratio));let sum=0;for(let k=start;k<end&&k<input.length;k++)sum+=input[k];const v=Math.max(-1,Math.min(1,sum/(end-start)));out[i]=v<0?v*32768:v*32767}return out.buffer}
 let maxTimer=null,recordTimer=null,recordStart=0,stopping=false,startingRecording=false,recordMute=null;
+// Hey Hisaab (static/wake.js): wake-started sessions stop by themselves once the speaker goes quiet.
+const WAKE_SPEECH_LEVEL=.02,WAKE_SILENCE_MS=1500,WAKE_NO_SPEECH_MS=8000;
+const WAKE_MESSAGES={listening:'Listening for “Hey Hisaab”',paused:'Hey Hisaab paused',downloading:'Downloading speech pack…',unsupported:'Hey Hisaab needs Chrome',unavailable:'On-device speech isn’t available in this browser',error:'Microphone permission is needed for Hey Hisaab',off:'Hey Hisaab is off'};
+let handsFree=false,heardSpeechAt=0,quietSince=0;
+const wake=new WakeWord({
+ canListen:()=>cloud&&navigator.onLine&&!draft&&!recording&&!connecting&&!startingRecording&&!replaying&&!stopping&&!playing.length&&!ttsNode&&!$('command').dataset.busy&&!$('orb').classList.contains('processing')&&document.visibilityState==='visible'&&!$('main').hidden,
+ onWake:()=>{navigate('voice');handsFree=true;$('mic').click()},
+ onStatus:state=>{$('wakeStatus').textContent=WAKE_MESSAGES[state];$('wakeToggle').setAttribute('aria-pressed',String(['listening','paused','downloading'].includes(state)))}
+});
+$('wakeToggle').onclick=()=>{if(wake.armed||wake.arming)wake.disarm();else wake.arm()};
+function hearHandsFree(level){
+ const now=Date.now();
+ if(level>=WAKE_SPEECH_LEVEL){heardSpeechAt=now;quietSince=0;return}
+ if(!quietSince)quietSince=now;
+ if(heardSpeechAt?now-quietSince>=WAKE_SILENCE_MS:now-recordStart>=WAKE_NO_SPEECH_MS)stopRecording();
+}
 $('mic').onclick=async()=>{
-    const epoch=sessionEpoch;
+    const epoch=sessionEpoch,auto=handsFree;handsFree=false;
     if(draft||recording||connecting||startingRecording||replaying||stopping||$('command').dataset.busy||$('orb').classList.contains('processing'))return;
     startingRecording=true;
     $('mic').disabled=true;
@@ -324,14 +342,14 @@ $('mic').onclick=async()=>{
         chunks=[];
         worklet.port.onmessage=e=>{
             if(epoch!==sessionEpoch||!recording||processor!==worklet)return;
-            if(e.data.level!==undefined)$('waveform').style.setProperty('--level',String(Math.max(.25,Math.min(1.25,e.data.level*8))));
+            if(e.data.level!==undefined){$('waveform').style.setProperty('--level',String(Math.max(.25,Math.min(1.25,e.data.level*8))));if(handsFree)hearHandsFree(e.data.level)}
             if(e.data.pcm){
                 chunks.push(e.data.pcm);
                 if(!speechFallback&&ws&&ws.readyState===WebSocket.OPEN&&ws.ready)ws.send(e.data.pcm);
             }
         };
         input.connect(worklet);worklet.connect(mute);mute.connect(ctx.destination);
-        stream=acquired;source=input;processor=worklet;recordMute=mute;recording=true;
+        stream=acquired;source=input;processor=worklet;recordMute=mute;recording=true;handsFree=auto;heardSpeechAt=0;quietSince=0;
         acquired=null;input=null;mute=null;
         $('orb').classList.add('recording');$('waveform').classList.add('recording');
         $('voiceHeading').textContent=tr('Listening…');$('liveLabel').textContent='LISTENING';
@@ -388,7 +406,7 @@ function releaseRecording(){
     $('mic').disabled=false;
 }
 async function stopRecording(){
-    if(!recording||stopping)return;
+    if(!recording||stopping)return;handsFree=false;
     const session=sessionEpoch;
     const stopped=performance.now();
     stopping=true;
@@ -446,14 +464,19 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installProm
 $('install').onclick=async()=>{closeSheet('settings');if(installPrompt){await installPrompt.prompt();installPrompt=null}else $('installDialog').showModal()};$('closeInstall').onclick=()=>$('installDialog').close();
 function net(){const p=$('cloud'),label=$('connectionLabel');for(const el of [p,label]){el.classList.toggle('offline',!navigator.onLine);el.classList.toggle('online',navigator.onLine&&cloud)}const status=!navigator.onLine?'Offline':cloud?'Assistant available':'Local workspace';$('cloudText').textContent=tr(status);label.lastElementChild.textContent=tr(status)}
 window.addEventListener('online',()=>{net();refresh().catch(()=>{})});window.addEventListener('offline',net);
-function lock(){sessionEpoch++;stateVersion=null;productLimit=customerLimit=100;clearVoicePreview();$('cancelVoice').hidden=true;stopping=false;startingRecording=false;replaying=null;speechEpoch++;speechFallback=false;ttsEpoch++;try{ttsNode?.stop()}catch{};sessionKey=null;$('engineeringDiagnostics').textContent='Load measured, shop-scoped statistics.';$('diagnosticsScope').textContent='';const oldSocket=ws;ws=null;try{oldSocket?.close()}catch{};if(recording){releaseRecording();chunks=[];$('timer').hidden=true;$('orb').classList.remove('recording','processing');$('waveform').classList.remove('recording');$('stop').disabled=true;$('mic').disabled=false}$('mic').disabled=false;$('orb').classList.remove('processing');for(const d of document.querySelectorAll('dialog[open]'))d.close();stopPlayback();$('receiptBody').replaceChildren();receiptReference='';$('currentWorkflow').replaceChildren();$('liveProgress').textContent='';workflows=[];alerts=null;$('documentResult').textContent='';$('briefingResult').textContent='';renderIntelligence();state={products:[],customers:[],sales:[],events:[],movements:[]};summary=null;telemetry=[];loaded=false;showDraft(null);render();$('transcript').replaceChildren();$('reply').textContent='';$('instruction').value='';$('queue').replaceChildren();$('queueCount').textContent='0 '+tr('Saved recordings');$('main').hidden=true;document.querySelector('.bottom-nav').hidden=true;$('authGate').hidden=false;$('logout').hidden=true}
-async function enter(){const s=await api('session');sessionEpoch++;stateVersion=null;productLimit=customerLimit=100;sessionKey=s.shop_id+'-'+s.uid;$('authGate').hidden=true;$('main').hidden=false;document.querySelector('.bottom-nav').hidden=false;$('logout').hidden=!authRequired;await refresh();await renderQueue().catch(()=>{})}
+function lock(){sessionEpoch++;handsFree=false;if(wake.armed||wake.arming)wake.disarm();stateVersion=null;productLimit=customerLimit=100;clearVoicePreview();$('cancelVoice').hidden=true;stopping=false;startingRecording=false;replaying=null;speechEpoch++;speechFallback=false;ttsEpoch++;try{ttsNode?.stop()}catch{};sessionKey=null;$('engineeringDiagnostics').textContent='Load measured, shop-scoped statistics.';$('diagnosticsScope').textContent='';const oldSocket=ws;ws=null;try{oldSocket?.close()}catch{};if(recording){releaseRecording();chunks=[];$('timer').hidden=true;$('orb').classList.remove('recording','processing');$('waveform').classList.remove('recording');$('stop').disabled=true;$('mic').disabled=false}$('mic').disabled=false;$('orb').classList.remove('processing');for(const d of document.querySelectorAll('dialog[open]'))d.close();stopPlayback();$('receiptBody').replaceChildren();receiptReference='';$('currentWorkflow').replaceChildren();$('liveProgress').textContent='';workflows=[];alerts=null;$('documentResult').textContent='';$('briefingResult').textContent='';renderIntelligence();state={products:[],customers:[],sales:[],events:[],movements:[]};summary=null;telemetry=[];loaded=false;showDraft(null);render();$('transcript').replaceChildren();$('reply').textContent='';$('instruction').value='';$('queue').replaceChildren();$('queueCount').textContent='0 '+tr('Saved recordings');$('main').hidden=true;document.querySelector('.bottom-nav').hidden=true;$('authGate').hidden=false;$('logout').hidden=true}
+async function enter(){const s=await api('session');sessionEpoch++;stateVersion=null;productLimit=customerLimit=100;sessionKey=s.shop_id+'-'+s.uid;$('authGate').hidden=true;$('main').hidden=false;document.querySelector('.bottom-nav').hidden=false;$('logout').hidden=!authRequired;await refresh();if(!state.products.length&&!setupSkipped())navigate('setup');await renderQueue().catch(()=>{})}
 $('loginForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const b=e.target.querySelector('button');b.disabled=true;$('authError').textContent='';try{await api('login',{email:f.get('email'),password:f.get('password')});e.target.reset();await enter()}catch(err){$('authError').textContent=err.message}finally{b.disabled=false}};
 $('logout').onclick=async()=>{if(recording||startingRecording||committing||$('command').dataset.busy){note('Finish the current operation before signing out.',true);return}try{await api('logout',{});location.reload()}catch(err){note(err.message,true)}};
 document.querySelectorAll('[data-prompt]').forEach(b=>b.onclick=()=>{navigate('voice');$('instruction').value=tr(b.dataset.prompt);$('instruction').focus();});
 function updateEstimate(){let total=0n;try{for(const row of $('items').querySelectorAll('.item')){const p=state.products.find(x=>x.id===row.querySelector('select').value),q=Number(row.querySelector('input').value);if(p&&Number.isSafeInteger(q)&&q>0){const basis=BigInt(p.basis);total+=(BigInt(p.price)*BigInt(q)+basis/2n)/basis}}$('saleEstimate').textContent=total<=1000000000000n?money(Number(total)):'Review required'}catch{$('saleEstimate').textContent=tr('Review required')}}
 $('sale').addEventListener('input',updateEstimate);$('sale').addEventListener('change',updateEstimate);new MutationObserver(updateEstimate).observe($('items'),{childList:true,subtree:true});
-async function init(){initLocalization();navigate(location.hash.slice(1));showDraft(null);render();try{const c=await api('config');cloud=c.cloud_configured;localSync=c.local_only===true;providerCaps=c.capabilities||{};$('speechFallbackActions').hidden=!providerCaps.speech;$('ttsActions').hidden=!providerCaps.tts;authRequired=!!c.authentication_required;if(authRequired){lock();try{await enter()}catch{}}else{await enter()}}catch(e){lock();$('authError').textContent='Server unavailable. Reconnect to securely open your workspace.';note('Server unavailable. Reconnect to open your workspace.',true)}net();if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{})}
+// First-run stock setup (static/setup.js); skipping is remembered per shop on this device.
+function setupSkipped(){try{return localStorage.getItem('hisaab-setup-skipped:'+sessionKey)==='1'}catch{return false}}
+initSetup({api,
+ onDone:async count=>{await refresh();navigate('home');note(count+(count===1?' product added.':' products added.'))},
+ onSkip:()=>{try{localStorage.setItem('hisaab-setup-skipped:'+sessionKey,'1')}catch{}navigate('home')}});
+async function init(){initLocalization();navigate(location.hash.slice(1));showDraft(null);render();try{const c=await api('config');cloud=c.cloud_configured;$('wakeToggle').disabled=!cloud;$('wakeStatus').textContent=cloud?WAKE_MESSAGES.off:'Connect the assistant to use Hey Hisaab.';localSync=c.local_only===true;providerCaps=c.capabilities||{};$('speechFallbackActions').hidden=!providerCaps.speech;$('ttsActions').hidden=!providerCaps.tts;authRequired=!!c.authentication_required;if(authRequired){lock();try{await enter()}catch{}}else{await enter()}}catch(e){lock();$('authError').textContent='Server unavailable. Reconnect to securely open your workspace.';note('Server unavailable. Reconnect to open your workspace.',true)}net();if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{})}
 init().catch(e=>note(e.message,true));
 
 window.addEventListener('hisaab-language-change',()=>{render();renderIntelligence();net();if(draft)showDraft(draft);if(voicePreview)renderVoicePreview(voicePreview);});
