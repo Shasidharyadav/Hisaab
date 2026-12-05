@@ -24,6 +24,8 @@ const overLimit = c => c.credit_limit > 0 && c.balance > c.credit_limit;
 const limitText = c => c.credit_limit > 0 ? money(c.credit_limit) : t('No limit');
 const initials = name => name.trim().split(/\s+/).slice(0, 2).map(n => n[0] || '').join('').toUpperCase() || '?';
 const plural = (n, one, many) => n + ' ' + t(n === 1 ? one : many);
+// Undo sale and credit limits are owner-only on the server; staff (operators) do not see them.
+const isOwner = () => !ctx.isOwner || ctx.isOwner();
 
 function emptyState(host, title, hint) {
     const box = el('div', 'empty');
@@ -126,6 +128,8 @@ function renderDetailHead() {
     $('detailBalance').classList.toggle('over', over);
     $('detailLimit').textContent = limitText(c);
     $('detailOver').hidden = !over;
+    $('editLimit').hidden = !isOwner();
+    if (!isOwner()) hideLimitForm();
     $('detailStatus').textContent = c.balance > 0 ? (over ? t('Over the credit limit') : t('Owes you')) : t('No dues');
     $('detailRepay').setAttribute('aria-label', t('Record payment from') + ' ' + c.name);
     $('detailSale').setAttribute('aria-label', t('New credit sale for') + ' ' + c.name);
@@ -189,7 +193,7 @@ function ledgerEntry(e) {
     else if (e.kind === 'repayment') portion = t('Dues') + ' −' + money(Math.abs(e.credit || e.total));
     else if (e.kind === 'void' && e.credit) portion = t('Credit reversed') + ' ' + money(Math.abs(e.credit));
     if (portion) end.append(el('small', 'ledger-credit', portion));
-    if (e.kind === 'sale' && e.sale_id && !e.voided) {
+    if (e.kind === 'sale' && e.sale_id && !e.voided && isOwner()) {
         const button = el('button', 'text-btn undo-btn', t('Undo sale'));
         button.type = 'button';
         button.setAttribute('aria-label', t('Undo sale') + ' ' + money(e.total) + (stamp ? ' · ' + stamp : ''));
@@ -229,7 +233,7 @@ function parseRupees(input) {
 
 async function saveLimit(event) {
     event.preventDefault();
-    if (limitBusy || !detail) return;
+    if (limitBusy || !detail || !isOwner()) return;
     const paise = parseRupees($('limitInput')), error = $('limitError'), button = $('limitForm').querySelector('button[type=submit]');
     error.textContent = '';
     if (paise === null) { error.textContent = t('Enter a valid amount in rupees (0 or more), or leave it blank for no limit.'); $('limitInput').focus(); return; }
@@ -291,7 +295,7 @@ export function renderCreditHistory() {
         const end = el('span', 'history-end');
         end.append(value);
         if (voided) end.append(el('span', 'badge badge-undone', t('Undone')));
-        else if (r.sale.transaction_id) {
+        else if (r.sale.transaction_id && isOwner()) {
             const s = r.sale.sale, button = el('button', 'text-btn undo-btn', t('Undo sale'));
             button.type = 'button';
             button.setAttribute('aria-label', t('Undo sale') + ' ' + money(s.total) + ' · ' + s.customer);
