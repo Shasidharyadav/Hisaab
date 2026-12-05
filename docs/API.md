@@ -17,7 +17,10 @@ In production, login creates a Secure, HttpOnly, SameSite=Strict session cookie.
 | GET /api/summary | All-time business totals and low stock | — |
 | GET /api/telemetry | Recent observed model metrics | — |
 | POST /api/products | Add product | name, unit, price, stock, threshold |
-| POST /api/customers | Add customer | name, credit_limit |
+| POST /api/customers | Add customer (owner) | name, credit_limit (optional; 0 = no limit) |
+| POST /api/customers/{id}/limit | Change a credit limit (owner); returns {id,name,balance,credit_limit} | credit_limit (paise, >= 0; 0 = no limit) |
+| GET /api/customers/{id}/ledger | Customer ledger: {customer, entries} newest first, at most 100 | — |
+| POST /api/sales/{id}/void | Undo a committed sale (owner, UI only; not an AI tool) | reason (1–200 chars), request_id (1–64 chars) |
 | POST /api/drafts | Prepare sale | customer_id (nullable), items, cash_paise (nullable) |
 | POST /api/drafts/{id}/commit | Confirm and record | approved=true, confirmation_token |
 | POST /api/drafts/{id}/cancel | Invalidate pending draft | confirmation_token |
@@ -57,6 +60,12 @@ if input("Type CONFIRM to record the test sale: ") == "CONFIRM":
 ```
 
 Draft response contains draft_id, preview, confirmation_token and prepare_ms. Commit returns transaction_id, status, sale, events and execution_ms. A retry uses the same draft/token, not a new draft. Cancel invalidates the pending draft. For movements use one request UUID per intended operation; preserve it on retries.
+
+Every sale preview has `issues` (block approval; `can_confirm` is `not issues`) and `warnings` (shown, never blocking). A credit limit is advisory: 0 means no limit, and a new balance above a positive limit adds a warning such as `Over credit limit by ₹120.00`.
+
+Ledger entries are `{at (ISO-8601 UTC), kind: sale|repayment|void, sale_id, total, cash, credit, summary, voided}`. A sale entry uses the sale's amounts and a human summary (`Rice 2 kg, Sugar 500 g`); `voided` is true once undone. A repayment has total = credit = amount and cash 0. A void entry has the sale's total and cash, credit = the credit reversed, and summary `Undo: <reason>`.
+
+Undo atomically restores stock for every line, reduces the customer's balance by the sale's credit, marks the stored receipt (`voided_at`, `void_reason`, `voided_by`; the sale facts are unchanged) and records a `void` movement. It returns `{sale_id, voided: true, restored: [{product_id, name, quantity, unit}], credit_reversed}`. The same request_id replays the same result; a second undo with another request_id is 409 `Sale already undone`; reusing a request_id for another sale is 409. Undo is refused (409) if the customer has already repaid part of that credit, because the balance would become negative. Undone sales leave the recorded sales totals (count, total, cash, credit) and outstanding credit.
 
 ## WebSocket protocol
 

@@ -31,6 +31,8 @@ flowchart TD
 | Insights | get_top_products |
 | Proactive | get_business_alerts |
 
+Owner-only record creation: add_customer_by_name and add_product_by_name (interactive typed and voice tools) create a customer or product immediately. They move no money or stock value through a sale, are unavailable in read-only workflows and to non-owner roles, and report duplicates as errors. The model may create a customer it was clearly asked to bill, but must ask before creating a product during a sale. Undoing a sale is a UI-only owner action, never a model tool.
+
 These tools read actual scoped records. No model tool commits financial data. Reorder suggestions do not contact suppliers. Revenue is not profit, cash inflow is not bank balance, and customer history is bounded to recent sales. The document image endpoint uses the Gemini multimodal SDK with a structured schema, then the same catalogue matching tool; extraction is review-only and never automatically updates stock.
 
 ## Memory and approval

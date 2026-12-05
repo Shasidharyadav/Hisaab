@@ -6,6 +6,10 @@ All writers must use Store.connect(), which registers the exact integer function
 import json
 
 TABLE = 'local_history_totals_v1'
+# v2 triggers exclude voided sales. A missing v2 trigger forces a verified rebuild,
+# which also drops any older-version triggers.
+TRIGGER_PREFIX = 'hisaab_totals_v2_'
+LEGACY_TRIGGER_PREFIXES = ('hisaab_totals_v1_',)
 FIELDS = ('sale_count', 'total_sales', 'cash_sales', 'credit_sales', 'repayments')
 
 
@@ -19,7 +23,10 @@ def history_totals(c):
     """Full rebuild only: verify legacy values before installing the triggers."""
     totals = dict.fromkeys(FIELDS, 0)
     for row in c.execute('SELECT payload FROM sale'):
-        sale = json.loads(row[0])['sale']
+        receipt = json.loads(row[0])
+        if receipt.get('voided_at') is not None:
+            continue  # An undone sale is not part of recorded sales.
+        sale = receipt['sale']
         amounts = [sale[k] for k in ('total', 'cash', 'credit')]
         if any(type(n) is not int or not 0 <= n <= 10**12 for n in amounts):
             raise ValueError('Invalid stored sale amounts.')
@@ -46,8 +53,11 @@ def sale_delta(alias, sign):
         f"{field}=hisaab_add_int({field},json_extract({alias}.payload,'{path}'),{sign})"
         for field, path in zip(FIELDS[1:4], paths)
     )
+    # Voided receipts (see Store.void_sale) do not count; marking a receipt voided is an
+    # UPDATE, which subtracts the old live receipt and adds nothing for the new one.
     return (f"SELECT CASE WHEN {invalid} THEN RAISE(ABORT,'Invalid stored sale amounts.') END;"
-            f"UPDATE {TABLE} SET {','.join(assignments)} WHERE singleton=1;")
+            f"UPDATE {TABLE} SET {','.join(assignments)} WHERE singleton=1 "
+            f"AND json_extract({alias}.payload,'$.voided_at') IS NULL;")
 
 
 def movement_delta(alias, sign):
@@ -73,13 +83,16 @@ def initialize(c):
             ('DELETE', delta('OLD', -1)),
             (f'UPDATE OF {update}', delta('OLD', -1) + delta('NEW', 1)),
         ]:
-            trigger = f'hisaab_totals_v1_{table}_{event.split()[0].lower()}'
+            trigger = f'{TRIGGER_PREFIX}{table}_{event.split()[0].lower()}'
             triggers[trigger] = f'CREATE TRIGGER {trigger} AFTER {event} ON {table} BEGIN {statements} END'
     existing = {row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
     if set(triggers) - existing or c.execute(f'SELECT 1 FROM {TABLE} WHERE singleton=1').fetchone() is None:
         values = history_totals(c)
         c.execute(f'INSERT OR REPLACE INTO {TABLE} VALUES(1,?,?,?,?,?)',
                   tuple(str(values[field]) for field in FIELDS))
+        for trigger in existing:
+            if trigger.startswith(LEGACY_TRIGGER_PREFIXES):
+                c.execute(f'DROP TRIGGER IF EXISTS {trigger}')
         for trigger, sql in triggers.items():
             c.execute(f'DROP TRIGGER IF EXISTS {trigger}')
             c.execute(sql)

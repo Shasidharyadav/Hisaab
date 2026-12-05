@@ -71,7 +71,7 @@ def test_transactional_totals_rebuild_and_rollback(tmp_path):
     store.movement('repayment', customer['id'], 100, str(uuid.uuid4()), True)
     expected = store.summary(include_low_stock=False)
     with closing(store.connect()) as c, c:
-        for row in c.execute("SELECT name FROM sqlite_master WHERE name LIKE 'hisaab_totals_v1_%'").fetchall():
+        for row in c.execute("SELECT name FROM sqlite_master WHERE name LIKE 'hisaab_totals_v%'").fetchall():
             c.execute(f'DROP TRIGGER {row[0]}')
         c.execute('DROP TABLE local_history_totals_v1')
     reopened = Store(path)

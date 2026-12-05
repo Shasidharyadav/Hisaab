@@ -16,6 +16,20 @@ MAX_SESSION_TOOL_CALLS = 32
 MAX_TOOL_RESULT_BYTES = 16_000
 # Bound waiting after Stop, separately from the overall socket lifetime.
 VOICE_TURN_TIMEOUT_SECONDS = 20.0
+LIVE_INSTRUCTION = POLICY + (
+    ' Call the business functions directly. For a clear actionable sale, received stock or customer repayment, call the matching preparation tool before speaking a result. '
+    'If a customer paid or repaid money, use prepare_repayment_by_name with the spoken customer name and rupee amount; do not merely acknowledge payment. '
+    'For a multi-item bill with a cash/credit split use prepare_sale_by_name once with all items, the spoken customer name and cash amount. '
+    'These high-level functions resolve names and validate the ledger themselves: do not search first if the supplied details are sufficient. '
+    'Pass English catalogue product names. '
+    'Preparing a draft is review only, not approval. If details are genuinely unclear or the tool reports a problem, ask a focused question instead of guessing. '
+    'Keep the original quantity, unit and amount when preparing a draft. '
+    'After any successful draft, say only a brief review instruction (one short sentence in the merchant language). Do not repeat all line items or totals unless asked. '
+    'Speak any issue that blocks approval and mention any credit-limit warning. Ask before guessing an ambiguous identity. '
+    'When a search finds no exact record, explain the result and ask for clarification, unless the owner is clearly naming a new customer '
+    '(then use add_customer_by_name) or asking to add a new product (then use add_product_by_name). '
+    'Do not repeat searches with slight variations or retry draft preparation silently.'
+)
 
 
 class VoiceTurnTimeout(TimeoutError):
@@ -168,6 +182,7 @@ class LiveWorkflows:
                             sale = draft['preview']
                             preview = {key: sale[key] for key in (
                                 'customer', 'total', 'cash', 'credit', 'new_balance', 'credit_limit', 'issues',
+                                'warnings',
                             )}
                             preview['items'] = [
                                 {key: line[key] for key in ('name', 'quantity', 'unit', 'amount')}
@@ -278,18 +293,7 @@ async def bridge(ws, store):
             'response_modalities': ['AUDIO'],
             'input_audio_transcription': {},
             'output_audio_transcription': {},
-            'system_instruction': POLICY + (
-                ' Call the business functions directly. For a clear actionable sale, received stock or customer repayment, call the matching preparation tool before speaking a result. '
-                'If a customer paid or repaid money, use prepare_repayment_by_name with the spoken customer name and rupee amount; do not merely acknowledge payment. '
-                'For a multi-item bill with a cash/credit split use prepare_sale_by_name once with all items, the spoken customer name and cash amount. '
-                'These high-level functions resolve names and validate the ledger themselves: do not search first if the supplied details are sufficient. '
-                'Preparing a draft is review only, not approval. If details are genuinely unclear or the tool reports a problem, ask a focused question instead of guessing. '
-                'Keep the original quantity, unit and amount when preparing a draft. '
-                'After any successful draft, say only a brief review instruction (one short sentence in the merchant language). Do not repeat all line items or totals unless asked. '
-                'Speak any issue that blocks approval. Ask before guessing an ambiguous identity. '
-                'When a search finds no exact record, explain the result and ask for clarification. '
-                'Do not repeat searches with slight variations or retry draft preparation silently.'
-            ),
+            'system_instruction': LIVE_INSTRUCTION,
             'tools': [types.Tool(function_declarations=live_declarations(ToolRegistry(store), model))],
         }
         if manual:

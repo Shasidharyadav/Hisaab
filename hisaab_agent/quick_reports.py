@@ -13,6 +13,19 @@ _QUICK_REPORTS = {
     'summarize the outstanding customer balances.': 'credit',
     'summarize my recorded sales and cash collections.': 'summary',
     'review my recorded sales.': 'summary',
+    # Common stock-status phrasings route to the stock report rather than the model.
+    'stock status': 'low_stock',
+    'stock report': 'low_stock',
+    'what is my stock': 'low_stock',
+    "what's my stock": 'low_stock',
+    'what is the stock status': 'low_stock',
+    'what is my stock status': 'low_stock',
+    'show stock': 'low_stock',
+    'show my stock': 'low_stock',
+    'show stock status': 'low_stock',
+    'check stock': 'low_stock',
+    'stock position': 'low_stock',
+    'how is my stock': 'low_stock',
 }
 
 
@@ -37,22 +50,39 @@ _LOCALIZED_REPORTS = {
     'low stock unna items chupinchu.': ('low_stock', 'te-latn'),
     'evari credit baaki undi?': ('credit', 'te-latn'),
     'sales and cash collections summary chupinchu.': ('summary', 'te-latn'),
+    'stock dikhao': ('low_stock', 'hi-latn'),
+    'mera stock dikhao': ('low_stock', 'hi-latn'),
+    'stock status dikhao': ('low_stock', 'hi-latn'),
+    'stock report dikhao': ('low_stock', 'hi-latn'),
+    'stock kitna hai': ('low_stock', 'hi-latn'),
+    'stock batao': ('low_stock', 'hi-latn'),
+    'stock chupinchu': ('low_stock', 'te-latn'),
+    'naa stock chupinchu': ('low_stock', 'te-latn'),
+    'stock status chupinchu': ('low_stock', 'te-latn'),
+    'stock report chupinchu': ('low_stock', 'te-latn'),
+    'stock entha undi': ('low_stock', 'te-latn'),
+    'stock status cheppu': ('low_stock', 'te-latn'),
 }
 
 
+_END_PUNCTUATION = '?.!।'
+
+
 def _normalize(text):
-    return ' '.join(text.casefold().split())
+    # Whole-phrase match only; a trailing sentence mark is optional.
+    return ' '.join(text.casefold().split()).rstrip(_END_PUNCTUATION).rstrip()
+
+
+_ROUTES = {_normalize(phrase): (kind, 'en') for phrase, kind in _QUICK_REPORTS.items()}
+_ROUTES.update({_normalize(phrase): route for phrase, route in _LOCALIZED_REPORTS.items()})
 
 
 def quick_report(text: str) -> str | None:
-    key = _normalize(text)
-    if key in _LOCALIZED_REPORTS:
-        return _LOCALIZED_REPORTS[key][0]
-    return _QUICK_REPORTS.get(key)
+    return _ROUTES.get(_normalize(text), (None, 'en'))[0]
 
 
 def quick_report_locale(text: str) -> str:
-    return _LOCALIZED_REPORTS.get(_normalize(text), (None, 'en'))[1]
+    return _ROUTES.get(_normalize(text), (None, 'en'))[1]
 
 
 _LABELS = {

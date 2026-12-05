@@ -1,6 +1,8 @@
 from app.observability import observed
 """Persistent, single-shop transaction engine. Money is integer paise; quantity is integer grams/ml/units."""
 import json, sqlite3, uuid, time, secrets, hmac, hashlib
+import datetime as dt
+from decimal import Decimal
 from contextlib import closing
 from threading import BoundedSemaphore
 from app import local_totals, local_sync
@@ -59,6 +61,8 @@ class Store:
             CREATE INDEX IF NOT EXISTS customer_folded_name ON customer(hisaab_casefold(name));
             CREATE INDEX IF NOT EXISTS sale_created ON sale(created DESC);
             CREATE INDEX IF NOT EXISTS movement_created ON movement(created DESC);
+            CREATE INDEX IF NOT EXISTS sale_customer_created ON sale(json_extract(payload,'$.sale.customer_id'), created DESC);
+            CREATE INDEX IF NOT EXISTS movement_entity_created ON movement(json_extract(payload,'$.entity_id'), created DESC);
             CREATE TRIGGER IF NOT EXISTS product_stock_revision AFTER UPDATE OF stock ON product WHEN NEW.stock != OLD.stock
             BEGIN
                 INSERT INTO entity_revision VALUES('products', NEW.id, 1)
@@ -92,13 +96,68 @@ class Store:
                 c.execute('INSERT INTO product VALUES(:id,:name,:unit,:price,:stock,:threshold,:basis)',p)
         except sqlite3.IntegrityError as e: raise Conflict('Product name already exists.') from e
         return p
-    def add_customer(self,n,limit):
+    def add_customer(self,n,limit=0):
         n=name(n); integer(limit)
         p={'id':str(uuid.uuid4()),'name':n,'balance':0,'credit_limit':limit}
         try:
             with closing(self.connect()) as c,c: c.execute('INSERT INTO customer VALUES(:id,:name,:balance,:credit_limit)',p)
         except sqlite3.IntegrityError as e: raise Conflict('Customer name already exists.') from e
         return p
+    def set_credit_limit(self,customer_id,limit):
+        cid=record_id(customer_id); integer(limit)
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            if c.execute('UPDATE customer SET credit_limit=? WHERE id=?',(limit,cid)).rowcount!=1:
+                raise Conflict('Unknown customer.')
+            row=c.execute('SELECT * FROM customer WHERE id=?',(cid,)).fetchone()
+        return customer_public(row)
+    def customer_ledger(self,customer_id,limit=100):
+        cid=record_id(customer_id); limit=min(integer(limit,1),100)
+        with closing(self.connect()) as c:
+            c.execute('BEGIN')
+            row=c.execute('SELECT * FROM customer WHERE id=?',(cid,)).fetchone()
+            if row is None: raise Conflict('Unknown customer.')
+            # Both reads use expression indexes (sale_customer_created, movement_entity_created).
+            sales=c.execute("SELECT payload,created FROM sale WHERE json_extract(payload,'$.sale.customer_id')=? "
+                            "ORDER BY created DESC LIMIT ?",(cid,limit)).fetchall()
+            moves=c.execute("SELECT payload,created FROM movement WHERE json_extract(payload,'$.entity_id')=? "
+                            "ORDER BY created DESC LIMIT ?",(cid,limit)).fetchall()
+        return {'customer':customer_public(row),
+                'entries':ledger_entries([(json.loads(x[0]),x[1]) for x in sales],
+                                         [(json.loads(x[0]),x[1]) for x in moves],limit)}
+    @observed('approval','void_sale')
+    def void_sale(self,sale_id,reason,request_id):
+        sale_id=record_id(sale_id); reason,request_id=void_inputs(reason,request_id)
+        record_key='void:'+request_id
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            previous=c.execute('SELECT payload FROM movement WHERE id=?',(record_key,)).fetchone()
+            if previous:
+                return void_replay(json.loads(previous[0]),sale_id)
+            row=c.execute('SELECT payload FROM sale WHERE id=?',(sale_id,)).fetchone()
+            if row is None: raise Conflict('Unknown sale.')
+            receipt=json.loads(row[0])
+            if receipt.get('voided_at'): raise Conflict('Sale already undone')
+            sale=receipt['sale']
+            products={}
+            for item in sale['items']:
+                found=c.execute('SELECT * FROM product WHERE id=?',(item['product_id'],)).fetchone()
+                if found is not None: products[found['id']]=dict(found)
+            customer=c.execute('SELECT * FROM customer WHERE id=?',(sale['customer_id'],)).fetchone() if sale.get('customer_id') else None
+            plan=void_plan(receipt,products,dict(customer) if customer else None)
+            for pid,stock in plan['stock'].items(): c.execute('UPDATE product SET stock=? WHERE id=?',(stock,pid))
+            if plan['new_balance'] is not None: c.execute('UPDATE customer SET balance=? WHERE id=?',(plan['new_balance'],sale['customer_id']))
+            created=time.time()
+            record=void_record(receipt,plan,reason,request_id,'local',iso_time(created),record_key)
+            # The sale facts stay unchanged. Marking the receipt voided removes it from the
+            # local history totals through the sale UPDATE trigger (see app/local_totals.py).
+            marked=json.dumps({**receipt,**void_marks(record)})
+            c.execute('UPDATE sale SET payload=? WHERE id=?',(marked,sale_id))
+            c.execute('UPDATE draft SET result=? WHERE id=? AND result IS NOT NULL',(marked,sale_id))
+            c.execute('INSERT INTO movement VALUES(?,?,?,?,?)',(record_key,'void',
+                      json.dumps({'kind':'void','sale_id':sale_id,'request_id':request_id},sort_keys=True),
+                      json.dumps(record),created))
+        return void_result(record)
     @observed('database','snapshot')
     def snapshot(self):
         # Read a coherent snapshot, then release the database before Python decoding.
@@ -355,7 +414,7 @@ def action_preview(read,kind,entity_id,amount):
     issues=[]
     if after<0:issues.append('Repayment exceeds outstanding balance.')
     if after>10**12:issues.append('Stock exceeds allowed limit.')
-    return {'kind':kind,'entity_id':entity_id,'name':row['name'],'unit':'paise' if kind=='repayment' else row['unit'],'amount':amount,'prior_value':before,'new_value':after,'issues':issues,'can_confirm':not issues}
+    return {'kind':kind,'entity_id':entity_id,'name':row['name'],'unit':'paise' if kind=='repayment' else row['unit'],'amount':amount,'prior_value':before,'new_value':after,'issues':issues,'warnings':[],'can_confirm':not issues}
 
 def sale_inputs(req):
     cid=record_id(req['customer_id']) if req.get('customer_id') else None
@@ -386,5 +445,109 @@ def price_sale(read, req, cid, quantities):
     if cash>total: raise Conflict('Cash allocation exceeds total.')
     credit=total-cash; balance=(customer['balance'] if customer else 0)+credit
     if credit and not customer: issues.append('Select a customer for credit.')
-    if customer and balance>customer['credit_limit']: issues.append('Credit limit exceeded')
-    return {'customer_id':cid,'customer':customer['name'] if customer else 'Walk-in','items':rows,'total':total,'cash':cash,'credit':credit,'prior_balance':customer['balance'] if customer else 0,'new_balance':balance,'credit_limit':customer['credit_limit'] if customer else 0,'issues':issues,'can_confirm':not issues}
+    # A credit limit is advisory: 0 means no limit, and exceeding a positive limit
+    # warns the owner without blocking approval.
+    warnings=[]
+    if customer and customer['credit_limit']>0 and balance>customer['credit_limit']:
+        warnings.append(f"Over credit limit by {rupees(balance-customer['credit_limit'])}")
+    return {'customer_id':cid,'customer':customer['name'] if customer else 'Walk-in','items':rows,'total':total,'cash':cash,'credit':credit,'prior_balance':customer['balance'] if customer else 0,'new_balance':balance,'credit_limit':customer['credit_limit'] if customer else 0,'issues':issues,'warnings':warnings,'can_confirm':not issues}
+
+
+def rupees(paise):
+    return f"₹{paise//100}.{paise%100:02d}"
+
+
+def customer_public(row):
+    return {key: row[key] for key in ('id', 'name', 'balance', 'credit_limit')}
+
+
+def iso_time(seconds):
+    return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat()
+
+
+def quantity_label(quantity, unit):
+    if unit == 'unit':
+        return f"{quantity} pc" if quantity == 1 else f"{quantity} pcs"
+    small, large = ('g', 'kg') if unit == 'g' else ('ml', 'L')
+    if quantity < 1000:
+        return f"{quantity} {small}"
+    return f"{(Decimal(quantity) / 1000).normalize():f} {large}"
+
+
+def sale_summary(items):
+    return ', '.join(f"{item['name']} {quantity_label(item['quantity'], item['unit'])}" for item in items)
+
+
+def ledger_entries(sales, movements, limit=100):
+    """Merge (receipt, epoch seconds) and (movement payload, epoch seconds) rows, newest first."""
+    rows = []
+    for receipt, created in sales:
+        sale = receipt['sale']
+        rows.append((created, {'kind': 'sale', 'sale_id': receipt['transaction_id'], 'total': sale['total'],
+                               'cash': sale['cash'], 'credit': sale['credit'],
+                               'summary': sale_summary(sale['items']), 'voided': bool(receipt.get('voided_at'))}))
+    for movement, created in movements:
+        if movement.get('kind') == 'repayment':
+            rows.append((created, {'kind': 'repayment', 'sale_id': None, 'total': movement['amount'], 'cash': 0,
+                                   'credit': movement['amount'], 'summary': 'Payment received', 'voided': False}))
+        elif movement.get('kind') == 'void':
+            rows.append((created, {'kind': 'void', 'sale_id': movement['sale_id'], 'total': movement['total'],
+                                   'cash': movement['cash'], 'credit': movement['credit_reversed'],
+                                   'summary': 'Undo: ' + movement['reason'], 'voided': False}))
+    rows.sort(key=lambda row: row[0], reverse=True)
+    return [{'at': iso_time(created), **entry} for created, entry in rows[:limit]]
+
+
+def void_inputs(reason, request_id):
+    if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 200:
+        raise Conflict('Give a reason of 1–200 characters.')
+    if not isinstance(request_id, str) or not 1 <= len(request_id) <= 64 or not request_id.strip():
+        raise Conflict('Invalid request ID.')
+    return reason.strip(), request_id
+
+
+def void_plan(receipt, products, customer):
+    """Shared undo policy: restore every sale line and reverse the sale's credit."""
+    sale = receipt['sale']
+    stock, restored = {}, []
+    for item in sale['items']:
+        product = products.get(item['product_id'])
+        if product is None:
+            raise Conflict('A product in this sale no longer exists.')
+        stock[product['id']] = integer(stock.get(product['id'], product['stock']) + item['quantity'])
+        restored.append({'product_id': item['product_id'], 'name': item['name'],
+                         'quantity': item['quantity'], 'unit': item['unit']})
+    credit = sale['credit'] if sale.get('customer_id') else 0
+    new_balance = None
+    if credit:
+        if customer is None:
+            raise Conflict('The customer for this sale no longer exists.')
+        if customer['balance'] < credit:
+            raise Conflict(f"{customer['name']} has already paid back part of this sale; "
+                           'undo would make the balance negative.')
+        new_balance = customer['balance'] - credit
+    return {'stock': stock, 'restored': restored, 'credit_reversed': credit, 'new_balance': new_balance}
+
+
+def void_record(receipt, plan, reason, request_id, actor, voided_at, key):
+    sale = receipt['sale']
+    return {'id': key, 'kind': 'void', 'sale_id': receipt['transaction_id'],
+            'entity_id': sale.get('customer_id'), 'customer': sale['customer'], 'amount': sale['total'],
+            'total': sale['total'], 'cash': sale['cash'], 'credit_reversed': plan['credit_reversed'],
+            'restored': plan['restored'], 'reason': reason, 'request_id': request_id,
+            'voided_by': actor, 'voided_at': voided_at, 'status': 'committed'}
+
+
+def void_marks(record):
+    return {'voided_at': record['voided_at'], 'void_reason': record['reason'], 'voided_by': record['voided_by']}
+
+
+def void_result(record):
+    return {'sale_id': record['sale_id'], 'voided': True, 'restored': record['restored'],
+            'credit_reversed': record['credit_reversed']}
+
+
+def void_replay(record, sale_id):
+    if record.get('sale_id') != sale_id:
+        raise Conflict('Request ID already used for another operation.')
+    return void_result(record)

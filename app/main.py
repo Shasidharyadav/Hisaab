@@ -81,7 +81,12 @@ class Product(Input):
     threshold:StrictInt
 class Customer(Input):
     name:str=Field(min_length=1,max_length=120)
+    credit_limit:StrictInt=0  # 0 means no credit limit.
+class CreditLimit(Input):
     credit_limit:StrictInt
+class VoidSale(Input):
+    reason:str=Field(min_length=1,max_length=200)
+    request_id:str=Field(min_length=1,max_length=64)
 class Item(Input):
     product_id:str=Field(min_length=1,max_length=64)
     quantity:StrictInt
@@ -334,6 +339,12 @@ def telemetry(store=Depends(store_for)): return store.telemetry()
 def product(req:Product,store=Depends(owner_store)): return call(store.add_product,req.name,req.unit,req.price,req.stock,req.threshold)
 @app.post('/api/customers')
 def customer(req:Customer,store=Depends(owner_store)): return call(store.add_customer,req.name,req.credit_limit)
+@app.post('/api/customers/{customer_id}/limit')
+def credit_limit(customer_id:str,req:CreditLimit,store=Depends(owner_store)): return call(store.set_credit_limit,customer_id,req.credit_limit)
+@app.get('/api/customers/{customer_id}/ledger')
+def customer_ledger(customer_id:str,store=Depends(store_for)): return call(store.customer_ledger,customer_id)
+@app.post('/api/sales/{sale_id}/void')
+def void_sale(sale_id:str,req:VoidSale,store=Depends(owner_store)): return call(store.void_sale,sale_id,req.reason,req.request_id)
 @app.post('/api/drafts')
 def draft(req:Draft,store=Depends(store_for)): return call(store.prepare,req.model_dump())
 @app.post('/api/drafts/{draft_id}/commit')

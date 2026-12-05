@@ -143,7 +143,7 @@ def test_live_uses_business_tool_and_releases_approval_only_at_turn_end(shop):
         draft_id = delivered[0][2]['draft_id']
         assert 'confirmation_token' not in delivered[0][2]
         preview = next(message['data'] for message in socket.messages if message['type'] == 'draft_preview')
-        assert preview['can_confirm'] is False
+        assert preview['can_confirm'] is False and preview['warnings'] == []
         assert 'confirmation_token' not in preview and 'draft_id' not in preview and 'customer_id' not in preview
         assert all('product_id' not in item for item in preview['items'])
         assert all(message['type'] != 'draft' for message in socket.messages)
