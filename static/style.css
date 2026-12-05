@@ -51,3 +51,57 @@ h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(34px,9.4vw,58px);
 .setup-actions{display:flex;gap:10px;flex-wrap:wrap}
 .setup-actions button{flex:1 1 140px}
 @media (min-width:760px){.setup-row{grid-template-columns:2fr 1fr 1fr 1fr 1fr 36px;align-items:end}.setup-row label:first-child{grid-column:auto;padding-right:0}.setup-remove{position:static}}
+/* Credit page, customer sheet, undo sale and header sign-out (static/credit.js) */
+.credit-stats{flex-wrap:wrap;row-gap:4px}
+.credit-stats #creditDueCount{flex-basis:100%;color:#fff;font-weight:700;font-size:13px}
+.credit-hint{margin:-4px 0 10px}
+.credit-row{min-height:64px}
+.credit-row .record-end{max-width:none}
+.credit-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.credit-row .credit-balance{font-size:17px;letter-spacing:-.02em}
+.credit-row.over .credit-balance,.detail-due strong.over{color:var(--danger)}
+.credit-row.settled .credit-balance{color:var(--muted);font-weight:600}
+.record-meter.over i{background:var(--danger)}
+.badge{display:inline-flex;align-items:center;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:760;letter-spacing:.2px;white-space:nowrap;line-height:1.5}
+.badge-over{background:#fbe3dc;color:var(--danger)}
+.badge-undone{background:#ece9e2;color:var(--muted)}
+.danger{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:12px 16px;font-weight:680;border-radius:13px;background:var(--danger);color:#fff}
+.danger svg{width:17px;height:17px}
+.detail-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.detail-card{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;background:var(--soft);border-radius:16px;padding:14px}
+.detail-card>span:first-child{font-size:10px;font-weight:720;letter-spacing:1.2px;color:var(--muted)}
+.detail-card strong{font-size:clamp(19px,6vw,26px);font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;max-width:100%}
+.detail-card .text-btn{padding:0;min-height:40px}
+.limit-form{display:grid;gap:8px;margin-top:10px;padding:14px;border:1px solid var(--line);border-radius:16px}
+.limit-form .action-row{margin-top:2px}
+.detail-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+.detail-actions button{min-height:54px;padding:10px;font-size:14px}
+.ledger-heading{font-size:17px;letter-spacing:-.02em}
+.ledger-entries{list-style:none;margin:0;padding:0}
+.ledger-entry{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:start;padding:13px 0;border-bottom:1px solid var(--line)}
+.ledger-entry:last-child{border-bottom:0}
+.ledger-icon{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;background:#f3e6d0;color:#865319;font-weight:800;font-size:16px}
+.ledger-entry.kind-repayment .ledger-icon{background:#e1efe4;color:#2c6a49}
+.ledger-entry.kind-void .ledger-icon,.ledger-entry.voided .ledger-icon{background:#ece9e2;color:var(--muted)}
+.ledger-main,.ledger-end{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ledger-end{align-items:flex-end;text-align:right}
+.ledger-label{font-size:14px;overflow-wrap:anywhere}
+.ledger-summary{font-size:13px;color:var(--ink);overflow-wrap:anywhere}
+.ledger-time,.ledger-credit{font-size:11px;color:var(--muted)}
+.ledger-amount{font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ledger-entry.voided .ledger-amount,.ledger-entry.voided .ledger-summary,.ledger-entry.voided .ledger-credit,.history-sale.voided .row-title,.history-sale.voided .row-value{text-decoration:line-through;color:var(--muted)}
+.ledger-loading{padding:16px 0}
+.undo-btn{color:var(--danger);min-height:40px;padding:2px 0;font-size:12px}
+.history-end{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex-shrink:0;max-width:48%}
+.history-end .row-value{max-width:100%}
+.undo-summary{display:grid;gap:6px;background:var(--soft);border-radius:14px;padding:14px;margin-bottom:14px}
+.undo-head{display:flex;justify-content:space-between;gap:10px;font-size:15px}
+.undo-head strong{overflow-wrap:anywhere}
+.undo-total{font-variant-numeric:tabular-nums;white-space:nowrap}
+.undo-credit{font-size:13px;color:var(--danger)}
+#undoSaleForm{display:grid;gap:10px}
+.header-signout{gap:6px;color:var(--danger)}
+.header-signout .signout-text{display:none}
+@media(min-width:700px){.header-signout{display:flex;width:auto;padding:0 12px;font-size:13px;font-weight:680}.header-signout .signout-text{display:inline}}
+@media(max-width:400px){.app-header.has-signout .brand strong{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}.app-header.has-signout .header-actions{gap:6px}}
+@media(max-width:360px){.detail-actions{grid-template-columns:1fr}.history-end{max-width:52%}}
