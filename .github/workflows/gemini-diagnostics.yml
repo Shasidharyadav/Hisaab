@@ -1,10 +1,6 @@
 name: Gemini latency phase diagnostics
 on:
-  push:
-    branches: ['feat/gemini-provider-auth']
-    paths:
-      - '.github/workflows/gemini-diagnostics.yml'
-      - 'scripts/gemini_diagnostics.py'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

@@ -1,10 +1,6 @@
 name: Randomized merchant workflow benchmark
 on:
-  push:
-    branches: ['feat/gemini-provider-auth']
-    paths:
-      - '.github/workflows/merchant-benchmark.yml'
-      - 'scripts/merchant_benchmark.py'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

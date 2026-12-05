@@ -105,3 +105,8 @@ In a separate shell set FIRESTORE_EMULATOR_HOST=127.0.0.1:8081 (PowerShell: $env
 | Mobile PWA stale assets | Check service worker update, reload; do not clear local queued audio without consent |
 
 Use the deployment guide for authenticated production, not local-mode instructions.
+
+
+## Opt-in real Gemini tests
+
+The GitHub Actions workflows **Gemini Developer API smoke**, **Gemini latency phase diagnostics**, and **Randomized merchant workflow benchmark** are manual-only. Use Actions → select workflow → Run workflow on a trusted reviewed ref (normally the default branch once merged there). GitHub requires the workflow file on the default branch for manual dispatch. These workflows consume the encrypted repository secret `GEMINI_TEST_API_KEY`, use synthetic disposable data, have read-only repository permissions and share a serial concurrency group. Do not dispatch on unreviewed branches; use a dedicated, quota-limited test project/key, not production credentials. Regular PR CI remains credential-free. The merchant benchmark reports the original difficult-speech challenge separately as non-blocking; review its logs even when the overall workflow is green. Real Vertex AI testing still requires authorized project, ADC, model entitlement and region verification; no cloud provisioning occurs here.

@@ -1,10 +1,6 @@
-name: One-off Gemini Developer API smoke
+name: Gemini Developer API smoke
 on:
-  push:
-    branches: ['feat/gemini-provider-auth']
-    paths:
-      - '.github/workflows/gemini-smoke.yml'
-      - 'scripts/gemini_smoke.py'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
