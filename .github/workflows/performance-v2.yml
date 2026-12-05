@@ -1,8 +1,8 @@
 name: Performance engineering V2
 on:
-  push:
-    branches: ['feature/performance-engineering-v2']
-    paths-ignore: ['docs/**']
+  pull_request:
+    branches: [develop, main]
+    paths: ['app/core.py', 'app/local_totals.py', 'app/main.py', 'scripts/performance_v2.py', 'scripts/check_performance_regression.py', '.github/workflows/performance-v2.yml']
 permissions:
   contents: read
 env:
@@ -33,9 +33,10 @@ jobs:
       - name: Compare both revisions with one harness and alternating order
         env:
           WORKLOAD: ${{ matrix.workload }}
+          BASELINE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          git worktree add --detach "$RUNNER_TEMP/base" babc9f472aa7c07c4fc46de6070095820d514b3e
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASELINE_SHA"
           mkdir -p "$GITHUB_WORKSPACE/performance-v2"
           for trial in 1 2; do
             order='baseline candidate'
@@ -47,6 +48,8 @@ jobs:
               PYTHONPATH="$source" python "$GITHUB_WORKSPACE/scripts/performance_v2.py" --workload "$WORKLOAD" --output "$GITHUB_WORKSPACE/performance-v2/$label-$WORKLOAD-$trial.json"
             done
           done
+      - name: Check matched performance budget
+        run: python scripts/check_performance_regression.py --input performance-v2 --workload ${{ matrix.workload }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
