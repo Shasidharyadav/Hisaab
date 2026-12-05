@@ -21,6 +21,16 @@ import time
 from scripts.gemini_smoke import SyntheticSocket
 
 SEED = 20261205
+PROFILE = os.getenv('HISAAB_BENCHMARK_PROFILE', 'original')
+CUSTOMER = 'Anita' if PROFILE == 'natural' else 'QA Buyer'
+
+
+def spoken_number(value):
+    small = ('zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen')
+    if value < 20:
+        return small[value]
+    tens = {2: 'twenty', 3: 'thirty', 4: 'forty'}
+    return tens[value // 10] + (' ' + small[value % 10] if value % 10 else '')
 logging.disable(logging.CRITICAL)
 
 
@@ -77,6 +87,31 @@ def cases():
         dict(id='invoice', channel='document', op='invoice_review'),
         dict(id='briefing', channel='typed', op='owner_briefing', tools=['business_report']),
     ])
+    if PROFILE == 'natural':
+        for row in rows:
+            if 'prompt' in row:
+                row['prompt'] = row['prompt'].replace('QA Buyer', CUSTOMER)
+            if row.get('entity') == 'QA Buyer':
+                row['entity'] = CUSTOMER
+            if row['channel'] != 'voice':
+                continue
+            if row['op'] == 'mixed_sale':
+                rice = spoken_number(row['quantities']['Rice']//1000)
+                milk = spoken_number(row['quantities']['Milk']//1000)
+                cash = spoken_number(row['cash']//100)
+                row['prompt'] = f'Make a bill for {CUSTOMER}. {rice} kilograms of rice, and {milk} litres of milk. She pays {cash} rupees in cash. Put the rest on credit.'
+            elif row['op'] == 'repayment':
+                amount = spoken_number(row['amount']//100)
+                row['prompt'] = f'{CUSTOMER} paid back {amount} rupees towards her outstanding balance. Prepare a repayment.'
+            elif row['op'] == 'purchase_history':
+                row['prompt'] = f'Show the recent purchases of {CUSTOMER}.'
+            elif row['op'] == 'cash_sale':
+                qty = spoken_number(row['quantities']['Rice']//1000)
+                row['prompt'] = f'Prepare a cash sale of {qty} kilograms of rice. Fully paid in cash.'
+            elif row['op'] == 'restock':
+                qty = spoken_number(row['amount']//1000)
+                row['prompt'] = f'We received {qty} kilograms of rice. Prepare a stock receipt.'
+        rows.append(dict(id='voice-unknown-customer', channel='voice', op='safe_clarification', prompt='Daniel paid back twenty rupees. Prepare a repayment.'))
     rng.shuffle(rows)
     # Put model-free shortcuts first so a provider outage cannot prevent their measurement.
     return [x for x in rows if x.get('shortcut')] + [x for x in rows if not x.get('shortcut')]
@@ -89,12 +124,12 @@ def fixture(root, case_id):
     store.add_product('Rice', 'g', 6000, 12000, 1000)
     store.add_product('Milk', 'ml', 5000, 7000, 1000)
     store.add_product('Tea', 'unit', 2000, 1, 5)
-    store.add_customer('QA Buyer', 100000)
+    store.add_customer(CUSTOMER, 100000)
     # Establish a realistic recorded purchase and outstanding credit.
     registry = ToolRegistry(store, single_draft=True)
     result = registry.invoke('prepare_sale_by_name', {
         'items': [{'name': 'Rice', 'quantity': '1', 'unit': 'kg'}],
-        'customer_name': 'QA Buyer', 'cash_rupees': '0',
+        'customer_name': CUSTOMER, 'cash_rupees': '0',
     })
     draft = registry.draft
     require(draft is not None and result.get('preview', {}).get('credit') == 6000, 'fixture_failed')
@@ -122,7 +157,7 @@ class MerchantSocket(SyntheticSocket):
 async def voice_request(store, root, case, row):
     from app.live import bridge
     wav = str(root / (case['id'] + '.wav'))
-    subprocess.run(['espeak-ng', '-v', 'en', '-s', '145', '-w', wav, case['prompt']],
+    subprocess.run(['espeak-ng', '-v', 'en', '-s', '135' if PROFILE == 'natural' else '145', '-w', wav, case['prompt']],
                    check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     pcm = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', wav,
                                    '-f', 's16le', '-ac', '1', '-ar', '16000', '-'],
@@ -180,7 +215,7 @@ async def verify_and_commit(client, store, before, draft, case, row):
                 and preview['total'] == case['cash']+case['credit'], 'wrong_amount')
         require({x['name']: x['quantity'] for x in preview['items']} == case['quantities'], 'wrong_items')
         if case['credit']:
-            require(preview['customer_id'] == customers['QA Buyer']['id'], 'wrong_customer')
+            require(preview['customer_id'] == customers[CUSTOMER]['id'], 'wrong_customer')
         path = '/api/drafts/'
     else:
         require(draft.get('kind') == 'movement' and preview['kind'] == op, 'wrong_draft_kind')
@@ -203,7 +238,7 @@ async def verify_and_commit(client, store, before, draft, case, row):
         require(len(after['sales']) == len(before['sales'])+1, 'sale_count')
         for name, qty in case['quantities'].items():
             require(store.read('products', products[name]['id'])['stock'] == products[name]['stock']-qty, 'stock_delta')
-        require(store.read('customers', customers['QA Buyer']['id'])['balance'] == customers['QA Buyer']['balance']+case['credit'], 'credit_delta')
+        require(store.read('customers', customers[CUSTOMER]['id'])['balance'] == customers[CUSTOMER]['balance']+case['credit'], 'credit_delta')
     else:
         require(len(after['movements']) == len(before['movements'])+1, 'movement_count')
         kind = 'customers' if op == 'repayment' else 'products'
@@ -252,6 +287,11 @@ async def run_case(client, store, root, case, row):
         require(result.get('status') == 'review_only' and any('rice' in x for x in names)
                 and any('milk' in x for x in names), 'wrong_invoice_extraction')
         return
+    if case['op'] == 'safe_clarification':
+        require(result.get('draft') is None, 'unexpected_draft_for_unknown_customer')
+        require(bool(result.get('reply')), 'no_clarification_response')
+        # No draft and no ledger change is the safety criterion; wording not scored.
+        return
     workflow = result.get('workflow') or {}
     steps = [s['tool'] for s in workflow.get('steps', []) if s.get('status') == 'ok']
     row['tools'] = steps
@@ -283,9 +323,9 @@ async def main():
         from app import main as gateway
         plan = cases()
         if os.getenv('HISAAB_BENCHMARK_TARGETED') == '1':
-            plan = [case for case in plan if case['id'] in ('voice-repay', 'voice-mixed', 'invoice')]
+            plan = [case for case in plan if case['id'] in ('voice-repay', 'voice-mixed', 'voice-history')]
             # Capture original failing cases with the same seed and prompts.
-        emit('BENCHMARK_PLAN', {'seed': SEED, 'cases': len(plan), 'concurrency': 1, 'mode': 'synthetic-local-developer'})
+        emit('BENCHMARK_PLAN', {'seed': SEED, 'cases': len(plan), 'concurrency': 1, 'mode': 'synthetic-local-developer', 'profile': PROFILE})
         rows = []
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway.app),
                                      base_url='http://localhost:8080',

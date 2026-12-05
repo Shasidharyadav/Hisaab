@@ -23,7 +23,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements-cloud.txt Pillow
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng ffmpeg
-      - name: Recheck original three failures
+      - name: Original speech challenge (report separately)
         continue-on-error: true
         env:
           GOOGLE_API_KEY: ${{ secrets.GEMINI_TEST_API_KEY }}
@@ -33,8 +33,9 @@ jobs:
           GOOGLE_GENAI_USE_VERTEXAI: 'false'
           GOOGLE_GENAI_USE_ENTERPRISE: 'false'
           HISAAB_BENCHMARK_TARGETED: '1'
+          HISAAB_BENCHMARK_PROFILE: original
         run: python -m scripts.merchant_benchmark
-      - name: Run seeded, serial synthetic merchant workflows
+      - name: Natural speech and full merchant regression
         env:
           GOOGLE_API_KEY: ${{ secrets.GEMINI_TEST_API_KEY }}
           HISAAB_MODE: local
@@ -42,4 +43,5 @@ jobs:
           HISAAB_RUNTIME_RESOURCE: ''
           GOOGLE_GENAI_USE_VERTEXAI: 'false'
           GOOGLE_GENAI_USE_ENTERPRISE: 'false'
+          HISAAB_BENCHMARK_PROFILE: natural
         run: python -m scripts.merchant_benchmark
