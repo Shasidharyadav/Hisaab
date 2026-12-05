@@ -6,7 +6,7 @@ store selected by the authenticated gateway. Model-visible results omit secrets.
 from collections import Counter, defaultdict
 from decimal import Decimal
 import asyncio, re, threading, time, uuid
-from app.core import Conflict, Store, integer
+from app.core import Conflict, Store, integer, quantity_label
 from app.observability import emit,span
 
 DOMAINS={
@@ -261,6 +261,13 @@ class ToolRegistry:
         def get_low_stock()->dict:
             """List actual products at or below the reorder threshold, maximum 50."""
             p=self.store.low_stock();return {'products':p[:50],'count':len(p)}
+        def get_stock_summary()->dict:
+            """List every product's current stock in human units (kg, L, pcs), low items first, maximum 100."""
+            rows=[{'id':p['id'],'name':p['name'],'unit':p['unit'],'stock':p['stock'],'threshold':p['threshold'],
+                   'quantity':quantity_label(p['stock'],p['unit']),'low':p['stock']<=p['threshold']}
+                  for p in self._catalogue('products')]
+            rows.sort(key=lambda p:(not p['low'],p['name'].casefold()))
+            return {'products':rows[:100],'count':len(rows),'low_count':sum(p['low'] for p in rows)}
         def get_reorder_suggestions()->dict:
             """Derive review-only reorder quantities from current stock and configured threshold."""
             rows=get_low_stock()['products']
@@ -380,9 +387,9 @@ class ToolRegistry:
                         result['note'] = f'Product created; the opening stock receipt was not prepared: {exc}'[:300]
             return result
         def business_report(kind: str) -> dict:
-            """Report one view: summary, low_stock, recent_sales, credit, cash, top_products, movements, reorder_history, or alerts."""
+            """Report one view: summary, stock_summary, low_stock, recent_sales, credit, cash, top_products, movements, reorder_history, or alerts."""
             reports = {
-                'summary': get_summary, 'low_stock': get_low_stock, 'recent_sales': get_recent_sales,
+                'summary': get_summary, 'stock_summary': get_stock_summary, 'low_stock': get_low_stock, 'recent_sales': get_recent_sales,
                 'credit': get_credit_exposure, 'cash': get_cash_position, 'top_products': get_top_products,
                 'movements': get_recent_movements, 'reorder_history': get_reorder_history, 'alerts': get_business_alerts,
             }
@@ -392,7 +399,7 @@ class ToolRegistry:
         return {fn.__name__:(domain,fn) for domain,fn in [
             ('inventory',search_products),('customer',search_customers),('inventory',get_product),('customer',get_customer),
             ('inventory',check_stock),('credit',check_credit),('sales',prepare_sale),('credit',prepare_repayment),('inventory',prepare_restock),
-            ('inventory',get_low_stock),('procurement',get_reorder_suggestions),('procurement',get_reorder_history),
+            ('inventory',get_low_stock),('inventory',get_stock_summary),('procurement',get_reorder_suggestions),('procurement',get_reorder_history),
             ('finance',get_summary),('sales',get_recent_sales),('customer',get_customer_history),('customer',get_usual_items),
             ('credit',get_credit_exposure),('finance',get_cash_position),('insights',get_top_products),('finance',get_recent_movements),
             ('document',review_invoice_lines),('proactive',get_business_alerts),('customer',get_context),
