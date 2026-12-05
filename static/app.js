@@ -168,6 +168,22 @@ async function ensureAudio(){
 function stopPlayback(){ttsEpoch++;try{ttsNode?.stop()}catch{};ttsNode=null;for(const node of playing){try{node.stop()}catch{}}playing=[];playAt=0;$('waveform').classList.remove('speaking');$('mutePlayback').hidden=true} $('mutePlayback').onclick=()=>stopPlayback();
 function playPCM(buf){if(!ctx)return;const raw=new Int16Array(buf);const audio=ctx.createBuffer(1,raw.length,24000),out=audio.getChannelData(0);for(let i=0;i<raw.length;i++)out[i]=raw[i]/32768;const node=ctx.createBufferSource();node.buffer=audio;node.connect(ctx.destination);playAt=Math.max(ctx.currentTime,playAt);node.start(playAt);playAt+=audio.duration;playing.push(node);$('waveform').classList.add('speaking');$('mutePlayback').hidden=false;node.onended=()=>{playing=playing.filter(x=>x!==node);if(!playing.length){$('waveform').classList.remove('speaking');$('mutePlayback').hidden=true}}}
 let voicePreview = null;
+function resetVoiceRequest(message){
+    clearVoicePreview();stopPlayback();replaying=null;
+    $('orb').classList.remove('processing');
+    $('cancelVoice').hidden=true;
+    $('mic').disabled=recording||startingRecording;
+    $('voiceHeading').textContent=tr('Tap to speak');
+    $('liveLabel').textContent=tr('READY');
+    $('voiceStatus').textContent=message;
+    $('liveProgress').textContent='';
+}
+$('cancelVoice').onclick=()=>{
+    if(draft||committing||recording)return;
+    const socket=ws;ws=null;
+    try{socket?.close()}catch{}
+    resetVoiceRequest('Request cancelled. Start again when ready.');
+};
 function clearVoicePreview(turn){
     if(turn!==undefined&&voicePreview?.turn_index!==turn)return;
     voicePreview=null;
@@ -213,7 +229,10 @@ async function connect(){
                     $('liveLabel').textContent='CONNECTED';
                 }else if(m.type==='error'){
                     clearTimeout(timeout);reject(Error(m.text));note(m.text,true);replaying=null;
-                    clearVoicePreview();
+                    if(m.code==='turn_timeout'){
+                        ws=null;try{sock.close()}catch{}
+                        resetVoiceRequest(m.text);
+                    }else clearVoicePreview();
                 }else if(m.type==='draft_preview'){
                     if(draft||committing)return;
                     renderVoicePreview(m);
@@ -222,6 +241,7 @@ async function connect(){
                     clearVoicePreview(m.turn_index);
                 }else if(m.type==='draft'){
                     clearVoicePreview();
+                    $('cancelVoice').hidden=true;
                     await acceptDraft(m.data);
                     reportVoiceRender(sock,m.turn_index,'draft',()=>draft===m.data&&$('sheet-review').open);
                 }else if(m.type==='workflow'){
@@ -233,6 +253,7 @@ async function connect(){
                 }else if(m.type==='interrupted'){
                     clearVoicePreview();stopPlayback();
                 }else if(m.type==='turn_complete'){
+                    $('cancelVoice').hidden=true;
                     $('orb').classList.remove('processing');
                     $('voiceHeading').textContent=tr('Tap to speak');
                     $('mic').disabled=false;
@@ -251,6 +272,8 @@ async function connect(){
                 clearTimeout(timeout);sock.ready=false;reject(Error('Live connection closed'));
                 if(sock!==ws||epoch!==sessionEpoch)return;
                 clearVoicePreview();
+                $('cancelVoice').hidden=true;
+                stopPlayback();
                 replaying=null;
                 $('orb').classList.remove('processing');
                 if(!recording)$('mic').disabled=false;
@@ -382,6 +405,7 @@ async function stopRecording(){
             ws.send(JSON.stringify({type:'end_audio'}));
             $('voiceHeading').textContent='Working on it';
             $('liveLabel').textContent='PROCESSING';
+            $('cancelVoice').hidden=false;
             $('orb').classList.add('processing');
             $('liveProgress').textContent='Interpreting your request';
             $('voiceStatus').textContent='Checking your business records.';
@@ -413,7 +437,7 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installProm
 $('install').onclick=async()=>{closeSheet('settings');if(installPrompt){await installPrompt.prompt();installPrompt=null}else $('installDialog').showModal()};$('closeInstall').onclick=()=>$('installDialog').close();
 function net(){const p=$('cloud'),label=$('connectionLabel');for(const el of [p,label]){el.classList.toggle('offline',!navigator.onLine);el.classList.toggle('online',navigator.onLine&&cloud)}const status=!navigator.onLine?'Offline':cloud?'Assistant available':'Local workspace';$('cloudText').textContent=tr(status);label.lastElementChild.textContent=tr(status)}
 window.addEventListener('online',()=>{net();refresh().catch(()=>{})});window.addEventListener('offline',net);
-function lock(){sessionEpoch++;clearVoicePreview();stopping=false;startingRecording=false;replaying=null;speechEpoch++;speechFallback=false;ttsEpoch++;try{ttsNode?.stop()}catch{};sessionKey=null;$('engineeringDiagnostics').textContent='Load measured, shop-scoped statistics.';$('diagnosticsScope').textContent='';const oldSocket=ws;ws=null;try{oldSocket?.close()}catch{};if(recording){releaseRecording();chunks=[];$('timer').hidden=true;$('orb').classList.remove('recording','processing');$('waveform').classList.remove('recording');$('stop').disabled=true;$('mic').disabled=false}$('mic').disabled=false;$('orb').classList.remove('processing');for(const d of document.querySelectorAll('dialog[open]'))d.close();stopPlayback();$('receiptBody').replaceChildren();receiptReference='';$('currentWorkflow').replaceChildren();$('liveProgress').textContent='';workflows=[];alerts=null;$('documentResult').textContent='';$('briefingResult').textContent='';renderIntelligence();state={products:[],customers:[],sales:[],events:[],movements:[]};summary=null;telemetry=[];loaded=false;showDraft(null);render();$('transcript').replaceChildren();$('reply').textContent='';$('instruction').value='';$('queue').replaceChildren();$('queueCount').textContent='0 '+tr('Saved recordings');$('main').hidden=true;document.querySelector('.bottom-nav').hidden=true;$('authGate').hidden=false;$('logout').hidden=true}
+function lock(){sessionEpoch++;clearVoicePreview();$('cancelVoice').hidden=true;stopping=false;startingRecording=false;replaying=null;speechEpoch++;speechFallback=false;ttsEpoch++;try{ttsNode?.stop()}catch{};sessionKey=null;$('engineeringDiagnostics').textContent='Load measured, shop-scoped statistics.';$('diagnosticsScope').textContent='';const oldSocket=ws;ws=null;try{oldSocket?.close()}catch{};if(recording){releaseRecording();chunks=[];$('timer').hidden=true;$('orb').classList.remove('recording','processing');$('waveform').classList.remove('recording');$('stop').disabled=true;$('mic').disabled=false}$('mic').disabled=false;$('orb').classList.remove('processing');for(const d of document.querySelectorAll('dialog[open]'))d.close();stopPlayback();$('receiptBody').replaceChildren();receiptReference='';$('currentWorkflow').replaceChildren();$('liveProgress').textContent='';workflows=[];alerts=null;$('documentResult').textContent='';$('briefingResult').textContent='';renderIntelligence();state={products:[],customers:[],sales:[],events:[],movements:[]};summary=null;telemetry=[];loaded=false;showDraft(null);render();$('transcript').replaceChildren();$('reply').textContent='';$('instruction').value='';$('queue').replaceChildren();$('queueCount').textContent='0 '+tr('Saved recordings');$('main').hidden=true;document.querySelector('.bottom-nav').hidden=true;$('authGate').hidden=false;$('logout').hidden=true}
 async function enter(){const s=await api('session');sessionEpoch++;sessionKey=s.shop_id+'-'+s.uid;$('authGate').hidden=true;$('main').hidden=false;document.querySelector('.bottom-nav').hidden=false;$('logout').hidden=!authRequired;await refresh();await renderQueue().catch(()=>{})}
 $('loginForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const b=e.target.querySelector('button');b.disabled=true;$('authError').textContent='';try{await api('login',{email:f.get('email'),password:f.get('password')});e.target.reset();await enter()}catch(err){$('authError').textContent=err.message}finally{b.disabled=false}};
 $('logout').onclick=async()=>{if(recording||startingRecording||committing||$('command').dataset.busy){note('Finish the current operation before signing out.',true);return}try{await api('logout',{});location.reload()}catch(err){note(err.message,true)}};

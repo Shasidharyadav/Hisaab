@@ -19,7 +19,7 @@ jobs:
       IMAGE: hisaab-comparison:${{ matrix.base }}-${{ matrix.variant }}
       SCANNER: ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build with the same application recipe and record timing
@@ -79,7 +79,7 @@ jobs:
             > "$RUNNER_TEMP/comparison/audit.json" 2> "$RUNNER_TEMP/comparison/audit.log" || status=$?
           printf 'scanner_exit=%d\n' "$status" | tee "$RUNNER_TEMP/comparison/scan.txt"
           exit "$status"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: base-comparison-${{ matrix.base }}-${{ matrix.variant }}

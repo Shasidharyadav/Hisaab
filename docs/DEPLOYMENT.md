@@ -40,3 +40,13 @@ selected model IDs, region and response timings during staging. For rollback,
 keep the working supported model values when reverting application code.
 [Google lifecycle table](https://cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions) ·
 [Live API migration guide](https://cloud.google.com/gemini-enterprise-agent-platform/models/live-api/migrate-from-gemini-2-5-to-gemini-3-8-live)
+
+## Pre-deployment Vertex model smoke
+
+Run from the repository root in a Python 3.12 environment with `requirements-cloud.txt`, `espeak-ng` and `ffmpeg` installed. Use only an explicitly authorized staging project with Vertex API enabled, model entitlement, budget/quota controls and ADC (e.g. `gcloud auth application-default login` locally). Set `HISAAB_MODE=local`, `HISAAB_SMOKE_PROVIDER=vertex`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, `GEMINI_PLANNER_MODEL` and `GEMINI_LIVE_MODEL` to the verified project/region/model values. Unset API-key variables, `K_SERVICE` and `HISAAB_RUNTIME_RESOURCE`. Then explicitly run:
+
+```sh
+python -m scripts.gemini_smoke
+```
+
+The opt-in check uses temporary SQLite shops only, attempts a text request, ADK draft, spoken stock lookup and spoken sale draft once each, stops at the first failing stage, and verifies no preapproval business mutation. SDK internals may retry within the bounded stage. No production DB, Firebase or managed runtime is used. No automatic cloud provisioning or deployment. This is a paid-provider smoke, not a representative benchmark or proof of deployed authentication/Firestore/device behavior. Run the full cloud release gate afterward. No Vertex run has yet been verified.
