@@ -54,7 +54,26 @@ Feature commit `8caf35e99498282b97858d72a33039dce30e7a38`; [actual run](https://
 
 The synthetic mixed-payment draft matched ₹120 total, ₹100 cash and ₹20 credit; no preapproval financial mutation was observed. The previous stock-query trial timed out at 70.045 s. These are individual observations, not a general percentage improvement or P95 claim. This validates the candidate on these two inputs, not all voice workflows.
 
-A seeded 19-case merchant benchmark was triggered in [this run](https://github.com/Shasidharyadav/Hisaab/actions/runs/47517213785). It exercises varied synthetic typed and spoken requests, approval/replay checks on disposable local SQLite, model-free shortcuts, invoice review and owner briefing. Results pending; no pass claim.
+A seeded 19-case merchant benchmark was triggered in [this run](https://github.com/Shasidharyadav/Hisaab/actions/runs/47517213785). It exercises varied synthetic typed and spoken requests, approval/replay checks on disposable local SQLite, model-free shortcuts, invoice review and owner briefing. Results: **16/19 passed (84.2%)**, typed 12/12, spoken 4/6, document 0/1. Six simulated explicit approvals verified ledger changes and replay idempotency; local in-process approval commit took 1.97–2.49 ms. No unauthorized business mutation was observed in the tested cases. This does not establish device, deployed network, Firestore, production or load performance.
+
+| Operation | Typed gateway latency | Spoken first audio after input end |
+|---|---:|---:|
+| Cash sale | 6.205 s | 1.971 s |
+| Mixed-payment sale | 2.724 s | Failed required tool selection |
+| Repayment | 2.834 s | Failed required tool selection |
+| Restock | 2.112 s | 1.248 s |
+| Stock lookup | 2.052 s | 1.750 s |
+| Customer credit | 3.418 s | — |
+| Purchase history | — | 1.075 s |
+| Reorder suggestions | 2.814 s | — |
+| Cash report | 3.231 s | — |
+| Owner briefing | 2.601 s | — |
+| Three deterministic shortcuts | 2.85–32.13 ms | — |
+| Invoice review | HTTP 502 | — |
+
+Successful cash-sale voice display preview 1.307 s, approval-ready draft 6.970 s; successful restock approval-ready draft 5.773 s. Single seeded case per operation/channel, no representative percentiles. Voice workflow records report zero downstream ADK model calls, not zero Gemini Live inference.
+
+Candidate fixes in PR #24 refine explicit repayment and mixed-sale tool selection, shorten draft review narration, and use Developer API JSON Schema for strict invoice output while preserving local validation. The [targeted and full regression run](https://github.com/Shasidharyadav/Hisaab/actions/runs/47517825196) is pending. The invoice failure's exact exception was not captured in the baseline; schema incompatibility is a hypothesis, not a confirmed cause.
 
 ## Pending real measurements
 
