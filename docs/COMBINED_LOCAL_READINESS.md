@@ -10,3 +10,5 @@ Supersedes PRs #43–#46 as one integration candidate. Previous changes and thei
 - Feature pushes no longer duplicate full CI on open PRs; PR checks, main/develop push checks and manual CI remain. Pip caching extended to emulator setup. Native build checks remain. No cloud credentials, deployments or paid calls.
 
 Remaining after this candidate: end-to-end server-backed catalogue loading and device accessibility acceptance; actual model/voice, Firestore, Firebase and Cloud Run measurement; enable experimental record deltas only after measured write-gate evidence. No production certification.
+
+Additional gates: baseline-relative OpenAPI operation/parameter/media/schema checks; deterministic bounded-admission rejection/recovery test; web page-control focus and live-region announcement, reduced-motion CSS; Flutter live-region page count. Offline declaration-size inventory uses SDK serialization without calling providers. No WCAG certification or provider token-cost measurement. Full server-backed catalogue loading and physical device testing remain separate acceptance work.

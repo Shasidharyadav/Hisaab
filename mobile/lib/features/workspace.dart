@@ -230,7 +230,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  Widget search(String hint)=>TextField(controller:query,decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:tr(hint)),onChanged:(_)=>setState((){stockPage=creditPage=0;}));
  List<Json> get filteredStock=>products.where((p)=>p['name'].toString().toLowerCase().contains(query.text.toLowerCase())&&(!lowOnly||(p['stock'] as num)<=(p['threshold'] as num))).toList();
  List<Json> get filteredCredit=>customers.where((c)=>c['name'].toString().toLowerCase().contains(query.text.toLowerCase())&&(!dueOnly||(c['balance'] as num)>0)).toList();
- Widget pageControls(int index,int count,ValueChanged<int> goPage)=>Row(children:[if(index>0)TextButton(onPressed:()=>goPage(index-1),child:LText('Previous')),const Spacer(),if((index+1)*100<count)TextButton(onPressed:()=>goPage(index+1),child:LText('Show more'))]);
+ Widget pageControls(int index,int count,ValueChanged<int> goPage)=>Row(children:[if(index>0)TextButton(onPressed:()=>goPage(index-1),child:LText('Previous')),const Spacer(),Semantics(liveRegion:true,child:Text('${index*100+1}–${(index+1)*100<count?(index+1)*100:count} / $count')),const Spacer(),if((index+1)*100<count)TextButton(onPressed:()=>goPage(index+1),child:LText('Show more'))]);
  Widget stock()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   title('INVENTORY','Stockroom.','Know what is on your shelves.'),
   Container(decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(17)),child:Row(children:[metric('Products','${products.length}'),metric('Low stock','${products.where((p)=>(p['stock'] as num)<=(p['threshold'] as num)).length}')])),const SizedBox(height:14),

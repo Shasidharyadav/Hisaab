@@ -420,6 +420,8 @@ def test_incremental_refresh_and_render_more(server):
         page.get_by_role('button',name='Show more (5)').click()
         expect(page.locator('#products')).to_contain_text('Page item 104')
         expect(page.locator('#products .record-row')).to_have_count(5)
+        expect(page.locator('#products .record-row').first).to_be_focused()
+        expect(page.locator('#products [aria-live=polite]')).to_have_text('101–105 / 105')
         expect(page.locator('#products')).not_to_contain_text('Page item 099')
         page.get_by_role('button',name='Previous').click()
         expect(page.locator('#products .record-row')).to_have_count(100)

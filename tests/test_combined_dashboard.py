@@ -64,3 +64,26 @@ def test_dashboard_opt_in_and_old_api(tmp_path,monkeypatch):
         data=c.get('/api/state',headers={'X-Hisaab-State-Version':'0','X-Hisaab-Include-Summary':'1'}).json()
         assert data['summary']==s.summary(include_low_stock=False)
         assert data['changed']==s.snapshot()
+
+
+def test_bounded_dashboard_admission_returns_503_and_recovers(tmp_path):
+    import asyncio
+    from anyio import Semaphore
+    from fastapi import HTTPException
+    import pytest
+    from app import main
+    s=Store(tmp_path/'admission.sqlite3')
+    async def scenario():
+        gate=Semaphore(1)
+        token=main._local_state_admission.set(gate)
+        try:
+            gate.acquire_nowait()
+            with pytest.raises(HTTPException) as caught:
+                await main.state(s)
+            assert caught.value.status_code==503
+            assert caught.value.headers['Retry-After']=='1'
+            gate.release()
+            assert (await main.state(s)).status_code==200
+        finally:
+            main._local_state_admission.reset(token)
+    asyncio.run(scenario())

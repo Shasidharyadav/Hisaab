@@ -112,10 +112,10 @@ function recordRow(host,{name,detail,value,sub,initial,low=false,ratio=null,onCl
 }
 function appendPageControls(host,total,end,go){
     if(total<=100)return;
-    const nav=document.createElement('div');nav.className='catalogue-pagination';
-    const button=(label,callback)=>{const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.onclick=callback;nav.append(b)};
+    const nav=document.createElement('div');nav.className='catalogue-pagination';nav.setAttribute('role','group');nav.setAttribute('aria-label',tr('Catalogue pages'));
+    const button=(label,callback)=>{const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.onclick=()=>{callback();host.querySelector('.record-row')?.focus({preventScroll:true})};nav.append(b)};
     if(end>100)button(tr('Previous'),()=>go(end-100));
-    const count=document.createElement('span');count.textContent=(end-99)+'–'+Math.min(end,total)+' / '+total;nav.append(count);
+    const count=document.createElement('span');count.setAttribute('aria-live','polite');count.textContent=(end-99)+'–'+Math.min(end,total)+' / '+total;nav.append(count);
     if(total>end)button(tr('Show more')+' ('+(total-end)+')',()=>go(end+100));
     host.append(nav);
 }
