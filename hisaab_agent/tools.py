@@ -24,13 +24,24 @@ INTERACTIVE_TOOLS = (
     'search_products', 'search_customers', 'prepare_sale_by_name',
     'prepare_repayment_by_name', 'prepare_restock_by_name',
     'customer_purchase_history', 'business_report', 'get_reorder_suggestions',
-    'get_context',
+    'get_context', 'add_customer_by_name', 'add_product_by_name',
 )
 OWNER_WORKFLOW_TOOLS = {
     'prepare_repayment', 'prepare_repayment_by_name', 'prepare_restock', 'prepare_restock_by_name',
+    'add_customer_by_name', 'add_product_by_name',
 }
+# Tools that write: prepare_* creates a reviewable draft; add_* creates a non-financial
+# catalogue record (customer or product) immediately. Neither runs in read-only workflows.
+WRITE_PREFIXES = ('prepare_', 'add_')
 _DECIMAL = re.compile(r'[0-9]{1,12}(?:\.[0-9]{1,3})?')
 _UNITS = {'g': ('g', 1), 'kg': ('g', 1000), 'ml': ('ml', 1), 'l': ('ml', 1000), 'unit': ('unit', 1)}
+# Spoken units for new products, mapped like the stock-setup UI: kg/litre stock x1000.
+_NEW_PRODUCT_UNITS = {
+    'kg': ('g', 1000), 'kgs': ('g', 1000), 'kilo': ('g', 1000), 'kilogram': ('g', 1000), 'g': ('g', 1),
+    'gram': ('g', 1), 'grams': ('g', 1), 'l': ('ml', 1000), 'litre': ('ml', 1000), 'liter': ('ml', 1000),
+    'litres': ('ml', 1000), 'liters': ('ml', 1000), 'ml': ('ml', 1), 'piece': ('unit', 1),
+    'pieces': ('unit', 1), 'pc': ('unit', 1), 'pcs': ('unit', 1), 'unit': ('unit', 1), 'units': ('unit', 1),
+}
 
 
 def scaled_integer(value, scale, minimum=0):
@@ -77,9 +88,9 @@ class ToolRegistry:
             self.calls+=1
             agent,fn=self.functions[key];start=time.perf_counter()
             try:
+                if key.startswith(WRITE_PREFIXES) and self.read_only:
+                    raise Conflict('Read-only workflow.')
                 if key.startswith('prepare_'):
-                    if self.read_only:
-                        raise Conflict('Read-only workflow.')
                     if self.single_draft and self.draft is not None:
                         raise Conflict('Review the existing draft before preparing another.')
                 with span('tool.'+key):
@@ -105,7 +116,7 @@ class ToolRegistry:
             raise
     def interactive_tools(self):
         return {key: self.functions[key][1] for key in INTERACTIVE_TOOLS
-                if key in self.functions and (not self.read_only or not key.startswith('prepare_'))}
+                if key in self.functions and (not self.read_only or not key.startswith(WRITE_PREFIXES))}
     def _resolve(self, kind, query):
         result = self._search(kind, query, allow_semantic=False)
         if result['ambiguous']:
@@ -167,6 +178,22 @@ class ToolRegistry:
                 except Exception:
                     result['suggestions_unavailable']=True
         return result
+    def _remember_created(self, kind, row):
+        # A just-created record must resolve by name in this workflow (e.g. a new customer's sale).
+        self.exact_names[(kind, row['name'].casefold())] = row
+        self.catalogues.pop(kind, None)
+        self.context['last_' + ('customer_id' if kind == 'customers' else 'product_id')] = row['id']
+    def _create(self, kind, label, create, display_name):
+        if self.store.find_exact_name(kind, display_name.strip().casefold()):
+            raise Conflict(f'{label} {display_name.strip()} already exists; use the existing record.')
+        try:
+            row = create()
+        except Conflict as exc:
+            if 'already exists' in str(exc):
+                raise Conflict(f'{label} {display_name.strip()} already exists; use the existing record.') from exc
+            raise
+        self._remember_created(kind, row)
+        return row
     def _replace_draft(self,d):
         if self.draft:
             try:
@@ -199,8 +226,12 @@ class ToolRegistry:
             return {'product_id':product_id,'unit':p['unit'],'requested':q,'available':p['stock'],'sufficient':p['stock']>=q}
         def check_credit(customer_id:str,credit_paise:int)->dict:
             """Evaluate a proposed credit amount in integer paise against the current balance and limit."""
-            c=get_customer(customer_id);q=integer(credit_paise)
-            return {'customer_id':customer_id,'balance':c['balance'],'limit':c['credit_limit'],'requested':q,'headroom':max(0,c['credit_limit']-c['balance']),'allowed':c['balance']+q<=c['credit_limit']}
+            c=get_customer(customer_id);q=integer(credit_paise);limit=c['credit_limit']
+            # Credit limits are advisory: report the position, never refuse the sale here.
+            return {'customer_id':customer_id,'balance':c['balance'],'limit':limit,'no_limit':limit==0,'requested':q,
+                    'new_balance':c['balance']+q,'headroom':max(0,limit-c['balance']) if limit else None,
+                    'over_limit':bool(limit) and c['balance']+q>limit,
+                    'note':'A credit limit warns the owner; it does not block the sale.'}
         def prepare_sale(customer_id:str,items:list[dict],cash_paise:int|None=None)->dict:
             """Create a reviewable sale; items have exact product_id and positive integer quantity in g/ml/unit. Empty customer ID means walk-in; null cash means full cash."""
             if any(i.get('product_id') in self.unconfirmed_suggestions for i in items):raise Conflict('Ask the owner to confirm the suggested product in a new request.')
@@ -237,7 +268,7 @@ class ToolRegistry:
             return {'sales':self.store.recent('sales',min(integer(limit,1),30))}
         def customer_history(customer):
             sales = [row['sale'] for row in self.store.recent('sales')
-                     if row['sale']['customer_id'] == customer['id']]
+                     if row['sale']['customer_id'] == customer['id'] and not row.get('voided_at')]
             return {'customer': customer, 'sales': sales[:20], 'matching_recent_count': len(sales),
                     'window': 'last 100 shop sales'}
         def get_customer_history(customer_id:str)->dict:
@@ -261,10 +292,11 @@ class ToolRegistry:
             """Rank products by recorded revenue in the last 100 sales; not profit."""
             total=Counter();names={}
             for x in self.store.recent('sales'):
+                if x.get('voided_at'):continue
                 for p in x['sale']['items']:total[p['product_id']]+=p['amount'];names[p['product_id']]=p['name']
             return {'products':[{'product_id':id,'name':names[id],'revenue_paise':v} for id,v in total.most_common(10)],'window':'last 100 sales'}
         def get_recent_movements()->dict:
-            """Read recent restock and repayment records."""
+            """Read recent restock, repayment and sale-undo records."""
             return {'movements':self.store.recent('movements',30)}
         def review_invoice_lines(lines:list[dict])->dict:
             """Match extracted invoice line descriptions to catalogue. Input lines have name, optional quantity/unit/amount; no inventory write."""
@@ -308,6 +340,23 @@ class ToolRegistry:
         def customer_purchase_history(customer_name: str) -> dict:
             """Check recent recorded purchases by customer name; suitable for explaining usual items."""
             return customer_history(self._find('customers', self._resolve('customers', customer_name)['id']))
+        def add_customer_by_name(name: str, credit_limit_rupees: str = '') -> dict:
+            """Create a new customer record (no money moves). Use only when the owner clearly names a new customer who was not found. credit_limit_rupees is decimal INR text; blank means no limit."""
+            limit = 0 if credit_limit_rupees in ('', None) else scaled_integer(credit_limit_rupees, 100)
+            customer = self._create('customers', 'Customer', lambda: self.store.add_customer(name, limit), name)
+            return {'customer': customer, 'status': 'created'}
+        def add_product_by_name(name: str, unit: str, price_rupees: str, stock: str, low_stock_alert: str = '') -> dict:
+            """Create a new product when the owner asks to add or stock one that was not found. unit is kg, g, litre, l, ml, piece or unit; price_rupees is decimal INR per kg, per litre or per piece; stock and low_stock_alert are decimal text in the spoken unit (alert blank means 0)."""
+            spoken = _NEW_PRODUCT_UNITS.get(unit.strip().lower()) if isinstance(unit, str) else None
+            if not spoken:
+                raise Conflict('Unit must be kg, g, litre, ml or piece.')
+            base, factor = spoken
+            price = scaled_integer(price_rupees, 100, minimum=1)
+            quantity = scaled_integer(stock, factor)
+            threshold = 0 if low_stock_alert in ('', None) else scaled_integer(low_stock_alert, factor)
+            product = self._create('products', 'Product',
+                                   lambda: self.store.add_product(name, base, price, quantity, threshold), name)
+            return {'product': product, 'status': 'created'}
         def business_report(kind: str) -> dict:
             """Report one view: summary, low_stock, recent_sales, credit, cash, top_products, movements, reorder_history, or alerts."""
             reports = {
@@ -327,7 +376,7 @@ class ToolRegistry:
             ('document',review_invoice_lines),('proactive',get_business_alerts),('customer',get_context),
             ('sales',prepare_sale_by_name),('credit',prepare_repayment_by_name),
             ('inventory',prepare_restock_by_name),('customer',customer_purchase_history),
-            ('finance',business_report)]}
+            ('finance',business_report),('customer',add_customer_by_name),('inventory',add_product_by_name)]}
     def finish(self, status='completed'):
         with self.lock:
             record = {

@@ -85,7 +85,7 @@ def planner_instruction(registry):
     import inspect
     spec=[]
     for key,(domain,fn) in registry.functions.items():
-        if registry.read_only and key.startswith('prepare_'):continue
+        if registry.read_only and key.startswith(('prepare_','add_')):continue
         spec.append(key+str(inspect.signature(fn))+' — '+(fn.__doc__ or ''))
     return """Return JSON only with {"steps":[{"id":"s1","tool":"allowed_tool","args":{},"depends_on":[]}],"clarification":null}.
 Plan the owner's business request, not an execution or answer. Use up to eight

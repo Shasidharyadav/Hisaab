@@ -51,3 +51,5 @@ h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(34px,9.4vw,58px);
 .setup-actions{display:flex;gap:10px;flex-wrap:wrap}
 .setup-actions button{flex:1 1 140px}
 @media (min-width:760px){.setup-row{grid-template-columns:2fr 1fr 1fr 1fr 1fr 36px;align-items:end}.setup-row label:first-child{grid-column:auto;padding-right:0}.setup-remove{position:static}}
+/* Non-blocking draft warnings, e.g. over credit limit. */
+.draft-warning{margin-top:8px;padding:9px 12px;border-radius:12px;background:#fff6dc;color:#7a5200;font-size:13px;font-weight:600}
