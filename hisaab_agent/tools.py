@@ -8,6 +8,7 @@ from decimal import Decimal
 import asyncio, re, threading, time, uuid
 from app.core import Conflict, Store, integer
 from app.observability import emit,span
+from hisaab_agent.memory import bounded_memory
 
 DOMAINS={
  'sales':('Sales','Prepare bills and analyze recent sales. No discounts or returns without supported policy.'),
@@ -52,7 +53,7 @@ def catalogue_quantity(product, quantity, unit):
 class ToolRegistry:
     def __init__(self,store,channel='text',memory=None,max_calls=24,read_only=False,progress=None,
                  max_model_calls=12, single_draft=False):
-        self.progress=progress;self.store=store; self.channel=channel;self.memory=memory or {};self.max_calls=max_calls;self.read_only=read_only
+        self.progress=progress;self.store=store; self.channel=channel;self.memory=bounded_memory(memory);self.max_calls=max_calls;self.read_only=read_only
         self.max_model_calls=max_model_calls;self.single_draft=single_draft
         self.trace=[];self.draft=None;self.abandoned=False;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
         self.calls=0;self.model_calls=0;self.semantic_used=False;self.unconfirmed_suggestions=set();self.agents=[];self.context={};self.catalogues={};self.functions=self._build()
@@ -343,7 +344,7 @@ class ToolRegistry:
                 emit('database', operation='record_workflow', channel=self.channel, status='error')
             if status == 'completed' and self.context and not self.read_only:
                 try:
-                    self.store.save_agent_context({**self.memory, **self.context})
+                    self.store.save_agent_context(bounded_memory({**self.memory, **self.context}))
                 except Exception:
                     emit('database', operation='save_agent_context', channel=self.channel, status='error')
         return record

@@ -3,7 +3,33 @@ const $=id=>document.getElementById(id), money=n=>new Intl.NumberFormat('en-IN',
 let providerCaps={},speechFallback=false,ttsNode=null,ttsEpoch=0,speechEpoch=0;
 let state={products:[],customers:[],sales:[],events:[],movements:[]},summary=null,telemetry=[],loaded=false,draft=null,cloud=false,ws=null,ctx=null,stream=null,processor=null,source=null,chunks=[],recording=false,playAt=0,playing=[],replaying=null,connecting=false;
 let authRequired=false,sessionKey='local',sessionEpoch=0;let localSync=false,stateVersion=null,refreshGeneration=0,productLimit=100,customerLimit=100;let toastTimer;const note=(s,error=false)=>{$('notice').textContent=s;$('notice').className=error?'error':'success';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('notice').textContent='',6000)};
-async function api(path,body,headers={}){const epoch=sessionEpoch;const r=await fetch('/api/'+path,body===undefined?{headers}:{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});const j=await r.json();if(epoch!==sessionEpoch)throw Error('Session changed.');if(r.status===401&&authRequired&&path!=='login'){lock();throw Error('Session expired. Sign in again.')}if(r.status===503&&path.startsWith('agent/'))throw Error('Assistant is not connected yet. You can still use your shop records.');if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:JSON.stringify(j.detail));return j}
+const safeReadPaths=new Set(['state','dashboard','summary','telemetry','agent/workflows','agent/alerts','agent/briefing']);
+async function api(path,body,headers={}){
+    const epoch=sessionEpoch,read=body===undefined;
+    const options=read?{headers}:{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)};
+    let r=await fetch('/api/'+path,options);
+    // Retry only explicitly allowlisted read-only calls on overload, once, with a
+    // short jitter. Never automatically resubmit an approval or any POST.
+    if(epoch!==sessionEpoch)throw Error('Session changed.');
+    if(read&&safeReadPaths.has(path.split('?')[0])&&(r.status===429||r.status===503)){
+        await r.body?.cancel().catch(()=>{});
+        await new Promise(resolve=>setTimeout(resolve,200+Math.random()*100));
+        if(epoch!==sessionEpoch)throw Error('Session changed.');
+        r=await fetch('/api/'+path,options);
+    }
+    if(epoch!==sessionEpoch)throw Error('Session changed.');
+    if(r.status===401&&authRequired&&path!=='login'){lock();throw Error('Session expired. Sign in again.')}
+    if(r.status===503&&path.startsWith('agent/'))throw Error('Assistant is not connected yet. You can still use your shop records.');
+    let j;
+    try{j=await r.json()}catch{
+        if(epoch!==sessionEpoch)throw Error('Session changed.');
+        if(r.status===429||r.status===503)throw Error(read?'Records are busy. Please refresh.':'Records are busy. Check the outcome before retrying.');
+        throw Error('Unexpected server response.');
+    }
+    if(epoch!==sessionEpoch)throw Error('Session changed.');
+    if(!r.ok){const error=Error(typeof j.detail==='string'?j.detail:JSON.stringify(j.detail)||'Request failed.');error.status=r.status;throw error}
+    return j;
+}
 let activeSheet=null,previousFocus=null;
 function closeSheet(id){const d=$('sheet-'+id);if(activeSheet===id){activeSheet=null;previousFocus=null}if(d?.open)d.close()}
 function openSheet(id){const d=$('sheet-'+id);if(!d||d.open||id==='review'&&!draft||$('main').hidden&&id!=='settings')return;if(activeSheet){if(activeSheet==='review'&&committing)return;closeSheet(activeSheet)}previousFocus=document.activeElement;activeSheet=id;d.showModal();d.scrollTop=0;if(id==='sale')updateEstimate()}
@@ -15,7 +41,16 @@ document.querySelectorAll('[data-nav],[data-go]').forEach(b=>b.onclick=()=>navig
 $('date').textContent=new Intl.DateTimeFormat('en-IN',{weekday:'short',day:'numeric',month:'short'}).format(new Date());
 function cardMetric(h,label,value,sub){const d=document.createElement('div');for(const [tag,cls,val] of [['div','metric-label',label],['strong','',value],['small','',sub]]){const n=document.createElement(tag);n.className=cls;n.textContent=tag==='strong'?val:tr(val);d.append(n)}h.append(d)}
 function showRows(id,rows,empty){const el=$(id);el.replaceChildren();if(!rows.length){const box=document.createElement('div');box.className='empty';const icon=document.createElement('span');icon.className='empty-icon';icon.textContent='✦';const text=document.createElement('strong');text.textContent=tr(empty);box.append(icon,text);el.append(box);return}for(const [a,b] of rows){const div=document.createElement('div');div.className='row';const left=document.createElement('span'),right=document.createElement('strong');left.textContent=a;right.textContent=b;left.className='row-title';right.className='row-value';div.append(left,right);el.append(div)}}
-function fill(select,items,placeholder){const old=select.value;select.replaceChildren(new Option(placeholder,''),...items.map(x=>new Option(x.name,x.id)));if(items.some(x=>x.id===old))select.value=old}
+function fill(select,items,placeholder){
+    // Refreshes commonly change only stock/balance, not option identity or label.
+    // Avoid rebuilding every option in every open or hidden form in that case.
+    const options=select.options;
+    if(options.length===items.length+1&&options[0].value===''&&options[0].text===placeholder&&
+       items.every((item,i)=>options[i+1].value===item.id&&options[i+1].text===item.name))return;
+    const old=select.value;
+    select.replaceChildren(new Option(placeholder,''),...items.map(x=>new Option(x.name,x.id)));
+    if(items.some(x=>x.id===old))select.value=old;
+}
 function showQuantityUnit(productId, field){
     const unit=state.products.find(product=>product.id===productId)?.unit;
     const unitLabel=unit==='unit'?tr('Piece'):unit||'';
@@ -75,9 +110,18 @@ function recordRow(host,{name,detail,value,sub,initial,low=false,ratio=null,onCl
     end.append(amount,hint);
     row.append(avatar,body,end);row.onclick=onClick;host.append(row)
 }
-function appendMore(host,remaining,callback){if(remaining<=0)return;const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=tr('Show more')+' ('+remaining+')';button.onclick=callback;host.append(button)}
-function renderProducts(){const f=$('productSearch').value.toLowerCase().trim(),h=$('products');const rows=state.products.filter(p=>p.name.toLowerCase().includes(f)&&(stockFilter==='all'||p.stock<=p.threshold));h.replaceChildren();if(!rows.length){showRows('products',[],loaded?'No matching products':'Connect to load your catalogue.');return}for(const p of rows.slice(0,productLimit)){const low=p.stock<=p.threshold;recordRow(h,{name:p.name,detail:money(p.price)+' / '+(p.unit==='g'?'kg':p.unit==='ml'?'L':'unit'),value:p.stock+' '+p.unit,sub:low?'Low stock':'Receive stock',arrow:!low,initial:p.name.trim().slice(0,1).toUpperCase(),low,action:'Receive stock for',onClick:()=>{openSheet('restock');selectRestockProduct(p.id)}})}appendMore(h,rows.length-productLimit,()=>{productLimit+=100;renderProducts()})}
-function renderCustomers(){const f=$('customerSearch').value.toLowerCase().trim(),h=$('customers');const rows=state.customers.filter(c=>c.name.toLowerCase().includes(f)&&(creditFilter==='all'||c.balance>0));h.replaceChildren();if(!rows.length){showRows('customers',[],loaded?'No customers found':'Connect to load customers.');return}for(const c of rows.slice(0,customerLimit)){const ratio=c.credit_limit?Math.min(1,c.balance/c.credit_limit):0;recordRow(h,{name:c.name,detail:tr('Limit')+' '+money(c.credit_limit),value:money(c.balance),sub:c.balance>0?'Collect credit':'Settled',arrow:c.balance>0,initial:c.name.trim().split(/\s+/).slice(0,2).map(n=>n[0]).join('').toUpperCase(),low:ratio>=.8,ratio,action:'View repayment for',onClick:()=>{openSheet('repay');$('repayCustomer').value=c.id}})}appendMore(h,rows.length-customerLimit,()=>{customerLimit+=100;renderCustomers()})}
+function appendPageControls(host,total,end,go){
+    if(total<=100)return;
+    const nav=document.createElement('div');nav.className='catalogue-pagination';nav.setAttribute('role','group');nav.setAttribute('aria-label',tr('Catalogue pages'));
+    const button=(label,callback)=>{const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.onclick=()=>{callback();host.querySelector('.record-row')?.focus({preventScroll:true})};nav.append(b)};
+    if(end>100)button(tr('Previous'),()=>go(end-100));
+    const count=document.createElement('span');count.setAttribute('aria-live','polite');count.textContent=(end-99)+'–'+Math.min(end,total)+' / '+total;nav.append(count);
+    if(total>end)button(tr('Show more')+' ('+(total-end)+')',()=>go(end+100));
+    host.append(nav);
+}
+function pageEnd(end,total){return Math.max(100,Math.min(end,Math.ceil(total/100)*100))}
+function renderProducts(){const f=$('productSearch').value.toLowerCase().trim(),h=$('products');const rows=state.products.filter(p=>p.name.toLowerCase().includes(f)&&(stockFilter==='all'||p.stock<=p.threshold));h.replaceChildren();if(!rows.length){showRows('products',[],loaded?'No matching products':'Connect to load your catalogue.');return}productLimit=pageEnd(productLimit,rows.length);for(const p of rows.slice(productLimit-100,productLimit)){const low=p.stock<=p.threshold;recordRow(h,{name:p.name,detail:money(p.price)+' / '+(p.unit==='g'?'kg':p.unit==='ml'?'L':'unit'),value:p.stock+' '+p.unit,sub:low?'Low stock':'Receive stock',arrow:!low,initial:p.name.trim().slice(0,1).toUpperCase(),low,action:'Receive stock for',onClick:()=>{openSheet('restock');selectRestockProduct(p.id)}})}appendPageControls(h,rows.length,productLimit,end=>{productLimit=end;renderProducts()})}
+function renderCustomers(){const f=$('customerSearch').value.toLowerCase().trim(),h=$('customers');const rows=state.customers.filter(c=>c.name.toLowerCase().includes(f)&&(creditFilter==='all'||c.balance>0));h.replaceChildren();if(!rows.length){showRows('customers',[],loaded?'No customers found':'Connect to load customers.');return}customerLimit=pageEnd(customerLimit,rows.length);for(const c of rows.slice(customerLimit-100,customerLimit)){const ratio=c.credit_limit?Math.min(1,c.balance/c.credit_limit):0;recordRow(h,{name:c.name,detail:tr('Limit')+' '+money(c.credit_limit),value:money(c.balance),sub:c.balance>0?'Collect credit':'Settled',arrow:c.balance>0,initial:c.name.trim().split(/\s+/).slice(0,2).map(n=>n[0]).join('').toUpperCase(),low:ratio>=.8,ratio,action:'View repayment for',onClick:()=>{openSheet('repay');$('repayCustomer').value=c.id}})}appendPageControls(h,rows.length,customerLimit,end=>{customerLimit=end;renderCustomers()})}
 document.querySelectorAll('[data-stock-filter]').forEach(b=>b.onclick=()=>{stockFilter=b.dataset.stockFilter;productLimit=100;document.querySelectorAll('[data-stock-filter]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b))});renderProducts()});
 document.querySelectorAll('[data-credit-filter]').forEach(b=>b.onclick=()=>{creditFilter=b.dataset.creditFilter;customerLimit=100;document.querySelectorAll('[data-credit-filter]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b))});renderCustomers()});
 function renderHistory(){const f=$('historySearch').value.toLowerCase().trim();const names=new Map([...state.products,...state.customers].map(x=>[x.id,x.name]));const data=[...state.sales.map(x=>[x.sale.customer+' · '+x.sale.items.map(i=>i.name).join(', ')+' · Sale',money(x.sale.total)]),...state.movements.map(x=>[(names.get(x.entity_id)||'Record')+' · '+x.kind,x.kind==='repayment'?money(x.amount):'+'+x.amount])];showRows('history',data.filter(x=>x.join(' ').toLowerCase().includes(f)),loaded?'No matching transactions':'Connect to view history.')}
@@ -106,17 +150,44 @@ showRows('trace',telemetry.slice(0,12).map(t=>[t.kind==='gemini_live_turn'?'Gemi
 let workflows=[],alerts=null;
 function renderIntelligence(){const count=(alerts?.low_stock?.count||0)+(alerts?.near_credit_limit_count||0);$('briefingHint').textContent=!loaded?'Stock, sales and credit insights':count?count+' stock or credit signal'+(count===1?'':'s')+' to review':'No stock or credit risk signals';const h=$('workflowList');h.replaceChildren();if(!workflows.length){h.textContent=tr('No agent workflows recorded yet.')}for(const w of workflows.slice(0,12)){const d=document.createElement('div');d.className='trace-card';const title=document.createElement('strong');title.textContent=({voice:'Voice request',text:'Typed request',briefing:'Business briefing',scheduled:'Daily briefing',document:'Invoice review'})[w.channel]||'Assistant request';title.textContent+=' · '+(w.status==='completed'?'Complete':'Needs attention');d.append(title);const sub=document.createElement('p');sub.textContent=w.steps.length+' tool steps · '+(w.draft_kind?'Reviewable '+w.draft_kind:'Read-only / no draft');d.append(sub);for(const s of w.steps){const row=document.createElement('div');row.className='step-line';const label=document.createElement('span'),time=document.createElement('small');label.textContent=userTool(s.tool);time.textContent=(s.status==='ok'?'Done':'Check')+' · '+Math.round(s.elapsed_ms)+' ms';row.append(label,time);d.append(row)}h.append(d)}
 const rows=[];for(const p of alerts?.low_stock?.products||[])rows.push([p.name+' · low stock',p.stock+' '+p.unit]);for(const c of alerts?.near_credit_limit||[])rows.push([c.name+' · near credit limit',money(c.balance)]);showRows('businessAlerts',rows,loaded?'No stock or credit risk signals.':'Connect to load signals.')}
+// Match SQLite NOCASE (ASCII folding, then Unicode code point order).
+function localNameOrder(a,b){
+    const fold=s=>Array.from(s.replace(/[A-Z]/g,x=>x.toLowerCase()),x=>x.codePointAt(0));
+    const x=fold(a.name),y=fold(b.name);
+    for(let i=0;i<Math.min(x.length,y.length);i++)if(x[i]!==y[i])return x[i]-y[i];
+    return x.length-y.length;
+}
+function applyRecordPatch(rows,patch){
+    const byId=new Map(rows.map(row=>[row.id,row]));
+    for(const id of patch.deleted)byId.delete(id);
+    for(const row of patch.upserts)byId.set(row.id,row);
+    return [...byId.values()].sort(localNameOrder);
+}
 async function readState(){
     if(!localSync)return {state:await api('state'),version:null};
     const previous=state,version=stateVersion;
-    const response=await api('state',undefined,{'X-Hisaab-State-Version':version||'0'});
+    const response=await api('state',undefined,{'X-Hisaab-State-Version':version||'0','X-Hisaab-State-Mode':'records','X-Hisaab-Include-Summary':'1'});
     // Older servers ignore the opt-in header; retain full-snapshot compatibility.
     if(!response.changed||typeof response.version!=='string')return {state:response,version:null};
-    return {state:{...previous,...response.changed},version:response.version};
+    const next={...previous,...response.changed};
+    for(const kind of ['products','customers'])if(response.patches?.[kind])next[kind]=applyRecordPatch(next[kind],response.patches[kind]);
+    return {state:next,version:response.version,summary:response.summary||null};
+}
+async function readLedger(){
+    if(!localSync){
+        try{
+            const data=await api('dashboard');
+            return {next:{state:data.state,version:null},summary:data.summary};
+        }catch(error){if(error.status!==404)throw error}
+    }
+    const next=await readState();
+    const summary=next.summary||await api('summary?include_low_stock=false');
+    return {next,summary};
 }
 async function refreshLedger(){
     const epoch=sessionEpoch,generation=++refreshGeneration;
-    const [next,nextSummary,nextAlerts]=await Promise.all([readState(),api('summary?include_low_stock=false'),api('agent/alerts')]);
+    const [ledger,nextAlerts]=await Promise.all([readLedger(),api('agent/alerts')]);
+    const {next,summary:nextSummary}=ledger;
     if(epoch!==sessionEpoch||generation!==refreshGeneration)return;
     state=next.state;stateVersion=next.version;summary={...nextSummary,low_stock:state.products.filter(p=>p.stock<=p.threshold)};alerts=nextAlerts;render();renderIntelligence();
 }
@@ -125,7 +196,7 @@ function rememberWorkflow(workflow){
     workflows=[workflow,...workflows.filter(w=>w.workflow_id!==workflow.workflow_id)].slice(0,30);
     showWorkflow(workflow);renderIntelligence();
 }
-async function refresh(){const epoch=sessionEpoch,generation=++refreshGeneration;const [next,k,t,w,a,b]=await Promise.all([readState(),api('summary?include_low_stock=false'),api('telemetry'),api('agent/workflows'),api('agent/alerts'),api('agent/briefing')]);if(epoch!==sessionEpoch||generation!==refreshGeneration)return;const s=next.state;stateVersion=next.version;if(b){$('briefingResult').textContent=b.reply;showObservations($('briefingResult'),b.observations);}state=s;summary={...k,low_stock:s.products.filter(p=>p.stock<=p.threshold)};telemetry=t;workflows=w;alerts=a;loaded=true;render();renderIntelligence()}
+async function refresh(){const epoch=sessionEpoch,generation=++refreshGeneration;const [ledger,t,w,a,b]=await Promise.all([readLedger(),api('telemetry'),api('agent/workflows'),api('agent/alerts'),api('agent/briefing')]);const {next,summary:k}=ledger;if(epoch!==sessionEpoch||generation!==refreshGeneration)return;const s=next.state;stateVersion=next.version;if(b){$('briefingResult').textContent=b.reply;showObservations($('briefingResult'),b.observations);}state=s;summary={...k,low_stock:s.products.filter(p=>p.stock<=p.threshold)};telemetry=t;workflows=w;alerts=a;loaded=true;render();renderIntelligence()}
 $('productSearch').oninput=()=>{productLimit=100;renderProducts()};$('customerSearch').oninput=()=>{customerLimit=100;renderCustomers()};$('historySearch').oninput=renderHistory;$('refreshActivity').onclick=()=>refresh().then(()=>note('Refreshed.')).catch(e=>note(e.message,true));
 $('product').elements.unit.onchange=e=>$('unitHint').textContent=e.target.value==='g'?'Price per kg; enter stock in grams.':e.target.value==='ml'?'Price per litre; enter stock in millilitres.':'Enter stock in pieces.';
 function form(id,fn){$(id).addEventListener('submit',async e=>{e.preventDefault();const el=e.target,b=el.querySelector('button[type=submit],button:not([type])');if(el.dataset.busy)return;el.dataset.busy='1';const errBox=el.querySelector('.form-error')||document.createElement('p');errBox.className='form-error';errBox.setAttribute('role','alert');errBox.textContent='';if(!errBox.parentNode)el.append(errBox);if(b){b.disabled=true;b.setAttribute('aria-busy','true')}try{const result=await fn(new FormData(el),el);if(['product','customer','restock','repay'].includes(id)&&result!==false)closeSheet(id);if(['product','customer'].includes(id))await refreshLedger()}catch(err){errBox.textContent=err.message;note(err.message,true)}finally{delete el.dataset.busy;if(b){b.disabled=false;b.removeAttribute('aria-busy')}}})}

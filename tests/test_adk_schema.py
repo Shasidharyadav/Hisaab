@@ -30,3 +30,24 @@ def test_interactive_agent_and_live_share_scoped_declarations(tmp_path, monkeypa
 
     read_only = make_agent(ToolRegistry(store, read_only=True))
     assert all(not tool.name.startswith('prepare_') for tool in read_only.tools)
+
+
+def test_tool_declaration_size_inventory(tmp_path, monkeypatch, capsys):
+    """Offline wire-size inventory, not measured provider token usage."""
+    import json
+    from hisaab_agent.agent import POLICY
+    monkeypatch.setenv('GEMINI_PLANNER_MODEL', 'gemini-3.5-flash-lite')
+    store=Store(tmp_path/'schema-size.sqlite3')
+    owner=ToolRegistry(store)
+    read_only=ToolRegistry(store,read_only=True)
+    def size(registry):
+        declarations=live_declarations(registry,'gemini-3.8-live')
+        payload=[d.model_dump(mode='json',exclude_none=True) for d in declarations]
+        return len(json.dumps(payload,ensure_ascii=False,separators=(',',':')).encode('utf-8'))
+    owner_bytes=size(owner)
+    readonly_bytes=size(read_only)
+    assert 0<readonly_bytes<owner_bytes
+    print(json.dumps({'policy_utf8_bytes':len(POLICY.encode('utf-8')),
+                      'owner_declarations_utf8_bytes':owner_bytes,
+                      'readonly_declarations_utf8_bytes':readonly_bytes}))
+    assert 'owner_declarations_utf8_bytes' in capsys.readouterr().out

@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager, closing
 import gzip
 import json
 import math
+import statistics
 import os
 from pathlib import Path
 import socket
@@ -206,7 +207,13 @@ async def soak(path, duration):
         elapsed=round(time.monotonic()-started,2)
         last=rss_kib(p.pid)
     unchanged=store.snapshot()==state and store.summary(include_low_stock=False)==totals
-    out={'elapsed_s':elapsed,'requests':attempts,'successful':successes,'rss_initial_kib':first,
+    warm=[x for x in observations if x['seconds']>=60 and x['rss_kib'] is not None]
+    window=max(1,len(warm)//5)
+    first_window=statistics.median(x['rss_kib'] for x in warm[:window]) if warm else None
+    last_window=statistics.median(x['rss_kib'] for x in warm[-window:]) if warm else None
+    out={'warm_window_first_median_kib':first_window,'warm_window_last_median_kib':last_window,
+         'warm_median_change_kib':last_window-first_window if warm else None,
+         'warm_samples':len(warm),'elapsed_s':elapsed,'requests':attempts,'successful':successes,'rss_initial_kib':first,
          'rss_final_kib':last,'rss_peak_kib':peak,'samples':observations,'financial_records_unchanged':unchanged,
          'passed':passed and unchanged}
     emit('SOAK', {k:v for k,v in out.items() if k!='samples'})

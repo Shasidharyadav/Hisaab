@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictInt, StrictBool, Field, ConfigDict
 from starlette.concurrency import run_in_threadpool
-from anyio import CapacityLimiter, to_thread
+from anyio import CapacityLimiter, Semaphore, WouldBlock, to_thread
 from anyio.lowlevel import RunVar
 from app.core import Store, Conflict, TransactionBusy
 from app.security import Security, COOKIE, SESSION_SECONDS, local_request_allowed
@@ -264,6 +264,7 @@ def logout(request:Request):
 # requests stay asynchronous instead of occupying threads needed by sales/summary.
 # RunVar gives each async runtime its own limiter (including test event loops).
 _local_state_limiter = RunVar('local_state_limiter')
+_local_state_admission = RunVar('local_state_admission')
 
 def _accepts_gzip(header):
     # Respect explicit q=0, even if a wildcard allows other codings.
@@ -287,16 +288,19 @@ def _accepts_gzip(header):
     return bool(explicit if explicit is not None else wildcard)
 
 
-def _state_response(store, version=None, compress=False):
-    data = store.snapshot_changes(version) if version is not None else store.snapshot()
+def _state_response(store, version=None, compress=False, records=False, dashboard=False):
+    if dashboard:
+        data=store.dashboard(version,records=records)
+    else:
+        data = (store.snapshot_records(version) if records else store.snapshot_changes(version)) if version is not None else store.snapshot()
     response = JSONResponse(data)
     # Only the loopback demo, only bounded read responses, never auth/draft/agent/SSE.
     if compress and len(response.body) >= 1024:
         return Response(gzip.compress(response.body, compresslevel=1, mtime=0),
                         media_type='application/json',
-                        headers={'Content-Encoding':'gzip', 'Vary':'Accept-Encoding, X-Hisaab-State-Version'})
+                        headers={'Content-Encoding':'gzip', 'Vary':'Accept-Encoding, X-Hisaab-State-Version, X-Hisaab-State-Mode, X-Hisaab-Include-Summary'})
     if isinstance(store, Store):
-        response.headers['Vary'] = 'Accept-Encoding, X-Hisaab-State-Version'
+        response.headers['Vary'] = 'Accept-Encoding, X-Hisaab-State-Version, X-Hisaab-State-Mode, X-Hisaab-Include-Summary'
     return response
 
 
@@ -311,9 +315,32 @@ async def state(store=Depends(store_for), request: Request=None):
         if version is not None and len(version)>164:
             raise HTTPException(400,'Invalid state version.')
         compress = bool(request and not security.production and _accepts_gzip(request.headers.get('accept-encoding','')))
-        return await to_thread.run_sync(_state_response, store, version, compress, limiter=limiter)
+        records = bool(version is not None and request.headers.get('x-hisaab-state-mode')=='records')
+        dashboard=bool(version is not None and request.headers.get('x-hisaab-include-summary')=='1')
+        admission=_local_state_admission.get(None)
+        if admission is None:
+            admission=Semaphore(128)
+            _local_state_admission.set(admission)
+        try:
+            admission.acquire_nowait()
+        except WouldBlock:
+            raise HTTPException(503,'Dashboard busy. Please refresh shortly.',headers={'Retry-After':'1'})
+        try:
+            return await to_thread.run_sync(_state_response, store, version, compress, records, dashboard, limiter=limiter)
+        finally:
+            admission.release()
     # Firestore is unchanged: use the usual worker pool with no local SQLite limit.
     return await run_in_threadpool(_state_response, store)
+
+
+@app.get('/api/dashboard')
+def coherent_dashboard(store=Depends(store_for)):
+    if isinstance(store,Store):
+        result=store.dashboard('0')
+        state=result['changed']; summary=result['summary']
+        summary['low_stock']=[p for p in state['products'] if p['stock']<=p['threshold']]
+        return {'state':state,'summary':summary}
+    return call(store.coherent_dashboard)
 
 
 @app.get('/api/catalogue/{kind}')

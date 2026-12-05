@@ -10,6 +10,8 @@ import 'package:hisaab/main.dart';
 
 /// Test-only fixtures. No records are added to the application or its database.
 class PreviewApi extends Api {
+  PreviewApi({this.legacyDashboard=false});
+  final bool legacyDashboard;
   @override Future<bool> restore() async=>true;
   @override Future<dynamic> call(String path,[Json? body]) async {
     final products=<Json>[
@@ -19,6 +21,9 @@ class PreviewApi extends Api {
     final customers=<Json>[{'id':'c1','name':'QA buyer','credit_limit':100000,'balance':20000}];
     switch(path){
       case 'session':return {'uid':'qa','shop_id':'qa','role':'owner'};
+      case 'dashboard':
+        if(legacyDashboard)throw const ApiException('Not found',404);
+        return {'state':await call('state'),'summary':await call('summary')};
       case 'state':return {'products':products,'customers':customers,'sales':[
         {'sale':{'customer':'QA buyer','total':12000,'cash':10000,'credit':2000,'items':[{'name':'QA rice','quantity':2000,'unit':'g','amount':12000}]}}
       ],'movements':[],'events':[]};
@@ -108,7 +113,7 @@ void main(){
   });
 
   testWidgets('voice sale preview clears on interruption and only the final draft can be approved', (tester) async {
-    await tester.pumpWidget(HisaabApp(api: PreviewApi()));
+    await tester.pumpWidget(HisaabApp(api: PreviewApi(legacyDashboard:true)));
     await tester.pumpAndSettle();
     final dynamic workspace = tester.state(find.byType(Workspace));
     final preview = <String, dynamic>{

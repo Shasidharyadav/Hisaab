@@ -1,0 +1,14 @@
+# Combined local readiness
+
+Supersedes PRs #43–#46 as one integration candidate. Previous changes and their tests are retained, including backup/restore, mid-transaction process death (DELETE and WAL), randomized financial ledger, mock tool fixtures, deterministic shortcuts, bounded agent context, quality gates, safe GET retry, client rendering bounds and HTML audit evidence. All checks must run against this combined commit before release.
+
+- Experimental record-level journal is disabled by default because two matched mixed tests failed the 25-worker latency budget. The independent experiment explicitly enables it. Collection-level sync remains default; no thresholds relaxed. Never change the experimental mode while another writer is running.
+- SQLite PWA opt-in dashboard returns matching collection versions and financial totals from one transaction. Older clients and default /api/state are unchanged. GET /api/dashboard returns full state and matching totals; Firestore uses a read-only transaction, requiring emulator verification and live acceptance later. Both clients use coherent reads with older-server fallback.
+- Local state requests have an explicit 128-slot admission bound including active readers, still only two SQLite snapshot workers. Excess reads get 503; PWA retries allowlisted GET once, never writes. No adaptive production limit claim.
+- Flutter and web show bounded 100-record pages; full catalogue remains in memory for manual forms, search and selection. The existing cursor API is available but fully server-paginated client initialization is not implemented: it needs a coordinated form/search redesign, not duplicate network calls. No inaccurate network-savings claim.
+- Soak includes post-60-second RSS median window comparison plus original time series. Results are diagnostic, not proof of leak-free operation. WAL remains evaluation-only; no changed durability defaults.
+- Feature pushes no longer duplicate full CI on open PRs; PR checks, main/develop push checks and manual CI remain. Pip caching extended to emulator setup. Native build checks remain. No cloud credentials, deployments or paid calls.
+
+Remaining after this candidate: end-to-end server-backed catalogue loading and device accessibility acceptance; actual model/voice, Firestore, Firebase and Cloud Run measurement; enable experimental record deltas only after measured write-gate evidence. No production certification.
+
+Additional gates: baseline-relative OpenAPI operation/parameter/media/schema checks; deterministic bounded-admission rejection/recovery test; web page-control focus and live-region announcement, reduced-motion CSS; Flutter live-region page count. Offline declaration-size inventory uses SDK serialization without calling providers. No WCAG certification or provider token-cost measurement. Full server-backed catalogue loading and physical device testing remain separate acceptance work.

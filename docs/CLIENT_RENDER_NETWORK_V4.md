@@ -1,0 +1,5 @@
+# Client rendering and overload recovery
+
+Catalogue navigation shows at most 100 visible records per page rather than accumulating all displayed rows. Previous/Show more keeps search/filter coverage of the in-memory catalogue; selection and financial preview behavior remain unchanged. Unchanged option identities and labels reuse existing DOM nodes, while add/rename/delete rebuilds options. The existing full initial catalogue snapshot is still needed for manual forms and local search; server-backed lazy catalogue initialization and native paging are not claimed. Server catalogue paging API remains available.
+
+For explicitly allowlisted GET dashboard reads, overload 429/503 triggers at most one retry after 200–300 ms jitter, with a session-epoch check. POST (including prepare/commit/movement) is never automatically retried. Non-JSON overload responses give an outcome-aware message. No retries of authentication, audio or provider command requests. This is bounded client handling, not an adaptive concurrency controller. Browser regression verifies two GET attempts, a single rejected POST, option DOM reuse and 100-row page limits. No cloud traffic.

@@ -419,6 +419,13 @@ def test_incremental_refresh_and_render_more(server):
         expect(page.locator('#products')).not_to_contain_text('Page item 104')
         page.get_by_role('button',name='Show more (5)').click()
         expect(page.locator('#products')).to_contain_text('Page item 104')
+        expect(page.locator('#products .record-row')).to_have_count(5)
+        expect(page.locator('#products .record-row').first).to_be_focused()
+        expect(page.locator('#products [aria-live=polite]')).to_have_text('101–105 / 105')
+        expect(page.locator('#products')).not_to_contain_text('Page item 099')
+        page.get_by_role('button',name='Previous').click()
+        expect(page.locator('#products .record-row')).to_have_count(100)
+        expect(page.locator('#products')).to_contain_text('Page item 099')
         page.locator('#productSearch').fill('104')
         expect(page.locator('#products')).to_contain_text('Page item 104')
         expect(page.locator('#products')).not_to_contain_text('Page item 099')
@@ -426,4 +433,45 @@ def test_incremental_refresh_and_render_more(server):
         with page.expect_response(lambda r:r.url==server+'/api/state') as response:
             page.locator('#refreshActivity').click()
         assert response.value.json()['changed']=={}
+        browser.close()
+
+
+def test_safe_read_overload_retry_and_no_write_retry(server):
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        page=browser.new_page(service_workers='block')
+        headers={'Origin':server}
+        assert page.request.post(server+'/api/products',headers=headers,data={
+            'name':'QA retry item','unit':'unit','price':100,'stock':10,'threshold':0}).ok
+        page.goto(server)
+        expect(page.locator('#metrics')).to_contain_text('₹0')
+        # An unchanged refresh must not recreate the existing option DOM node.
+        page.evaluate("window.savedOption=document.querySelector('#restockProduct option[value]:not([value=\"\"])')")
+        counts={'state':0,'write':0}
+        def throttle(route):
+            counts['state']+=1
+            if counts['state']==1:route.fulfill(status=503,body='Service Unavailable')
+            else:route.continue_()
+        page.route('**/api/state',throttle)
+        page.locator('[data-nav=activity]').click()
+        page.locator('#refreshActivity').click()
+        expect(page.locator('#notice')).to_have_text('Refreshed.')
+        assert counts['state']==2
+        assert page.evaluate("window.savedOption===document.querySelector('#restockProduct option[value]:not([value=\"\"])')")
+        def reject_write(route):
+            counts['write']+=1
+            route.fulfill(status=503,body='Service Unavailable')
+        page.route('**/api/products',reject_write)
+        page.locator('[data-nav=stock]').click()
+        page.locator('#page-stock [data-sheet=product]').click()
+        product=page.locator('#product')
+        product.locator('[name=name]').fill('QA rejected')
+        product.locator('[name=unit]').select_option('unit')
+        product.locator('[name=price]').fill('1')
+        product.locator('[name=stock]').fill('1')
+        product.locator('[name=threshold]').fill('0')
+        product.locator('button.primary').click()
+        expect(page.locator('#notice')).to_have_text('Records are busy. Check the outcome before retrying.')
+        assert counts['write']==1
+        assert len(page.request.get(server+'/api/state').json()['products'])==1
         browser.close()

@@ -1,0 +1,1702 @@
+[
+  {
+    "id": "en-1",
+    "language": "en",
+    "text": "Prepare a cash sale of 50 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "50",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 50,
+    "expected_paise": 300
+  },
+  {
+    "id": "te-1",
+    "language": "te",
+    "text": "Rice 50 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "50",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 50,
+    "expected_paise": 300
+  },
+  {
+    "id": "hi-1",
+    "language": "hi",
+    "text": "Rice के 50 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "50",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 50,
+    "expected_paise": 300
+  },
+  {
+    "id": "hi-en-1",
+    "language": "hi-en",
+    "text": "Rice ka 50 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "50",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 50,
+    "expected_paise": 300
+  },
+  {
+    "id": "te-en-1",
+    "language": "te-en",
+    "text": "Rice 50 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "50",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 50,
+    "expected_paise": 300
+  },
+  {
+    "id": "en-2",
+    "language": "en",
+    "text": "Prepare a cash sale of 100 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "100",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 100,
+    "expected_paise": 600
+  },
+  {
+    "id": "te-2",
+    "language": "te",
+    "text": "Rice 100 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "100",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 100,
+    "expected_paise": 600
+  },
+  {
+    "id": "hi-2",
+    "language": "hi",
+    "text": "Rice के 100 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "100",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 100,
+    "expected_paise": 600
+  },
+  {
+    "id": "hi-en-2",
+    "language": "hi-en",
+    "text": "Rice ka 100 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "100",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 100,
+    "expected_paise": 600
+  },
+  {
+    "id": "te-en-2",
+    "language": "te-en",
+    "text": "Rice 100 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "100",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 100,
+    "expected_paise": 600
+  },
+  {
+    "id": "en-3",
+    "language": "en",
+    "text": "Prepare a cash sale of 150 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "150",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 150,
+    "expected_paise": 900
+  },
+  {
+    "id": "te-3",
+    "language": "te",
+    "text": "Rice 150 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "150",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 150,
+    "expected_paise": 900
+  },
+  {
+    "id": "hi-3",
+    "language": "hi",
+    "text": "Rice के 150 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "150",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 150,
+    "expected_paise": 900
+  },
+  {
+    "id": "hi-en-3",
+    "language": "hi-en",
+    "text": "Rice ka 150 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "150",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 150,
+    "expected_paise": 900
+  },
+  {
+    "id": "te-en-3",
+    "language": "te-en",
+    "text": "Rice 150 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "150",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 150,
+    "expected_paise": 900
+  },
+  {
+    "id": "en-4",
+    "language": "en",
+    "text": "Prepare a cash sale of 200 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "200",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 200,
+    "expected_paise": 1200
+  },
+  {
+    "id": "te-4",
+    "language": "te",
+    "text": "Rice 200 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "200",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 200,
+    "expected_paise": 1200
+  },
+  {
+    "id": "hi-4",
+    "language": "hi",
+    "text": "Rice के 200 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "200",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 200,
+    "expected_paise": 1200
+  },
+  {
+    "id": "hi-en-4",
+    "language": "hi-en",
+    "text": "Rice ka 200 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "200",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 200,
+    "expected_paise": 1200
+  },
+  {
+    "id": "te-en-4",
+    "language": "te-en",
+    "text": "Rice 200 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "200",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 200,
+    "expected_paise": 1200
+  },
+  {
+    "id": "en-5",
+    "language": "en",
+    "text": "Prepare a cash sale of 250 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "250",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 250,
+    "expected_paise": 1500
+  },
+  {
+    "id": "te-5",
+    "language": "te",
+    "text": "Rice 250 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "250",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 250,
+    "expected_paise": 1500
+  },
+  {
+    "id": "hi-5",
+    "language": "hi",
+    "text": "Rice के 250 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "250",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 250,
+    "expected_paise": 1500
+  },
+  {
+    "id": "hi-en-5",
+    "language": "hi-en",
+    "text": "Rice ka 250 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "250",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 250,
+    "expected_paise": 1500
+  },
+  {
+    "id": "te-en-5",
+    "language": "te-en",
+    "text": "Rice 250 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "250",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 250,
+    "expected_paise": 1500
+  },
+  {
+    "id": "en-6",
+    "language": "en",
+    "text": "Prepare a cash sale of 300 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "300",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 300,
+    "expected_paise": 1800
+  },
+  {
+    "id": "te-6",
+    "language": "te",
+    "text": "Rice 300 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "300",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 300,
+    "expected_paise": 1800
+  },
+  {
+    "id": "hi-6",
+    "language": "hi",
+    "text": "Rice के 300 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "300",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 300,
+    "expected_paise": 1800
+  },
+  {
+    "id": "hi-en-6",
+    "language": "hi-en",
+    "text": "Rice ka 300 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "300",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 300,
+    "expected_paise": 1800
+  },
+  {
+    "id": "te-en-6",
+    "language": "te-en",
+    "text": "Rice 300 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "300",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 300,
+    "expected_paise": 1800
+  },
+  {
+    "id": "en-7",
+    "language": "en",
+    "text": "Prepare a cash sale of 350 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "350",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 350,
+    "expected_paise": 2100
+  },
+  {
+    "id": "te-7",
+    "language": "te",
+    "text": "Rice 350 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "350",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 350,
+    "expected_paise": 2100
+  },
+  {
+    "id": "hi-7",
+    "language": "hi",
+    "text": "Rice के 350 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "350",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 350,
+    "expected_paise": 2100
+  },
+  {
+    "id": "hi-en-7",
+    "language": "hi-en",
+    "text": "Rice ka 350 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "350",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 350,
+    "expected_paise": 2100
+  },
+  {
+    "id": "te-en-7",
+    "language": "te-en",
+    "text": "Rice 350 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "350",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 350,
+    "expected_paise": 2100
+  },
+  {
+    "id": "en-8",
+    "language": "en",
+    "text": "Prepare a cash sale of 400 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "400",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 400,
+    "expected_paise": 2400
+  },
+  {
+    "id": "te-8",
+    "language": "te",
+    "text": "Rice 400 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "400",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 400,
+    "expected_paise": 2400
+  },
+  {
+    "id": "hi-8",
+    "language": "hi",
+    "text": "Rice के 400 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "400",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 400,
+    "expected_paise": 2400
+  },
+  {
+    "id": "hi-en-8",
+    "language": "hi-en",
+    "text": "Rice ka 400 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "400",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 400,
+    "expected_paise": 2400
+  },
+  {
+    "id": "te-en-8",
+    "language": "te-en",
+    "text": "Rice 400 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "400",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 400,
+    "expected_paise": 2400
+  },
+  {
+    "id": "en-9",
+    "language": "en",
+    "text": "Prepare a cash sale of 450 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "450",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 450,
+    "expected_paise": 2700
+  },
+  {
+    "id": "te-9",
+    "language": "te",
+    "text": "Rice 450 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "450",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 450,
+    "expected_paise": 2700
+  },
+  {
+    "id": "hi-9",
+    "language": "hi",
+    "text": "Rice के 450 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "450",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 450,
+    "expected_paise": 2700
+  },
+  {
+    "id": "hi-en-9",
+    "language": "hi-en",
+    "text": "Rice ka 450 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "450",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 450,
+    "expected_paise": 2700
+  },
+  {
+    "id": "te-en-9",
+    "language": "te-en",
+    "text": "Rice 450 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "450",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 450,
+    "expected_paise": 2700
+  },
+  {
+    "id": "en-10",
+    "language": "en",
+    "text": "Prepare a cash sale of 500 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "500",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 500,
+    "expected_paise": 3000
+  },
+  {
+    "id": "te-10",
+    "language": "te",
+    "text": "Rice 500 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "500",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 500,
+    "expected_paise": 3000
+  },
+  {
+    "id": "hi-10",
+    "language": "hi",
+    "text": "Rice के 500 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "500",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 500,
+    "expected_paise": 3000
+  },
+  {
+    "id": "hi-en-10",
+    "language": "hi-en",
+    "text": "Rice ka 500 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "500",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 500,
+    "expected_paise": 3000
+  },
+  {
+    "id": "te-en-10",
+    "language": "te-en",
+    "text": "Rice 500 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "500",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 500,
+    "expected_paise": 3000
+  },
+  {
+    "id": "en-11",
+    "language": "en",
+    "text": "Prepare a cash sale of 550 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "550",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 550,
+    "expected_paise": 3300
+  },
+  {
+    "id": "te-11",
+    "language": "te",
+    "text": "Rice 550 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "550",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 550,
+    "expected_paise": 3300
+  },
+  {
+    "id": "hi-11",
+    "language": "hi",
+    "text": "Rice के 550 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "550",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 550,
+    "expected_paise": 3300
+  },
+  {
+    "id": "hi-en-11",
+    "language": "hi-en",
+    "text": "Rice ka 550 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "550",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 550,
+    "expected_paise": 3300
+  },
+  {
+    "id": "te-en-11",
+    "language": "te-en",
+    "text": "Rice 550 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "550",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 550,
+    "expected_paise": 3300
+  },
+  {
+    "id": "en-12",
+    "language": "en",
+    "text": "Prepare a cash sale of 600 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "600",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 600,
+    "expected_paise": 3600
+  },
+  {
+    "id": "te-12",
+    "language": "te",
+    "text": "Rice 600 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "600",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 600,
+    "expected_paise": 3600
+  },
+  {
+    "id": "hi-12",
+    "language": "hi",
+    "text": "Rice के 600 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "600",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 600,
+    "expected_paise": 3600
+  },
+  {
+    "id": "hi-en-12",
+    "language": "hi-en",
+    "text": "Rice ka 600 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "600",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 600,
+    "expected_paise": 3600
+  },
+  {
+    "id": "te-en-12",
+    "language": "te-en",
+    "text": "Rice 600 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "600",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 600,
+    "expected_paise": 3600
+  },
+  {
+    "id": "en-13",
+    "language": "en",
+    "text": "Prepare a cash sale of 650 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "650",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 650,
+    "expected_paise": 3900
+  },
+  {
+    "id": "te-13",
+    "language": "te",
+    "text": "Rice 650 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "650",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 650,
+    "expected_paise": 3900
+  },
+  {
+    "id": "hi-13",
+    "language": "hi",
+    "text": "Rice के 650 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "650",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 650,
+    "expected_paise": 3900
+  },
+  {
+    "id": "hi-en-13",
+    "language": "hi-en",
+    "text": "Rice ka 650 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "650",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 650,
+    "expected_paise": 3900
+  },
+  {
+    "id": "te-en-13",
+    "language": "te-en",
+    "text": "Rice 650 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "650",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 650,
+    "expected_paise": 3900
+  },
+  {
+    "id": "en-14",
+    "language": "en",
+    "text": "Prepare a cash sale of 700 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "700",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 700,
+    "expected_paise": 4200
+  },
+  {
+    "id": "te-14",
+    "language": "te",
+    "text": "Rice 700 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "700",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 700,
+    "expected_paise": 4200
+  },
+  {
+    "id": "hi-14",
+    "language": "hi",
+    "text": "Rice के 700 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "700",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 700,
+    "expected_paise": 4200
+  },
+  {
+    "id": "hi-en-14",
+    "language": "hi-en",
+    "text": "Rice ka 700 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "700",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 700,
+    "expected_paise": 4200
+  },
+  {
+    "id": "te-en-14",
+    "language": "te-en",
+    "text": "Rice 700 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "700",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 700,
+    "expected_paise": 4200
+  },
+  {
+    "id": "en-15",
+    "language": "en",
+    "text": "Prepare a cash sale of 750 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "750",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 750,
+    "expected_paise": 4500
+  },
+  {
+    "id": "te-15",
+    "language": "te",
+    "text": "Rice 750 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "750",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 750,
+    "expected_paise": 4500
+  },
+  {
+    "id": "hi-15",
+    "language": "hi",
+    "text": "Rice के 750 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "750",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 750,
+    "expected_paise": 4500
+  },
+  {
+    "id": "hi-en-15",
+    "language": "hi-en",
+    "text": "Rice ka 750 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "750",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 750,
+    "expected_paise": 4500
+  },
+  {
+    "id": "te-en-15",
+    "language": "te-en",
+    "text": "Rice 750 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "750",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 750,
+    "expected_paise": 4500
+  },
+  {
+    "id": "en-16",
+    "language": "en",
+    "text": "Prepare a cash sale of 800 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "800",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 800,
+    "expected_paise": 4800
+  },
+  {
+    "id": "te-16",
+    "language": "te",
+    "text": "Rice 800 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "800",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 800,
+    "expected_paise": 4800
+  },
+  {
+    "id": "hi-16",
+    "language": "hi",
+    "text": "Rice के 800 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "800",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 800,
+    "expected_paise": 4800
+  },
+  {
+    "id": "hi-en-16",
+    "language": "hi-en",
+    "text": "Rice ka 800 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "800",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 800,
+    "expected_paise": 4800
+  },
+  {
+    "id": "te-en-16",
+    "language": "te-en",
+    "text": "Rice 800 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "800",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 800,
+    "expected_paise": 4800
+  },
+  {
+    "id": "en-17",
+    "language": "en",
+    "text": "Prepare a cash sale of 850 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "850",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 850,
+    "expected_paise": 5100
+  },
+  {
+    "id": "te-17",
+    "language": "te",
+    "text": "Rice 850 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "850",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 850,
+    "expected_paise": 5100
+  },
+  {
+    "id": "hi-17",
+    "language": "hi",
+    "text": "Rice के 850 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "850",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 850,
+    "expected_paise": 5100
+  },
+  {
+    "id": "hi-en-17",
+    "language": "hi-en",
+    "text": "Rice ka 850 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "850",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 850,
+    "expected_paise": 5100
+  },
+  {
+    "id": "te-en-17",
+    "language": "te-en",
+    "text": "Rice 850 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "850",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 850,
+    "expected_paise": 5100
+  },
+  {
+    "id": "en-18",
+    "language": "en",
+    "text": "Prepare a cash sale of 900 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "900",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 900,
+    "expected_paise": 5400
+  },
+  {
+    "id": "te-18",
+    "language": "te",
+    "text": "Rice 900 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "900",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 900,
+    "expected_paise": 5400
+  },
+  {
+    "id": "hi-18",
+    "language": "hi",
+    "text": "Rice के 900 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "900",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 900,
+    "expected_paise": 5400
+  },
+  {
+    "id": "hi-en-18",
+    "language": "hi-en",
+    "text": "Rice ka 900 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "900",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 900,
+    "expected_paise": 5400
+  },
+  {
+    "id": "te-en-18",
+    "language": "te-en",
+    "text": "Rice 900 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "900",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 900,
+    "expected_paise": 5400
+  },
+  {
+    "id": "en-19",
+    "language": "en",
+    "text": "Prepare a cash sale of 950 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "950",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 950,
+    "expected_paise": 5700
+  },
+  {
+    "id": "te-19",
+    "language": "te",
+    "text": "Rice 950 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "950",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 950,
+    "expected_paise": 5700
+  },
+  {
+    "id": "hi-19",
+    "language": "hi",
+    "text": "Rice के 950 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "950",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 950,
+    "expected_paise": 5700
+  },
+  {
+    "id": "hi-en-19",
+    "language": "hi-en",
+    "text": "Rice ka 950 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "950",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 950,
+    "expected_paise": 5700
+  },
+  {
+    "id": "te-en-19",
+    "language": "te-en",
+    "text": "Rice 950 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "950",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 950,
+    "expected_paise": 5700
+  },
+  {
+    "id": "en-20",
+    "language": "en",
+    "text": "Prepare a cash sale of 1000 grams of Rice.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "1000",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 1000,
+    "expected_paise": 6000
+  },
+  {
+    "id": "te-20",
+    "language": "te",
+    "text": "Rice 1000 గ్రాములు నగదు అమ్మకానికి బిల్లు తయారు చెయ్యి.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "1000",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 1000,
+    "expected_paise": 6000
+  },
+  {
+    "id": "hi-20",
+    "language": "hi",
+    "text": "Rice के 1000 ग्राम की नकद बिक्री का बिल तैयार करो।",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "1000",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 1000,
+    "expected_paise": 6000
+  },
+  {
+    "id": "hi-en-20",
+    "language": "hi-en",
+    "text": "Rice ka 1000 gram cash bill prepare karo.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "1000",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 1000,
+    "expected_paise": 6000
+  },
+  {
+    "id": "te-en-20",
+    "language": "te-en",
+    "text": "Rice 1000 grams cash bill prepare cheyyi.",
+    "mock_tool": "prepare_sale_by_name",
+    "arguments": {
+      "items": [
+        {
+          "name": "Rice",
+          "quantity": "1000",
+          "unit": "g"
+        }
+      ]
+    },
+    "expected_quantity_g": 1000,
+    "expected_paise": 6000
+  }
+]

@@ -1,0 +1,34 @@
+name: Record delta audit
+on:
+  pull_request:
+    branches: [develop, main]
+    paths: ['app/local_sync.py', 'app/core.py', 'app/main.py', 'scripts/record_delta_audit.py', 'tests/test_record_delta.py']
+permissions:
+  contents: read
+env:
+  HISAAB_MODE: local
+  GOOGLE_API_KEY: ''
+  GEMINI_API_KEY: ''
+  GOOGLE_CLOUD_PROJECT: ''
+  HISAAB_RUNTIME_RESOURCE: ''
+  GOOGLE_GENAI_USE_VERTEXAI: 'false'
+  GOOGLE_GENAI_USE_ENTERPRISE: 'false'
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_record_delta.py tests/test_local_performance_v3.py
+      - run: python -m scripts.record_delta_audit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: record-delta
+          path: record-delta-results/
