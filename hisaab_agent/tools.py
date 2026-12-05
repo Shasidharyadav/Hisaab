@@ -279,8 +279,10 @@ class ToolRegistry:
             """Read all-time recorded sales, cash, credit, repayments and outstanding balances in paise."""
             return self.store.summary(include_low_stock=False)
         def get_recent_sales(limit:int=10)->dict:
-            """Read recent committed sales, capped at 30."""
-            return {'sales':self.store.recent('sales',min(integer(limit,1),30))}
+            """Read recent committed sales, capped at 30. Undone (voided) sales are excluded."""
+            limit=min(integer(limit,1),30)
+            live=[row for row in self.store.recent('sales') if not row.get('voided_at')]
+            return {'sales':live[:limit]}
         def customer_history(customer):
             sales = [row['sale'] for row in self.store.recent('sales')
                      if row['sale']['customer_id'] == customer['id'] and not row.get('voided_at')]

@@ -265,6 +265,20 @@ def test_voided_sales_excluded_from_purchase_history(shop):
     assert ToolRegistry(store).invoke('business_report', {'kind': 'top_products'})['products'] == []
 
 
+def test_voided_sales_hidden_from_model_sales_listings(shop):
+    store, rice, milk, soap, ravi = shop
+    kept = sell(store, [(soap, 1)], ravi, cash=0)
+    voided = sell(store, [(rice, 1000)], ravi, cash=0)
+    store.void_sale(voided['transaction_id'], 'Mistake', 'r1')
+    registry = ToolRegistry(store)
+    for result in (registry.invoke('get_recent_sales', {}),
+                   registry.invoke('business_report', {'kind': 'recent_sales'})):
+        assert [s['transaction_id'] for s in result['sales']] == [kept['transaction_id']]
+    # The limit counts live sales, so a voided sale never displaces one.
+    assert [s['transaction_id'] for s in registry.invoke('get_recent_sales', {'limit': 1})['sales']] == [
+        kept['transaction_id']]
+
+
 # 5. Record-creating tools ---------------------------------------------------
 
 def test_add_customer_tool_then_prepare_sale_for_new_customer(shop):
