@@ -2,7 +2,7 @@
 
 ## Branch workflow
 
-`main` = stable release; `develop` = integration; `feature/<name>` = scoped change. Start with git switch develop, git pull --ff-only, then git switch -c feature/<name>. Open PRs into develop, keep changes small, require passing CI and review. Do not push secrets or real customer/audio data. Do not merge main until release approval.
+`main` = stable release; `develop` = integration; `feature/<name>` = scoped change. Start with git switch develop, git pull --ff-only, then git switch -c feature/<name>. Open PRs into develop, keep changes small, and obtain explicit approval from @Shasidharyadav before merging. Scoped maintenance branches (feat/, fix/, bugfix/, hotfix/, docs/, chore/, test/, refactor/, perf/, ci/, security/) also target develop. Release PRs must originate from this repository's develop branch and target main. Do not push directly to either protected branch, force-push, delete either branch, dismiss the owner's review, or merge without required CI and resolved review threads. Do not push secrets or real customer/audio data. See [branch protection setup](docs/BRANCH_PROTECTION.md) for the GitHub rules that enforce this policy.
 
 ## Engineering standards
 
