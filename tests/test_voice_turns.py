@@ -123,4 +123,7 @@ def test_each_typed_request_gets_its_own_bubbles(server):
         expect(answers).to_have_count(2)
         expect(answers.nth(0)).to_have_text(re.compile('First answer.$'))
         expect(answers.nth(1)).to_have_text(re.compile('Second answer.$'))
+        # The answer is shown once (as a bubble), not again in the reply panel right below it.
+        expect(page.locator('#reply')).not_to_contain_text('Second answer.')
+        expect(page.locator('#reply')).to_have_attribute('data-latest', 'Second answer.')
         browser.close()
