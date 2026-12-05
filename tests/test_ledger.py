@@ -592,3 +592,34 @@ def test_instructions_ask_for_customer_names_in_english_letters():
     for text in (agent.POLICY, LIVE_INSTRUCTION):
         assert 'రవి → Ravi' in text
     assert agent.MAX_MODEL_CALLS == 6
+
+
+# Deployment docs ------------------------------------------------------------
+
+def test_deployment_doc_covers_indexes_ttl_and_admin_role():
+    doc = (ROOT / 'docs/DEPLOYMENT.md').read_text(encoding='utf-8')
+    commands = [
+        'gcloud firestore indexes composite create --project=PROJECT --collection-group=sales '
+        '--query-scope=COLLECTION --field-config=field-path=payload.sale.customer_id,order=ascending '
+        '--field-config=field-path=created,order=descending',
+        'gcloud firestore indexes composite create --project=PROJECT --collection-group=movements '
+        '--query-scope=COLLECTION --field-config=field-path=payload.entity_id,order=ascending '
+        '--field-config=field-path=created,order=descending',
+        'gcloud firestore fields ttls update delete_at --collection-group=admin_sessions --enable-ttl '
+        '--project=PROJECT',
+    ]
+    setup = doc.split('## Platform admin')[0]
+    step = next(line for line in setup.splitlines() if 'Firestore indexes and TTL' in line)
+    assert step.lstrip()[0].isdigit()
+    section = setup[setup.index(step):]
+    for command in commands:
+        assert command in section
+    assert 'READY' in section
+    # The indexes in the doc match the deployable index file.
+    indexes = json.loads((ROOT / 'firestore.indexes.json').read_text(encoding='utf-8'))['indexes']
+    assert {(i['collectionGroup'], i['fields'][0]['fieldPath']) for i in indexes} == {
+        ('sales', 'payload.sale.customer_id'), ('movements', 'payload.entity_id')}
+    # Step 2 and the admin section agree: the runtime identity needs Firebase Auth admin.
+    step2 = next(line for line in setup.splitlines() if line.startswith('2. '))
+    assert 'roles/firebaseauth.admin' in step2
+    assert 'roles/firebaseauth.admin' in doc.split('## Platform admin')[1].split('## Architecture')[0]
