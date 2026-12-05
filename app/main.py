@@ -8,6 +8,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictInt, StrictBool, Field, ConfigDict
 from starlette.concurrency import run_in_threadpool
+from anyio import CapacityLimiter, to_thread
+from anyio.lowlevel import RunVar
 from app.core import Store, Conflict, TransactionBusy
 from app.security import Security, COOKIE, SESSION_SECONDS, local_request_allowed
 from app.auth_guard import LoginLimit
@@ -258,8 +260,24 @@ def logout(request:Request):
     response=JSONResponse({'authenticated':False})
     response.delete_cookie(COOKIE,path='/',secure=True,httponly=True,samesite='strict')
     return response
+# Separate local full-snapshot admission from the default worker pool. Waiting
+# requests stay asynchronous instead of occupying threads needed by sales/summary.
+# RunVar gives each async runtime its own limiter (including test event loops).
+_local_state_limiter = RunVar('local_state_limiter')
+
+def _state_response(store):
+    return JSONResponse(store.snapshot())
+
 @app.get('/api/state')
-def state(store=Depends(store_for)): return store.snapshot()
+async def state(store=Depends(store_for)):
+    if isinstance(store, Store):
+        limiter = _local_state_limiter.get(None)
+        if limiter is None:
+            limiter = CapacityLimiter(2)
+            _local_state_limiter.set(limiter)
+        return await to_thread.run_sync(_state_response, store, limiter=limiter)
+    # Firestore is unchanged: use the usual worker pool with no local SQLite limit.
+    return await run_in_threadpool(_state_response, store)
 @app.get('/api/summary')
 def summary(store=Depends(store_for)): return store.summary()
 @app.get('/api/diagnostics')

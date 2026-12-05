@@ -96,6 +96,9 @@ def test_product_lookup_and_invoice_reuse_only_product_data(shop, monkeypatch):
     assert not catalogue_reads
     result = registry.invoke('review_invoice_lines', {'lines': [{'name': 'Rice'}, {'name': 'Milk'}]})
     assert [row['catalogue']['count'] for row in result['lines']] == [1, 1]
+    assert not catalogue_reads
+    partial = registry.invoke('review_invoice_lines', {'lines': [{'name': 'Ric'}]})
+    assert partial['lines'][0]['catalogue']['count'] == 1
     assert catalogue_reads == ['products']
 
 
@@ -385,5 +388,45 @@ def test_repeat_stock_lookup_reads_current_value(shop):
         conn.execute('update product set stock=7 where id=?', (rice['id'],))
     second = registry.invoke('search_products', {'query': 'RICE'})
     assert second['matches'][0]['stock'] == 7
-    assert registry.catalogue_index_lookups == 1
+    assert registry.catalogue_index_lookups == 2
     assert registry.catalogue_cache_hits == 1
+
+
+def test_sqlite_folded_index_preserves_unicode_collisions_and_partial_matching(tmp_path):
+    store = Store(tmp_path / 'unicode.sqlite3')
+    first = store.add_product('Straße', 'unit', 199, 10, 0)
+    customer = store.add_customer('Élodie', 1000)
+    registry = ToolRegistry(store)
+    assert registry.invoke('search_products', {'query': 'STRASSE'})['matches'] == [first]
+    assert registry.invoke('search_customers', {'query': 'éLODIE'})['matches'] == [customer]
+    assert registry.invoke('search_products', {'query': 'stra'})['count'] == 1
+    second = store.add_product('STRASSE', 'unit', 199, 10, 0)
+    ambiguous = registry.invoke('search_products', {'query': 'strasse'})
+    assert ambiguous['ambiguous'] and ambiguous['count'] == 2
+    assert {row['id'] for row in ambiguous['matches']} == {first['id'], second['id']}
+    assert ToolRegistry(store).invoke('prepare_sale_by_name', {
+        'items': [{'name': 'STRASSE', 'quantity': '1', 'unit': 'unit'}],
+    }).get('error')
+    assert not store.snapshot()['sales']
+
+
+def test_sqlite_folded_index_migrates_existing_catalogue_and_tracks_renames(tmp_path):
+    path = tmp_path / 'legacy.sqlite3'
+    original = Store(path)
+    first = original.add_product('Old Rice', 'unit', 100, 10, 0)
+    with original.connect() as conn:
+        conn.execute('DROP INDEX product_folded_name')
+        conn.execute('DROP INDEX customer_folded_name')
+    # The application opens an existing DB and recreates the indexes without
+    # rewriting catalogue rows or changing the money/stock schema.
+    store = Store(path)
+    assert store.find_exact_name('products', 'old rice') == first
+    with store.connect() as conn:
+        plan = conn.execute(
+            'EXPLAIN QUERY PLAN SELECT * FROM product WHERE hisaab_casefold(name)=? LIMIT 2',
+            ('old rice',),
+        ).fetchall()
+        assert any('product_folded_name' in row['detail'] for row in plan)
+        conn.execute('UPDATE product SET name=? WHERE id=?', ('New Rice', first['id']))
+    assert store.find_exact_name('products', 'old rice') is None
+    assert store.find_exact_name('products', 'new rice')['id'] == first['id']

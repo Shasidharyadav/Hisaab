@@ -6,7 +6,7 @@ store selected by the authenticated gateway. Model-visible results omit secrets.
 from collections import Counter, defaultdict
 from decimal import Decimal
 import asyncio, re, threading, time, uuid
-from app.core import Conflict, integer
+from app.core import Conflict, Store, integer
 from app.observability import emit,span
 
 DOMAINS={
@@ -134,11 +134,18 @@ class ToolRegistry:
         indexed = self.exact_names[cache_key]
         if fresh_values and cached and indexed:
             # Resolution cache may reuse an identity, not a stale balance/stock.
-            indexed = self.store.read(kind, indexed['id'])
-            if not indexed or indexed['name'].casefold() != q:
+            if isinstance(self.store, Store):
+                # SQLite permits legacy Unicode collisions; recheck uniqueness as well
+                # as current stock/balance on an explicit fresh lookup.
                 self.catalogue_index_lookups += 1
                 indexed = self.store.find_exact_name(kind, q)
                 self.exact_names[cache_key] = indexed
+            else:
+                indexed = self.store.read(kind, indexed['id'])
+                if not indexed or indexed['name'].casefold() != q:
+                    self.catalogue_index_lookups += 1
+                    indexed = self.store.find_exact_name(kind, q)
+                    self.exact_names[cache_key] = indexed
         if indexed:
             selected = [indexed]
         else:
