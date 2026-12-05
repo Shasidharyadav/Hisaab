@@ -13,7 +13,7 @@ if not LOG.handlers:
     handler.setFormatter(logging.Formatter('%(message)s'))
     LOG.addHandler(handler)
 _CODES=re.compile(r'^[a-zA-Z0-9_./{}:-]{1,120}$',re.ASCII)
-_EVENTS={'http_request','ws_session','agent_workflow','agent_tool','database','provider','approval','client_event','startup','shutdown'}
+_EVENTS={'http_request','ws_session','agent_workflow','agent_tool','database','provider','approval','client_event','startup','shutdown','admin'}
 _STATUS={'ok','error','cancelled','rejected','timeout','aborted','complete','unavailable'}
 _CHANNELS={'voice','text','briefing','scheduled','document','evaluation','mobile','managed','unknown'}
 def code(value,default='unknown'):
@@ -46,6 +46,9 @@ def emit(event,*,status='ok',elapsed_ms=None,operation=None,channel=None,status_
         if operation is not None:entry['operation']=code(operation)
         if channel is not None:entry['channel']=channel if channel in _CHANNELS else 'unknown'
         if method in {'GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','WS'}:entry['method']=method
+        # Admin audit: opaque Firebase uids only (never email or other PII).
+        for key in ('actor','subject'):
+            if key in metrics:entry[key]=code(metrics[key])
         if number(status_code):entry['status_code']=int(status_code)
         if number(elapsed_ms):entry['elapsed_ms']=round(elapsed_ms,2)
         for key in ('input_tokens','output_tokens','total_tokens','model_calls','distinct_agents','tool_calls',
