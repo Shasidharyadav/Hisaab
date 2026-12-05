@@ -152,7 +152,19 @@ function openDB(owner=sessionKey){if(!owner)return Promise.reject(Error('Sign in
 async function dbOp(mode,fn,owner=sessionKey){const db=await openDB(owner);try{return await new Promise((res,rej)=>{const tx=db.transaction('queue',mode);const req=fn(tx.objectStore('queue'));tx.oncomplete=()=>res(req.result);tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error)})}finally{db.close()}}
 async function queueAudio(parts){const epoch=sessionEpoch,owner=sessionKey;if(!parts.length||!owner)return;const total=parts.reduce((a,b)=>a+b.byteLength,0);if(total<3200)return;if(!confirm(tr('Save this recording locally for later review and processing? It will not commit anything.')))return;const records=await dbOp('readonly',s=>s.getAll(),owner);if(epoch!==sessionEpoch)return;if(records.length>=10)throw Error('Offline queue is full; delete an old recording.');await dbOp('readwrite',s=>s.put({id:crypto.randomUUID(),created:Date.now(),pcm:new Blob(parts,{type:'application/octet-stream'})}),owner);if(epoch===sessionEpoch)await renderQueue()}
 async function renderQueue(){const epoch=sessionEpoch,owner=sessionKey;const records=await dbOp('readonly',s=>s.getAll(),owner);if(epoch!==sessionEpoch)return;const recent=records.filter(x=>Date.now()-x.created<86400000);for(const x of records.filter(x=>Date.now()-x.created>=86400000))await dbOp('readwrite',s=>s.delete(x.id),owner);if(epoch!==sessionEpoch)return;$('queueCount').textContent=recent.length+' queued';const el=$('queue');el.replaceChildren();if(!recent.length){el.textContent='No saved recordings. Audio expires after 24 hours.';return}for(const item of recent){const d=document.createElement('div');d.className='queue-row';d.textContent='Queued audio · '+new Date(item.created).toLocaleString()+' ';const replay=document.createElement('button');replay.type='button';replay.className='primary';replay.textContent=item.processed?'Process again':'Process';replay.disabled=!cloud||!navigator.onLine;replay.onclick=async()=>{if(epoch!==sessionEpoch||draft||recording||connecting||replaying)return;if(item.processed&&!confirm('This audio was already processed. Review carefully to avoid a duplicate sale. Continue?'))return;try{await ensureAudio();await connect();if(epoch!==sessionEpoch)return;const socket=ws;replaying=item.id;const buf=await item.pcm.arrayBuffer();for(let i=0;i<buf.byteLength;i+=3200){if(epoch!==sessionEpoch||socket!==ws||socket.readyState!==WebSocket.OPEN)throw Error('Voice session closed.');socket.send(buf.slice(i,i+3200));await new Promise(r=>setTimeout(r,100))}if(epoch===sessionEpoch&&socket===ws&&socket.readyState===WebSocket.OPEN){socket.voiceStoppedAt=performance.now();socket.send(JSON.stringify({type:'end_audio'}))}}catch(e){if(epoch===sessionEpoch)replaying=null;note(e.message,true)}};const del=document.createElement('button');del.type='button';del.className='secondary';del.textContent='Delete';del.onclick=async()=>{if(epoch!==sessionEpoch)return;await dbOp('readwrite',s=>s.delete(item.id),owner);if(epoch===sessionEpoch)await renderQueue()};d.append(replay,del);el.append(d)}}
-async function ensureAudio(){if(!ctx){const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('Audio is not supported.');ctx=new AC();if(!ctx.audioWorklet)throw Error('Use a current browser over HTTPS.');await ctx.audioWorklet.addModule('/assets/audio-worklet.js')}await ctx.resume()}
+async function ensureAudio(){
+    if(!ctx){
+        const AC=window.AudioContext||window.webkitAudioContext;
+        if(!AC)throw Error('Audio is not supported.');
+        const audio=new AC();
+        try{
+            if(!audio.audioWorklet)throw Error('Use a current browser over HTTPS.');
+            await audio.audioWorklet.addModule('/assets/audio-worklet.js');
+            ctx=audio;
+        }catch(error){await audio.close().catch(()=>{});throw error}
+    }
+    await ctx.resume();
+}
 function stopPlayback(){ttsEpoch++;try{ttsNode?.stop()}catch{};ttsNode=null;for(const node of playing){try{node.stop()}catch{}}playing=[];playAt=0;$('waveform').classList.remove('speaking');$('mutePlayback').hidden=true} $('mutePlayback').onclick=()=>stopPlayback();
 function playPCM(buf){if(!ctx)return;const raw=new Int16Array(buf);const audio=ctx.createBuffer(1,raw.length,24000),out=audio.getChannelData(0);for(let i=0;i<raw.length;i++)out[i]=raw[i]/32768;const node=ctx.createBufferSource();node.buffer=audio;node.connect(ctx.destination);playAt=Math.max(ctx.currentTime,playAt);node.start(playAt);playAt+=audio.duration;playing.push(node);$('waveform').classList.add('speaking');$('mutePlayback').hidden=false;node.onended=()=>{playing=playing.filter(x=>x!==node);if(!playing.length){$('waveform').classList.remove('speaking');$('mutePlayback').hidden=true}}}
 let voicePreview = null;
@@ -250,8 +262,69 @@ async function connect(){
 }
 
 function pcm16(input,rate){const ratio=rate/16000,len=Math.floor(input.length/ratio),out=new Int16Array(len);for(let i=0;i<len;i++){const start=Math.floor(i*ratio),end=Math.max(start+1,Math.floor((i+1)*ratio));let sum=0;for(let k=start;k<end&&k<input.length;k++)sum+=input[k];const v=Math.max(-1,Math.min(1,sum/(end-start)));out[i]=v<0?v*32768:v*32767}return out.buffer}
-let maxTimer=null,recordTimer=null,recordStart=0,stopping=false;
-$('mic').onclick=async()=>{const epoch=sessionEpoch;if(draft||recording||connecting||replaying||stopping||$('command').dataset.busy||$('orb').classList.contains('processing'))return;try{clearVoicePreview();$('liveProgress').textContent='';$('currentWorkflow').replaceChildren();if(!navigator.mediaDevices)throw Error('Microphone requires localhost or HTTPS.');await ensureAudio();if(speechFallback){if(!navigator.onLine)throw Error('Speech fallback requires internet.');if(ws){const previous=ws;ws=null;try{previous.close()}catch{}}}else if(cloud&&navigator.onLine){try{await connect()}catch(e){note(e.message+' Recording may be queued locally.',true)}}else if(!confirm('Cloud unavailable. Record audio to queue for later review?'))return;if(ws)delete ws.voiceStoppedAt;stopPlayback();const acquired=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});if(epoch!==sessionEpoch){acquired.getTracks().forEach(t=>t.stop());return}stream=acquired;source=ctx.createMediaStreamSource(stream);processor=new AudioWorkletNode(ctx,'hisaab-pcm');chunks=[];recording=true;processor.port.onmessage=e=>{if(!recording)return;if(e.data.level!==undefined)$('waveform').style.setProperty('--level',String(Math.max(.25,Math.min(1.25,e.data.level*8))));if(e.data.pcm){chunks.push(e.data.pcm);if(!speechFallback&&ws&&ws.readyState===WebSocket.OPEN&&ws.ready)ws.send(e.data.pcm)}};source.connect(processor);const mute=ctx.createGain();mute.gain.value=0;processor.connect(mute);mute.connect(ctx.destination);$('orb').classList.add('recording');$('waveform').classList.add('recording');$('voiceHeading').textContent=tr('Listening…');$('liveLabel').textContent='LISTENING';$('timer').hidden=false;recordStart=Date.now();$('timer').textContent='00:00';recordTimer=setInterval(()=>{$('timer').textContent='00:'+String(Math.min(59,Math.floor((Date.now()-recordStart)/1000))).padStart(2,'0')},250);$('mic').disabled=true;$('stop').disabled=false;$('voiceStatus').textContent=tr('Listening…');maxTimer=setTimeout(()=>stopRecording(),speechFallback?29000:60000)}catch(e){note(e.message,true)}};
+let maxTimer=null,recordTimer=null,recordStart=0,stopping=false,startingRecording=false,recordMute=null;
+$('mic').onclick=async()=>{
+    const epoch=sessionEpoch;
+    if(draft||recording||connecting||startingRecording||replaying||stopping||$('command').dataset.busy||$('orb').classList.contains('processing'))return;
+    startingRecording=true;
+    $('mic').disabled=true;
+    let acquired=null,input=null,worklet=null,mute=null;
+    try{
+        clearVoicePreview();$('liveProgress').textContent='';$('currentWorkflow').replaceChildren();
+        if(!navigator.mediaDevices)throw Error('Microphone requires localhost or HTTPS.');
+        await ensureAudio();
+        if(epoch!==sessionEpoch)return;
+        if(speechFallback){
+            if(!navigator.onLine)throw Error('Speech fallback requires internet.');
+            if(ws){const previous=ws;ws=null;try{previous.close()}catch{}}
+        }else if(cloud&&navigator.onLine){
+            try{await connect()}catch(e){if(epoch!==sessionEpoch)return;note(e.message+' Recording may be queued locally.',true)}
+        }else if(!confirm('Cloud unavailable. Record audio to queue for later review?'))return;
+        if(epoch!==sessionEpoch)return;
+        if(ws)delete ws.voiceStoppedAt;
+        stopPlayback();
+        $('voiceStatus').textContent='Starting microphone…';
+        acquired=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+        if(epoch!==sessionEpoch)return;
+        input=ctx.createMediaStreamSource(acquired);
+        worklet=new AudioWorkletNode(ctx,'hisaab-pcm');
+        mute=ctx.createGain();mute.gain.value=0;
+        chunks=[];
+        worklet.port.onmessage=e=>{
+            if(epoch!==sessionEpoch||!recording||processor!==worklet)return;
+            if(e.data.level!==undefined)$('waveform').style.setProperty('--level',String(Math.max(.25,Math.min(1.25,e.data.level*8))));
+            if(e.data.pcm){
+                chunks.push(e.data.pcm);
+                if(!speechFallback&&ws&&ws.readyState===WebSocket.OPEN&&ws.ready)ws.send(e.data.pcm);
+            }
+        };
+        input.connect(worklet);worklet.connect(mute);mute.connect(ctx.destination);
+        stream=acquired;source=input;processor=worklet;recordMute=mute;recording=true;
+        acquired=null;input=null;mute=null;
+        $('orb').classList.add('recording');$('waveform').classList.add('recording');
+        $('voiceHeading').textContent=tr('Listening…');$('liveLabel').textContent='LISTENING';
+        $('timer').hidden=false;recordStart=Date.now();$('timer').textContent='00:00';
+        recordTimer=setInterval(()=>{$('timer').textContent='00:'+String(Math.min(59,Math.floor((Date.now()-recordStart)/1000))).padStart(2,'0')},250);
+        $('stop').disabled=false;$('voiceStatus').textContent=tr('Listening…');
+        maxTimer=setTimeout(()=>stopRecording(),speechFallback?29000:60000);
+    }catch(e){
+        if(epoch!==sessionEpoch)return;
+        if(recording)releaseRecording();
+        speechFallback=false;
+        const failedSocket=ws;ws=null;try{failedSocket?.close()}catch{}
+        $('liveLabel').textContent=tr('READY');
+        $('voiceStatus').textContent='Microphone could not start. Try again.';
+        note(e.message||'Microphone could not start.',true);
+    }finally{
+        if(acquired){
+            try{input?.disconnect()}catch{}
+            try{worklet?.disconnect()}catch{}
+            try{mute?.disconnect()}catch{}
+            acquired.getTracks().forEach(t=>t.stop());
+        }
+        if(epoch===sessionEpoch){startingRecording=false;if(!recording)$('mic').disabled=false}
+    }
+};
 function flushRecording(port){
     return new Promise((resolve,reject)=>{
         function complete(){
@@ -271,9 +344,12 @@ function flushRecording(port){
 }
 function releaseRecording(){
     recording=false;
-    processor.disconnect();
-    source.disconnect();
-    stream.getTracks().forEach(track=>track.stop());
+    try{processor?.disconnect()}catch{}
+    try{source?.disconnect()}catch{}
+    try{recordMute?.disconnect()}catch{}
+    stream?.getTracks().forEach(track=>track.stop());
+    processor=null;source=null;stream=null;recordMute=null;
+    clearTimeout(maxTimer);clearInterval(recordTimer);$('timer').hidden=true;$('stop').disabled=true;
     $('orb').classList.remove('recording');
     $('waveform').classList.remove('recording');
     $('voiceHeading').textContent=tr('Tap to speak');
@@ -337,10 +413,10 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installProm
 $('install').onclick=async()=>{closeSheet('settings');if(installPrompt){await installPrompt.prompt();installPrompt=null}else $('installDialog').showModal()};$('closeInstall').onclick=()=>$('installDialog').close();
 function net(){const p=$('cloud'),label=$('connectionLabel');for(const el of [p,label]){el.classList.toggle('offline',!navigator.onLine);el.classList.toggle('online',navigator.onLine&&cloud)}const status=!navigator.onLine?'Offline':cloud?'Assistant available':'Local workspace';$('cloudText').textContent=tr(status);label.lastElementChild.textContent=tr(status)}
 window.addEventListener('online',()=>{net();refresh().catch(()=>{})});window.addEventListener('offline',net);
-function lock(){sessionEpoch++;clearVoicePreview();stopping=false;replaying=null;speechEpoch++;speechFallback=false;ttsEpoch++;try{ttsNode?.stop()}catch{};sessionKey=null;$('engineeringDiagnostics').textContent='Load measured, shop-scoped statistics.';$('diagnosticsScope').textContent='';const oldSocket=ws;ws=null;try{oldSocket?.close()}catch{};if(recording){recording=false;clearTimeout(maxTimer);clearInterval(recordTimer);try{processor.disconnect();source.disconnect();stream.getTracks().forEach(t=>t.stop())}catch{}chunks=[];$('timer').hidden=true;$('orb').classList.remove('recording','processing');$('waveform').classList.remove('recording');$('stop').disabled=true;$('mic').disabled=false}for(const d of document.querySelectorAll('dialog[open]'))d.close();stopPlayback();$('receiptBody').replaceChildren();receiptReference='';$('currentWorkflow').replaceChildren();$('liveProgress').textContent='';workflows=[];alerts=null;$('documentResult').textContent='';$('briefingResult').textContent='';renderIntelligence();state={products:[],customers:[],sales:[],events:[],movements:[]};summary=null;telemetry=[];loaded=false;showDraft(null);render();$('transcript').replaceChildren();$('reply').textContent='';$('instruction').value='';$('queue').replaceChildren();$('queueCount').textContent='0 '+tr('Saved recordings');$('main').hidden=true;document.querySelector('.bottom-nav').hidden=true;$('authGate').hidden=false;$('logout').hidden=true}
+function lock(){sessionEpoch++;clearVoicePreview();stopping=false;startingRecording=false;replaying=null;speechEpoch++;speechFallback=false;ttsEpoch++;try{ttsNode?.stop()}catch{};sessionKey=null;$('engineeringDiagnostics').textContent='Load measured, shop-scoped statistics.';$('diagnosticsScope').textContent='';const oldSocket=ws;ws=null;try{oldSocket?.close()}catch{};if(recording){releaseRecording();chunks=[];$('timer').hidden=true;$('orb').classList.remove('recording','processing');$('waveform').classList.remove('recording');$('stop').disabled=true;$('mic').disabled=false}$('mic').disabled=false;$('orb').classList.remove('processing');for(const d of document.querySelectorAll('dialog[open]'))d.close();stopPlayback();$('receiptBody').replaceChildren();receiptReference='';$('currentWorkflow').replaceChildren();$('liveProgress').textContent='';workflows=[];alerts=null;$('documentResult').textContent='';$('briefingResult').textContent='';renderIntelligence();state={products:[],customers:[],sales:[],events:[],movements:[]};summary=null;telemetry=[];loaded=false;showDraft(null);render();$('transcript').replaceChildren();$('reply').textContent='';$('instruction').value='';$('queue').replaceChildren();$('queueCount').textContent='0 '+tr('Saved recordings');$('main').hidden=true;document.querySelector('.bottom-nav').hidden=true;$('authGate').hidden=false;$('logout').hidden=true}
 async function enter(){const s=await api('session');sessionEpoch++;sessionKey=s.shop_id+'-'+s.uid;$('authGate').hidden=true;$('main').hidden=false;document.querySelector('.bottom-nav').hidden=false;$('logout').hidden=!authRequired;await refresh();await renderQueue().catch(()=>{})}
 $('loginForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const b=e.target.querySelector('button');b.disabled=true;$('authError').textContent='';try{await api('login',{email:f.get('email'),password:f.get('password')});e.target.reset();await enter()}catch(err){$('authError').textContent=err.message}finally{b.disabled=false}};
-$('logout').onclick=async()=>{if(recording||committing||$('command').dataset.busy){note('Finish the current operation before signing out.',true);return}try{await api('logout',{});location.reload()}catch(err){note(err.message,true)}};
+$('logout').onclick=async()=>{if(recording||startingRecording||committing||$('command').dataset.busy){note('Finish the current operation before signing out.',true);return}try{await api('logout',{});location.reload()}catch(err){note(err.message,true)}};
 document.querySelectorAll('[data-prompt]').forEach(b=>b.onclick=()=>{navigate('voice');$('instruction').value=tr(b.dataset.prompt);$('instruction').focus();});
 function updateEstimate(){let total=0n;try{for(const row of $('items').querySelectorAll('.item')){const p=state.products.find(x=>x.id===row.querySelector('select').value),q=Number(row.querySelector('input').value);if(p&&Number.isSafeInteger(q)&&q>0){const basis=BigInt(p.basis);total+=(BigInt(p.price)*BigInt(q)+basis/2n)/basis}}$('saleEstimate').textContent=total<=1000000000000n?money(Number(total)):'Review required'}catch{$('saleEstimate').textContent=tr('Review required')}}
 $('sale').addEventListener('input',updateEstimate);$('sale').addEventListener('change',updateEstimate);new MutationObserver(updateEstimate).observe($('items'),{childList:true,subtree:true});
