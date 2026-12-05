@@ -19,6 +19,8 @@ Reviewed the `develop` baseline at `6dcd514aab5ce671bae252ed832bf1a95a32cf84`, r
 
 | V3-11 | Medium | The NDJSON producer could queue the final result ahead of pending progress callbacks. A disconnected response could leave a prepared draft active before the result was delivered. | The final event queues after progress. Closing the generator cancels an unpublished draft. An isolated regression closes after the first progress event and verifies approval is rejected. |
 
+| V3-12 | High | The baseline environment template selected Gemini 2.5 Flash after its October 20, 2026 retirement, and 2.5 Live ahead of its December 13, 2026 retirement. | The template uses Gemini 3.5 Flash-Lite and Gemini 3.8 Live in the shared `asia-south1` model endpoint. The SDK test verifies the latter's blocking tool declarations. Verify staging entitlement and actual first-response latency. [Google lifecycle table](https://cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions) |
+
 ## Trust boundaries and open risks
 
 | Surface | Existing controls preserved | Further evidence needed |
@@ -29,4 +31,4 @@ Reviewed the `develop` baseline at `6dcd514aab5ce671bae252ed832bf1a95a32cf84`, r
 | Offline/reconnect and operations | Public-shell-only service-worker cache, authenticated app paths, user-controlled offline audio, existing monitoring. | Data-retention review on real devices, automatic voice reconnect behaviour, first-response traces across the edge. |
 | Supply chain and deployment | Pinned actions and base digests, separate image scans and SBOMs, non-root runtime. | Fresh artifacts for every deployed digest, review any unresolved advisories, IAM and release sign-off. |
 
-The repository-level evidence shows eleven confirmed findings addressed in this PR. It does not establish fleet latency, a vulnerability-free image or production readiness. [Performance report](V3_PERFORMANCE_REPORT.md) · [Remaining work](V3_REMAINING_WORK.md)
+The repository-level evidence shows twelve confirmed findings addressed in this PR. It does not establish fleet latency, a vulnerability-free image or production readiness. [Performance report](V3_PERFORMANCE_REPORT.md) · [Remaining work](V3_REMAINING_WORK.md)

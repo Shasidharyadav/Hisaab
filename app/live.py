@@ -14,8 +14,15 @@ MAX_SESSION_TOOL_CALLS = 32
 MAX_TOOL_RESULT_BYTES = 16_000
 
 
-def live_declarations(registry):
-    return [function_tool(fn)._get_declaration() for fn in registry.interactive_tools().values()]
+def live_declarations(registry, model):
+    declarations = [function_tool(fn)._get_declaration() for fn in registry.interactive_tools().values()]
+    if model.rsplit('/', 1)[-1] == 'gemini-3.8-live':
+        from google.genai import types
+
+        # The Live provider can cancel blocking calls when it receives new user input.
+        for declaration in declarations:
+            declaration.behavior = types.Behavior.BLOCKING
+    return declarations
 
 
 class LiveWorkflows:
@@ -124,6 +131,7 @@ async def bridge(ws, store):
             vertexai=True, project=os.environ['GOOGLE_CLOUD_PROJECT'],
             location=os.getenv('GOOGLE_CLOUD_LOCATION', 'us-central1'),
         )
+        model = os.environ['GEMINI_LIVE_MODEL']
         config = {
             'response_modalities': ['AUDIO'],
             'input_audio_transcription': {},
@@ -131,11 +139,13 @@ async def bridge(ws, store):
             'system_instruction': POLICY + (
                 ' Call the business functions directly. For routine work choose one high-level function. '
                 'Keep the original quantity, unit and amount when preparing a draft. '
-                'Describe a draft as awaiting review. Ask before guessing an ambiguous identity.'
+                'Describe a draft as awaiting review. Ask before guessing an ambiguous identity. '
+                'When a search finds no exact record, explain the result and ask for clarification. '
+                'Do not repeat searches with slight variations or retry draft preparation silently.'
             ),
-            'tools': [types.Tool(function_declarations=live_declarations(ToolRegistry(store)))],
+            'tools': [types.Tool(function_declarations=live_declarations(ToolRegistry(store), model))],
         }
-        async with client.aio.live.connect(model=os.environ['GEMINI_LIVE_MODEL'], config=config) as session:
+        async with client.aio.live.connect(model=model, config=config) as session:
             async def send_responses(responses):
                 await session.send_tool_response(function_responses=[
                     types.FunctionResponse(id=call_id, name=name, response=result)
@@ -205,7 +215,7 @@ async def bridge(ws, store):
                         if sc.turn_complete:
                             await workflows.finish(mark_draft)
                             metric = {
-                                'kind': 'gemini_live_turn', 'model': os.environ['GEMINI_LIVE_MODEL'],
+                                'kind': 'gemini_live_turn', 'model': model,
                                 'server_end_to_first_audio_ms': first_audio,
                                 'server_end_to_draft_ms': first_draft,
                                 'session_input_audio_seconds': sent_bytes / 32000,
