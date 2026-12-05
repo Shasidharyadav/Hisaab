@@ -75,8 +75,8 @@ class LiveWorkflows:
             if not self.pending.done():
                 raise ValueError('Overlapping Live tool batches')
             self.pending.result()
-        remaining = MAX_SESSION_TOOL_CALLS - self.attempts
-        self.turn_ids.update(call.id for call in calls[:remaining] if call.id and call.id not in self.seen_ids)
+        if self.attempts < MAX_SESSION_TOOL_CALLS:
+            self.turn_ids.update(call.id for call in calls if call.id and call.id not in self.seen_ids)
         self.pending = asyncio.create_task(self._run(calls))
 
     async def finish(self, after_draft_sent):

@@ -32,7 +32,9 @@ async def run_quick_report(store, kind, channel='text', progress=None):
         raise Conflict('The report is unavailable.')
     if kind == 'low_stock':
         products = ', '.join(f"{p['name']} ({p['stock']} {p['unit']})" for p in result['products'][:5])
-        reply = f"{result['count']} low-stock products. {products}" if products else 'No products are low on stock.'
+        count = result['count']
+        label = 'product' if count == 1 else 'products'
+        reply = f'{count} low-stock {label}. {products}' if products else 'No products are low on stock.'
     elif kind == 'credit':
         customers = ', '.join(f"{c['name']} ({_rupees(c['balance'])})" for c in result['customers'][:5])
         reply = f"Outstanding credit: {_rupees(result['outstanding'])}." + (f" {customers}" if customers else '')

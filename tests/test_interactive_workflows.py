@@ -214,3 +214,23 @@ def test_model_and_tool_budgets_stop_excess_execution(shop):
     assert record['model_calls'] == MAX_MODEL_CALLS
     assert record['model_agents'] == ['hisaab_orchestrator']
     assert len(record['steps']) == MAX_TOOL_CALLS
+
+
+def test_live_can_cancel_new_call_after_duplicate_at_session_limit(shop):
+    from app.live import MAX_SESSION_TOOL_CALLS
+
+    async def scenario():
+        store, _, _, _ = shop
+
+        async def respond(_):
+            pytest.fail('Cancelled batch should not reply')
+
+        workflow = LiveWorkflows(Socket(), store, respond)
+        workflow.attempts = MAX_SESSION_TOOL_CALLS - 1
+        workflow.seen_ids.add('duplicate')
+        duplicate = SimpleNamespace(id='duplicate', name='search_products', args={'query': 'Rice'})
+        await workflow.start([duplicate, live_call()])
+        assert workflow.is_cancelled_by(['provider-call'])
+        await workflow.discard()
+
+    asyncio.run(scenario())
