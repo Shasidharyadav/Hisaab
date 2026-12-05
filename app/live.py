@@ -10,6 +10,7 @@ from app.observability import emit, model_usage, number, observed, record_teleme
 from hisaab_agent.adk_tools import function_tool
 from hisaab_agent.agent import MAX_TOOL_CALLS, POLICY
 from hisaab_agent.tools import ToolRegistry
+from hisaab_agent.live_input import AudioTurnInput, manual_endpointing
 
 MAX_SESSION_TOOL_CALLS = 32
 MAX_TOOL_RESULT_BYTES = 16_000
@@ -227,29 +228,34 @@ async def bridge(ws, store):
     client = None
     workflows = None
     try:
-        from google import genai
         from google.genai import types
+        from hisaab_agent.provider import create_client, live_model, provider
 
-        client = genai.Client(
-            vertexai=True, project=os.environ['GOOGLE_CLOUD_PROJECT'],
-            location=os.getenv('GOOGLE_CLOUD_LOCATION', 'us-central1'),
-        )
-        model = os.environ['GEMINI_LIVE_MODEL']
+        client = create_client()
+        model = live_model()
+        manual = manual_endpointing(provider(), model)
         config = {
             'response_modalities': ['AUDIO'],
             'input_audio_transcription': {},
             'output_audio_transcription': {},
             'system_instruction': POLICY + (
-                ' Call the business functions directly. For routine work choose one high-level function. '
+                ' Call the business functions directly. For a clear actionable sale, received stock or customer repayment, call the matching preparation tool before speaking a result. '
+                'If a customer paid or repaid money, use prepare_repayment_by_name with the spoken customer name and rupee amount; do not merely acknowledge payment. '
+                'For a multi-item bill with a cash/credit split use prepare_sale_by_name once with all items, the spoken customer name and cash amount. '
+                'These high-level functions resolve names and validate the ledger themselves: do not search first if the supplied details are sufficient. '
+                'Preparing a draft is review only, not approval. If details are genuinely unclear or the tool reports a problem, ask a focused question instead of guessing. '
                 'Keep the original quantity, unit and amount when preparing a draft. '
-                'After preparing a sale draft, briefly ask the merchant to review the displayed bill. '
+                'After any successful draft, say only a brief review instruction (one short sentence in the merchant language). Do not repeat all line items or totals unless asked. '
                 'Speak any issue that blocks approval. Ask before guessing an ambiguous identity. '
                 'When a search finds no exact record, explain the result and ask for clarification. '
                 'Do not repeat searches with slight variations or retry draft preparation silently.'
             ),
             'tools': [types.Tool(function_declarations=live_declarations(ToolRegistry(store), model))],
         }
+        if manual:
+            config['realtime_input_config'] = {'automatic_activity_detection': {'disabled': True}}
         async with client.aio.live.connect(model=model, config=config) as session:
+            audio_input = AudioTurnInput(session, types, manual=manual)
             async def send_responses(responses):
                 await session.send_tool_response(function_responses=[
                     types.FunctionResponse(id=call_id, name=name, response=result)
@@ -271,16 +277,15 @@ async def bridge(ws, store):
                         sent_bytes += len(data)
                         if len(data) % 2 or len(data) > 65536 or sent_bytes > 32000 * 300:
                             raise ValueError('Audio session limit')
-                        await session.send_realtime_input(
-                            audio=types.Blob(data=data, mime_type='audio/pcm;rate=16000'),
-                        )
+                        await audio_input.send(data)
                     elif message.get('text'):
                         control = json.loads(message['text'])
                         if not isinstance(control, dict):
                             continue
                         if control.get('type') == 'end_audio':
-                            workflows.turn.end_at = time.perf_counter()
-                            await session.send_realtime_input(audio_stream_end=True)
+                            if audio_input.active:
+                                workflows.turn.end_at = time.perf_counter()
+                            await audio_input.end()
                         elif control.get('type') == 'client_timing':
                             workflows.report_client_timing(control)
 
@@ -339,7 +344,7 @@ async def bridge(ws, store):
     except Exception:
         emit('provider', operation='gemini_live_failure', status='error', channel='voice')
         try:
-            await ws.send_json({'type': 'error', 'text': 'Live connection failed. Check Cloud project, model entitlement and ADC.'})
+            await ws.send_json({'type': 'error', 'text': 'Live connection failed. Check configured credentials, model access and quota.'})
             await ws.close(code=1011)
         except Exception:
             pass

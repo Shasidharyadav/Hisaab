@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core import Store, Conflict, TransactionBusy
 from app.security import Security, COOKIE, SESSION_SECONDS, local_request_allowed
 from app.auth_guard import LoginLimit
+from hisaab_agent.provider import ai_configured
 from app.observability import ObservabilityMiddleware,configure,shutdown,emit,shop_diagnostics
 BASE=Path(__file__).resolve().parents[1]
 log=logging.getLogger('hisaab')
@@ -144,7 +145,7 @@ def service_worker(): return FileResponse(BASE/'static/sw.js',media_type='applic
 @app.get('/healthz')
 def health(): return {'status':'ok'}
 @app.get('/api/config')
-def config(): return {'cloud_configured':bool(os.getenv('GOOGLE_CLOUD_PROJECT')),'local_only':not security.production,'authentication_required':security.production,'capabilities':capabilities()}
+def config(): return {'cloud_configured':ai_configured(),'local_only':not security.production,'authentication_required':security.production,'capabilities':capabilities()}
 @app.get('/api/localization/languages')
 def localization_languages():
     from app.translations import cached_public,version
@@ -188,7 +189,7 @@ def mobile_login(req:Login,request:Request):
 
 @app.post('/api/mobile/voice')
 async def mobile_voice(req:Audio,store=Depends(store_for)):
-    if not os.getenv('GOOGLE_CLOUD_PROJECT'):raise HTTPException(503,'Assistant is not configured.')
+    if not ai_configured():raise HTTPException(503,'Assistant is not configured.')
     from hisaab_agent.mobile_voice import decode_recording,transcribe
     raw=call(decode_recording,req.data)
     if security.production:await run_in_threadpool(call,store.consume_ai_quota,'text',security.text_limit)
@@ -301,14 +302,14 @@ def alerts(store=Depends(store_for)):
 def latest_briefing(store=Depends(store_for)):return store.latest_briefing()
 @app.post('/api/agent/briefing')
 async def briefing(store=Depends(store_for)):
-    if not os.getenv('GOOGLE_CLOUD_PROJECT'):raise HTTPException(503,'Configure Google Cloud project and ADC.')
+    if not ai_configured():raise HTTPException(503,'Configure Gemini API key or Google Cloud project and ADC.')
     if security.production:await run_in_threadpool(call,store.consume_ai_quota,'text',security.text_limit)
     from hisaab_agent.proactive import generate_briefing
     try:return await asyncio.wait_for(generate_briefing(store),timeout=60)
     except Exception:raise HTTPException(502,'Agent briefing failed.')
 @app.post('/api/agent/document')
 async def document(req:Document,store=Depends(store_for)):
-    if not os.getenv('GOOGLE_CLOUD_PROJECT'):raise HTTPException(503,'Configure Google Cloud project and ADC.')
+    if not ai_configured():raise HTTPException(503,'Configure Gemini API key or Google Cloud project and ADC.')
     from hisaab_agent.documents import decode_image,review_document
     raw=call(decode_image,req.data,req.mime)
     if security.production:await run_in_threadpool(call,store.consume_ai_quota,'text',security.text_limit)
@@ -321,8 +322,8 @@ async def authorize_command(text, store):
         raise HTTPException(400, 'Enter a valid instruction.')
     if quick_report(text) is not None:
         return
-    if not os.getenv('GOOGLE_CLOUD_PROJECT'):
-        raise HTTPException(503, 'Configure Google Cloud project and ADC to enable ADK.')
+    if not ai_configured():
+        raise HTTPException(503, 'Configure Gemini API key or Google Cloud project and ADC to enable ADK.')
     if security.production:
         await run_in_threadpool(call, store.consume_ai_quota, 'text', security.text_limit)
 
@@ -371,8 +372,8 @@ async def live(ws:WebSocket):
         except (PermissionError,Conflict):
             await ws.close(code=1008);return
     else: store=local_store
-    if not os.getenv('GOOGLE_CLOUD_PROJECT'):
-        await ws.accept(); await ws.send_json({'type':'error','text':'Google Cloud credentials/project not configured.'}); await ws.close(); return
+    if not ai_configured():
+        await ws.accept(); await ws.send_json({'type':'error','text':'Gemini credentials not configured.'}); await ws.close(); return
     from app.live import bridge
     async def recheck():
         if not security.production:return
