@@ -1,0 +1,315 @@
+"""Credit (udhaar) page: customer list, customer sheet + ledger, credit limits, undo sale, header sign-out.
+
+The ledger, limit and void endpoints are mocked with page.route so these tests run without them.
+"""
+import json
+import os
+import re
+import pytest
+pytest.importorskip('playwright.sync_api')
+from playwright.sync_api import sync_playwright, expect
+
+SKIP_SETUP = "localStorage.setItem('hisaab-setup-skipped:local-local','1')"
+UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+SHOTS = os.environ.get('HISAAB_SCREENSHOTS')
+
+PRODUCTS = [{'id': 'p1', 'name': 'Rice', 'unit': 'g', 'price': 6000, 'stock': 5000, 'threshold': 1000, 'basis': 1000}]
+CUSTOMERS = [
+    {'id': 'c1', 'name': 'Asha', 'balance': 50000, 'credit_limit': 100000},
+    {'id': 'c2', 'name': 'Bala', 'balance': 150000, 'credit_limit': 100000},
+    {'id': 'c3', 'name': 'Chitra', 'balance': 0, 'credit_limit': 0},
+    {'id': 'c4', 'name': 'Dev', 'balance': 20000, 'credit_limit': 0},
+]
+SALE = {'transaction_id': 's1', 'status': 'committed', 'sale': {
+    'customer_id': 'c2', 'customer': 'Bala', 'total': 12000, 'cash': 0, 'credit': 12000,
+    'items': [{'product_id': 'p1', 'name': 'Rice', 'quantity': 2000, 'unit': 'g', 'amount': 12000}],
+    'prior_balance': 138000, 'new_balance': 150000, 'credit_limit': 100000, 'issues': []}}
+SUMMARY = {'sale_count': 1, 'total_sales': 12000, 'cash_sales': 0, 'credit_sales': 12000,
+           'repayments': 0, 'outstanding': 220000, 'product_count': 1, 'customer_count': 4}
+LEDGER = {'customer': CUSTOMERS[1], 'entries': [
+    {'at': '2026-12-05T10:30:00+05:30', 'kind': 'sale', 'sale_id': 's1', 'total': 12000, 'cash': 0,
+     'credit': 12000, 'summary': 'Rice 2 kg', 'voided': False},
+    {'at': '2026-12-04T18:00:00+05:30', 'kind': 'repayment', 'sale_id': None, 'total': 5000, 'cash': 5000,
+     'credit': -5000, 'summary': 'Repayment', 'voided': False},
+    {'at': '2026-12-03T09:15:00+05:30', 'kind': 'sale', 'sale_id': 's0', 'total': 8000, 'cash': 2000,
+     'credit': 6000, 'summary': 'Dal 1 kg', 'voided': True},
+]}
+
+
+@pytest.fixture(scope='module')
+def browser():
+    with sync_playwright() as pw:
+        b = pw.chromium.launch()
+        yield b
+        b.close()
+
+
+def open_app(browser, server, *, width=390, sales=(SALE,), customers=CUSTOMERS, config=None):
+    page = browser.new_page(viewport={'width': width, 'height': 844}, service_workers='block')
+    page.add_init_script(SKIP_SETUP)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.errors = errors
+    snapshot = {'products': PRODUCTS, 'customers': [dict(c) for c in customers], 'sales': list(sales), 'events': [], 'movements': []}
+    page.snapshot = snapshot
+    page.state_requests = []
+    def state(route):
+        page.state_requests.append(route.request.url)
+        route.fulfill(json=snapshot)
+    page.route('**/api/state', state)
+    page.route(lambda url: '/api/summary' in url, lambda route: route.fulfill(json=SUMMARY))
+    if config:
+        page.route('**/api/config', lambda route: route.fulfill(json={**route.fetch().json(), **config}))
+    page.goto(server)
+    expect(page.locator('#metrics')).to_contain_text('₹2,200.00')
+    return page
+
+
+def wait_until(page, check):
+    for _ in range(100):
+        if check():
+            return True
+        page.wait_for_timeout(20)
+    return False
+
+
+def no_overflow(page):
+    return page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+
+
+def test_credit_list_orders_by_balance_with_badges_and_summary(browser, server):
+    page = open_app(browser, server)
+    page.locator('[data-nav=credit]').click()
+    rows = page.locator('#customers .credit-row')
+    expect(rows).to_have_count(4)
+    expect(rows.locator('.credit-name')).to_have_text(['Bala', 'Asha', 'Dev', 'Chitra'])
+    expect(rows.nth(0)).to_contain_text('₹1,500.00')
+    expect(rows.nth(0).locator('.badge-over')).to_have_text('Over limit')
+    expect(rows.nth(1).locator('.badge-over')).to_have_count(0)
+    expect(rows.nth(1)).to_contain_text('Limit ₹1,000.00')
+    expect(rows.nth(2)).to_contain_text('No limit')
+    expect(rows.nth(3)).to_contain_text('Settled')
+    expect(rows.nth(0)).to_have_attribute('aria-label', re.compile('Bala'))
+    expect(page.locator('#outstanding')).to_have_text('₹2,200.00')
+    expect(page.locator('#creditDueCount')).to_have_text('3 customers with dues')
+    page.locator('#customerSearch').fill('as')
+    expect(rows.locator('.credit-name')).to_have_text(['Asha'])
+    page.locator('#customerSearch').fill('')
+    page.locator('[data-credit-filter=due]').click()
+    expect(rows.locator('.credit-name')).to_have_text(['Bala', 'Asha', 'Dev'])
+    for width in (320, 430, 1024):
+        page.set_viewport_size({'width': width, 'height': 800})
+        assert no_overflow(page), width
+    if SHOTS:
+        page.set_viewport_size({'width': 390, 'height': 844})
+        page.screenshot(path=os.path.join(SHOTS, 'credit-list.png'))
+    assert not page.errors, page.errors
+    page.close()
+
+
+def test_customer_sheet_shows_ledger_and_actions(browser, server):
+    page = open_app(browser, server)
+    page.route('**/api/customers/c2/ledger', lambda route: route.fulfill(json=LEDGER))
+    page.route('**/api/customers/c3/ledger', lambda route: route.fulfill(
+        json={'customer': CUSTOMERS[2], 'entries': []}))
+    page.locator('[data-nav=credit]').click()
+    page.get_by_role('button', name=re.compile('^Open Bala')).click()
+    sheet = page.locator('#sheet-customerDetail')
+    expect(sheet).to_be_visible()
+    expect(sheet.get_by_role('heading', name='Bala')).to_be_visible()
+    expect(page.locator('#detailBalance')).to_have_text('₹1,500.00')
+    expect(page.locator('#detailLimit')).to_have_text('₹1,000.00')
+    expect(sheet.locator('.badge-over')).to_be_visible()
+    entries = page.locator('#customerLedger .ledger-entry')
+    expect(entries).to_have_count(3)
+    expect(entries.nth(0)).to_contain_text('Rice 2 kg')
+    expect(entries.nth(0)).to_contain_text('Credit sale')
+    expect(entries.nth(0)).to_contain_text('₹120.00')
+    expect(entries.nth(0).get_by_role('button', name=re.compile('Undo sale'))).to_be_visible()
+    expect(entries.nth(1)).to_contain_text('Payment')
+    expect(entries.nth(1).get_by_role('button')).to_have_count(0)
+    expect(entries.nth(2)).to_have_class(re.compile('voided'))
+    expect(entries.nth(2)).to_contain_text('Undone')
+    expect(entries.nth(2).get_by_role('button')).to_have_count(0)
+    page.set_viewport_size({'width': 320, 'height': 740})
+    assert sheet.evaluate('d => d.scrollWidth <= d.clientWidth + 1')
+    if SHOTS:
+        page.screenshot(path=os.path.join(SHOTS, 'customer-sheet-320.png'))
+    page.set_viewport_size({'width': 390, 'height': 844})
+
+    page.locator('#detailRepay').click()
+    expect(page.locator('#sheet-repay')).to_be_visible()
+    expect(page.locator('#repayCustomer')).to_have_value('c2')
+    page.locator('#sheet-repay [data-close=repay]').click()
+
+    page.get_by_role('button', name=re.compile('^Open Bala')).click()
+    page.locator('#detailSale').click()
+    expect(page.locator('#sheet-sale')).to_be_visible()
+    expect(page.locator('#saleCustomer')).to_have_value('c2')
+    page.locator('#sheet-sale [data-close=sale]').click()
+
+    page.get_by_role('button', name=re.compile('^Open Chitra')).click()
+    expect(sheet.get_by_role('heading', name='Chitra')).to_be_visible()
+    expect(page.locator('#detailLimit')).to_have_text('No limit')
+    expect(page.locator('#customerLedger')).to_contain_text('No credit history yet')
+    assert not page.errors, page.errors
+    page.close()
+
+
+def test_edit_limit_posts_paise_and_refreshes(browser, server):
+    page = open_app(browser, server)
+    page.route('**/api/customers/c1/ledger', lambda route: route.fulfill(
+        json={'customer': CUSTOMERS[0], 'entries': []}))
+    bodies = []
+    def limit(route):
+        body = json.loads(route.request.post_data)
+        bodies.append(body)
+        page.snapshot['customers'][0]['credit_limit'] = body['credit_limit']
+        route.fulfill(json=page.snapshot['customers'][0])
+    page.route('**/api/customers/c1/limit', limit)
+    page.locator('[data-nav=credit]').click()
+    page.get_by_role('button', name=re.compile('^Open Asha')).click()
+    page.locator('#editLimit').click()
+    field = page.get_by_label('New credit limit (₹)')
+    expect(field).to_be_focused()
+    expect(field).to_have_value('1000')
+    field.fill('-5')
+    page.locator('#limitForm button[type=submit]').click()
+    expect(page.locator('#limitError')).to_contain_text('valid amount')
+    assert bodies == []
+    field.fill('2500.50')
+    before = len(page.state_requests)
+    page.locator('#limitForm button[type=submit]').click()
+    expect(page.locator('#detailLimit')).to_have_text('₹2,500.50')
+    assert bodies == [{'credit_limit': 250050}]
+    expect(page.locator('#notice')).to_contain_text('Credit limit updated')
+    expect(page.locator('#limitForm')).to_be_hidden()
+    assert wait_until(page, lambda: len(page.state_requests) > before)
+    expect(page.get_by_role('button', name=re.compile('^Open Asha'))).to_contain_text('Limit ₹2,500.50')
+    page.locator('#editLimit').click()
+    page.get_by_label('New credit limit (₹)').fill('')
+    page.locator('#limitForm button[type=submit]').click()
+    expect(page.locator('#detailLimit')).to_have_text('No limit')
+    assert bodies[-1] == {'credit_limit': 0}
+    assert not page.errors, page.errors
+    page.close()
+
+
+def test_undo_sale_from_activity(browser, server):
+    page = open_app(browser, server)
+    held, bodies = [], []
+    def void(route):
+        bodies.append(json.loads(route.request.post_data))
+        held.append(route)
+    page.route('**/api/sales/s1/void', void)
+    page.locator('[data-nav=activity]').click()
+    undo = page.locator('#history').get_by_role('button', name=re.compile('Undo sale'))
+    expect(undo).to_have_count(1)
+    undo.click()
+    sheet = page.locator('#sheet-undoSale')
+    expect(sheet).to_be_visible()
+    expect(sheet.get_by_role('heading', name='Undo this sale?')).to_be_visible()
+    expect(sheet).to_contain_text('Bala')
+    expect(sheet).to_contain_text('₹120.00')
+    reason = page.get_by_label('Reason')
+    expect(reason).to_be_focused()
+    confirm = page.locator('#undoSaleConfirm')
+    confirm.click()
+    assert bodies == []
+    reason.fill('Wrong customer')
+    confirm.click()
+    expect(confirm).to_be_disabled()
+    assert len(bodies) == 1
+    assert bodies[0]['reason'] == 'Wrong customer'
+    assert UUID.match(bodies[0]['request_id']), bodies[0]
+    before = len(page.state_requests)
+    held.pop().fulfill(json={'sale_id': 's1', 'voided': True, 'credit_reversed': 12000,
+                             'restored': [{'product_id': 'p1', 'name': 'Rice', 'quantity': 2000, 'unit': 'g'}]})
+    expect(sheet).to_be_hidden()
+    expect(page.locator('#notice')).to_contain_text('Sale undone')
+    expect(page.locator('#notice')).to_contain_text('₹120.00')
+    assert wait_until(page, lambda: len(page.state_requests) > before)
+
+    # A failed void keeps the dialog open with the server's reason, and can be retried.
+    page.unroute('**/api/sales/s1/void')
+    page.route('**/api/sales/s1/void', lambda route: route.fulfill(
+        status=409, json={'detail': 'This sale was already undone.'}))
+    undo.click()
+    expect(reason).to_have_value('')
+    reason.fill('Duplicate')
+    confirm.click()
+    expect(page.locator('#undoSaleError')).to_have_text('This sale was already undone.')
+    expect(confirm).to_be_enabled()
+    expect(sheet).to_be_visible()
+    assert not page.errors, page.errors
+    page.close()
+
+
+def test_undo_sale_from_customer_ledger_returns_to_customer(browser, server):
+    page = open_app(browser, server)
+    page.route('**/api/customers/c2/ledger', lambda route: route.fulfill(json=LEDGER))
+    bodies = []
+    def void(route):
+        bodies.append(json.loads(route.request.post_data))
+        route.fulfill(json={'sale_id': 's1', 'voided': True, 'credit_reversed': 12000, 'restored': []})
+    page.route('**/api/sales/s1/void', void)
+    page.locator('[data-nav=credit]').click()
+    page.get_by_role('button', name=re.compile('^Open Bala')).click()
+    page.locator('#customerLedger').get_by_role('button', name=re.compile('Undo sale')).click()
+    expect(page.locator('#sheet-undoSale')).to_be_visible()
+    expect(page.locator('#sheet-customerDetail')).to_be_hidden()
+    page.get_by_role('button', name='Keep sale').click()
+    expect(page.locator('#sheet-customerDetail')).to_be_visible()
+    assert bodies == []
+    page.locator('#customerLedger').get_by_role('button', name=re.compile('Undo sale')).click()
+    page.get_by_label('Reason').fill('Entered twice')
+    page.locator('#undoSaleConfirm').click()
+    expect(page.locator('#sheet-customerDetail')).to_be_visible()
+    expect(page.locator('#notice')).to_contain_text('Sale undone')
+    assert bodies[0]['reason'] == 'Entered twice' and UUID.match(bodies[0]['request_id'])
+    assert not page.errors, page.errors
+    page.close()
+
+
+def test_add_customer_limit_is_optional(browser, server):
+    page = open_app(browser, server)
+    bodies = []
+    def customers(route):
+        bodies.append(json.loads(route.request.post_data))
+        route.fulfill(json={'id': 'c9', 'name': 'Esha', 'balance': 0, 'credit_limit': 0})
+    page.route('**/api/customers', customers)
+    page.locator('[data-nav=credit]').click()
+    page.locator('#page-credit [data-sheet=customer]').click()
+    page.locator('#customer [name=name]').fill('Esha')
+    page.locator('#customer button.primary').click()
+    expect(page.locator('#sheet-customer')).to_be_hidden()
+    assert bodies == [{'name': 'Esha', 'credit_limit': 0}]
+    page.close()
+
+
+def test_header_sign_out_hidden_locally(browser, server):
+    page = open_app(browser, server)
+    expect(page.locator('#headerLogout')).to_be_hidden()
+    expect(page.locator('#headerLogout')).to_have_attribute('aria-label', 'Sign out')
+    page.close()
+
+
+def test_header_sign_out_visible_when_auth_required(browser, server):
+    page = open_app(browser, server, width=320, config={'authentication_required': True})
+    button = page.locator('#headerLogout')
+    expect(button).to_be_visible()
+    for width in (320, 360, 430, 1024):
+        page.set_viewport_size({'width': width, 'height': 800})
+        for tab in ('home', 'credit', 'activity'):
+            page.locator('[data-nav=' + tab + ']').click()
+            assert no_overflow(page), (width, tab)
+        box = button.bounding_box()
+        assert box['x'] + box['width'] <= width and box['height'] >= 40, (width, box)
+    if SHOTS:
+        page.set_viewport_size({'width': 320, 'height': 740})
+        page.screenshot(path=os.path.join(SHOTS, 'header-signout-320.png'))
+    page.route('**/api/logout', lambda route: route.fulfill(json={}))
+    with page.expect_request('**/api/logout') as request:
+        button.click()
+    assert request.value.method == 'POST'
+    page.close()
