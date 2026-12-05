@@ -1,4 +1,4 @@
-"""Opt-in, bounded real Developer API smoke; never print credentials or model outputs."""
+"""Opt-in, bounded Gemini Developer API or Vertex smoke with disposable data."""
 import asyncio
 import contextlib
 import json
@@ -10,7 +10,23 @@ import statistics
 import tempfile
 import time
 
-logging.disable(logging.CRITICAL)
+def smoke_configuration():
+    """Fail closed before provider calls; only run against disposable local stores."""
+    from hisaab_agent.provider import api_key, provider
+
+    expected = os.getenv("HISAAB_SMOKE_PROVIDER", "developer")
+    if expected not in ("developer", "vertex"):
+        return None
+    if (os.getenv("HISAAB_MODE", "local") != "local" or os.getenv("K_SERVICE")
+            or os.getenv("HISAAB_RUNTIME_RESOURCE") or provider() != expected):
+        return None
+    if expected == "vertex":
+        if api_key() or not all(os.getenv(name, "").strip() for name in (
+            "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION",
+            "GEMINI_PLANNER_MODEL", "GEMINI_LIVE_MODEL",
+        )):
+            return None
+    return expected
 
 
 def check(condition, code):
@@ -18,13 +34,13 @@ def check(condition, code):
         raise AssertionError(code)
 
 
-async def basic():
-    from hisaab_agent.provider import create_client, provider
-    check(provider() == 'developer', 'wrong_provider')
+async def basic(expected='developer'):
+    from hisaab_agent.provider import create_client, planner_model, provider
+    check(provider() == expected, 'wrong_provider')
     client = create_client()
     try:
         result = await client.aio.models.generate_content(
-            model='gemini-flash-latest',
+            model=planner_model() if expected == 'vertex' else 'gemini-flash-latest',
             contents='Reply with a single word: OK.',
         )
         check(bool(result.text), 'empty_text')
@@ -165,8 +181,10 @@ async def execute(name, fn, samples=None, diagnostics=None):
 
 
 async def main():
-    if not os.getenv('GOOGLE_API_KEY'):
-        print('Secret missing; no requests sent.', flush=True)
+    logging.disable(logging.CRITICAL)
+    expected = smoke_configuration()
+    if expected is None:
+        print('Invalid or incomplete smoke configuration; no requests sent.', flush=True)
         return 1
     from app.core import Store
     with tempfile.TemporaryDirectory(prefix='hisaab-smoke-') as tmp:
@@ -184,6 +202,18 @@ async def main():
                 'median_ms': statistics.median(values) if values else None,
                 'max_ms': max(values) if values else None,
             }), flush=True)
+        if expected == 'vertex':
+            # Single bounded attempt per stage; stop on failure to limit paid calls.
+            stages = [
+                ('Vertex text API', lambda: basic('vertex')),
+                ('Vertex ADK sale draft', lambda: typed(shop('typed.sqlite3'))),
+                ('Vertex Live stock query', lambda: voice(shop('voice.sqlite3'), root)),
+                ('Vertex Live sale draft', lambda: voice(shop('voice-sale.sqlite3'), root, sale=True)),
+            ]
+            for label, run in stages:
+                if not await execute(label, run):
+                    return 1
+            return 0
         if os.getenv('HISAAB_VOICE_RECHECK') == '1':
             read_diag = {}
             live_ok = await execute('Gemini Live stock query manual endpointing', lambda: voice(shop('voice.sqlite3'), root, diagnostics=read_diag), diagnostics=read_diag)
