@@ -250,7 +250,7 @@ def test_voice_shows_bill_before_releasing_approval(server):
         page = browser.new_page(service_workers='block')
         # Exercise the real media graph and AudioWorklet, independently of the
         # hosted runner's physical capture device and microphone permissions.
-        page.add_init_script("""() => {
+        page.add_init_script("""(() => {
             Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
                 configurable: true,
                 value: async () => {
@@ -262,7 +262,7 @@ def test_voice_shows_bill_before_releasing_approval(server):
                     return destination.stream;
                 }
             });
-        }""")
+        })();""")
         headers = {'Origin': server}
         product = page.request.post(server + '/api/products', headers=headers, data={
             'name': 'QA cup', 'unit': 'unit', 'price': 500, 'stock': 10, 'threshold': 0,
@@ -302,6 +302,7 @@ def test_voice_shows_bill_before_releasing_approval(server):
         page.locator('[data-nav=voice]').click()
         page.locator('#mic').click()
         expect(page.locator('#liveLabel')).to_have_text('LISTENING')
+        page.wait_for_function('chunks.length > 0')
         page.locator('#stop').click()
         expect(page.locator('#voicePreview')).to_contain_text('QA cup')
         expect(page.locator('#voicePreview')).to_contain_text('₹10.00')
@@ -331,12 +332,12 @@ def test_voice_microphone_failure_resets_recording_state(server):
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page(service_workers='block')
-        page.add_init_script("""() => {
+        page.add_init_script("""(() => {
             Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
                 configurable: true,
                 value: async () => { throw new DOMException('Microphone unavailable', 'NotReadableError'); }
             });
-        }""")
+        })();""")
         page.route('**/api/config', lambda route: route.fulfill(
             json={**route.fetch().json(), 'cloud_configured': True}))
         page.route_web_socket('**/ws/live', lambda socket: socket.send(json.dumps({'type': 'ready'})))
