@@ -43,7 +43,17 @@ Copy .env.example to .env (PowerShell: Copy-Item .env.example .env; Unix: cp .en
 ```sh
 python -m uvicorn app.main:app --env-file .env --host 127.0.0.1 --port 8000
 ```
-Cloud-enabled local mode uses SQLite for business records; only AI calls go to Vertex AI. No local credentials are sent to the browser. Project presence in /api/config is a configuration flag, not a successful provider connection. Check access and billing before calling models.
+Local mode uses SQLite. A configured cloud project selects Vertex AI with ADC; otherwise local mode accepts GOOGLE_API_KEY or GEMINI_API_KEY. Production requires Vertex AI. Without either, manual operations and exact report shortcuts work. No provider failover occurs on errors. The /api/config flag indicates configuration, not successful provider connectivity.
+
+### Local Gemini Developer API
+
+Keep your key in the ignored `.env` file or shell, leave `GOOGLE_CLOUD_PROJECT` empty, and do not configure managed runtime. Install `requirements-cloud.txt` and run uvicorn as above, or use:
+
+```sh
+docker compose -f compose.yaml -f compose.gemini.yaml up --build -d --wait
+```
+
+This keeps loopback-only access and SQLite. Confirm model entitlement and free-tier quota in AI Studio. Defaults are `gemini-3.5-flash-lite` and `gemini-3.8-live`; override the existing model variables if needed. Use synthetic data only. Optional Google Cloud services still require separately authorized cloud resources.
 
 | Variable | Role |
 |---|---|
@@ -51,7 +61,8 @@ Cloud-enabled local mode uses SQLite for business records; only AI calls go to V
 | HISAAB_DB | Local SQLite path only |
 | GOOGLE_CLOUD_PROJECT | Authorized project |
 | GOOGLE_CLOUD_LOCATION | Live region, also configure compatible ADK/Vertex model |
-| GOOGLE_GENAI_USE_VERTEXAI | Vertex AI routing for GenAI/ADK |
+| GOOGLE_API_KEY / GEMINI_API_KEY | Local Developer API credential; cloud project takes precedence |
+| GOOGLE_GENAI_USE_VERTEXAI / GOOGLE_GENAI_USE_ENTERPRISE | SDK routing normalized by Hisaab; no manual selector needed |
 | GEMINI_LIVE_MODEL | Actual accessible native-audio model ID |
 | GEMINI_PLANNER_MODEL | Actual accessible ADK model ID |
 | HISAAB_ORIGIN | Production exact HTTPS origin |
@@ -94,3 +105,8 @@ In a separate shell set FIRESTORE_EMULATOR_HOST=127.0.0.1:8081 (PowerShell: $env
 | Mobile PWA stale assets | Check service worker update, reload; do not clear local queued audio without consent |
 
 Use the deployment guide for authenticated production, not local-mode instructions.
+
+
+## Opt-in real Gemini tests
+
+The GitHub Actions workflows **Gemini Developer API smoke**, **Gemini latency phase diagnostics**, and **Randomized merchant workflow benchmark** are manual-only. Use Actions → select workflow → Run workflow on a trusted reviewed ref (normally the default branch once merged there). GitHub requires the workflow file on the default branch for manual dispatch. These workflows consume the encrypted repository secret `GEMINI_TEST_API_KEY`, use synthetic disposable data, have read-only repository permissions and share a serial concurrency group. Do not dispatch on unreviewed branches; use a dedicated, quota-limited test project/key, not production credentials. Regular PR CI remains credential-free. The merchant benchmark reports the original difficult-speech challenge separately as non-blocking; review its logs even when the overall workflow is green. Real Vertex AI testing still requires authorized project, ADC, model entitlement and region verification; no cloud provisioning occurs here.

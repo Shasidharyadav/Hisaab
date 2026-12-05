@@ -16,7 +16,7 @@ With Docker Desktop or Docker Engine + Compose installed, clone this repository,
 docker compose up --build -d --wait
 ```
 
-Open http://localhost:8080. This is an empty local SQLite demo with a persistent named volume, not an authenticated production deployment. Manual workflows work without Google Cloud; AI capabilities require separately authorized cloud configuration. The port is published only on loopback and the demo checks Host and Origin. Stop with `docker compose down` (keeps records); restart with `docker compose up -d`. Inspect logs with `docker compose logs -f app`. Never expose the unauthenticated demo to a network or import real customer records. `docker compose down -v` deletes the demo volume permanently.
+Open http://localhost:8080. This is an empty local SQLite demo with a persistent named volume, not an authenticated production deployment. Manual workflows work without Google Cloud. For local AI using a Gemini Developer API key, see the optional Compose override in [the developer guide](docs/DEVELOPER_GUIDE.md). Vertex AI remains the production route. The port is published only on loopback and the demo checks Host and Origin. Stop with `docker compose down` (keeps records); restart with `docker compose up -d`. Inspect logs with `docker compose logs -f app`. Never expose the unauthenticated demo to a network or import real customer records. `docker compose down -v` deletes the demo volume permanently.
 
 ## Quick start — Python (alternative, no credentials required)
 
