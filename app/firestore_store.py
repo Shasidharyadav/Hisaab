@@ -12,6 +12,11 @@ def get(ref,tx=None):
     s=ref.get(transaction=tx,timeout=8)
     return s.to_dict() if s.exists else None
 
+def get_pair(tx, first, second):
+    """Two authoritative documents in one transaction RPC; order is not guaranteed."""
+    by_path = {s.reference.path: s.to_dict() for s in tx.get_all([first, second], timeout=8) if s.exists}
+    return by_path.get(first.path), by_path.get(second.path)
+
 class FirestoreStore:
     def __init__(self,db,shop_id,actor,*,role="owner"):
         self.db=db; self.shop=db.collection('shops').document(uid(shop_id)); self.actor=actor;self.role=role
@@ -116,7 +121,7 @@ class FirestoreStore:
         if approved is not True: raise Conflict('Explicit confirmation required.')
         dr=self.ref('drafts',draft_id); sr=self.ref('sales',draft_id);start=time.perf_counter()
         def work(tx):
-            d=get(dr,tx); old_sale=get(sr,tx)
+            d, old_sale = get_pair(tx, dr, sr)
             if old_sale:
                 self._authorized(old_sale,token)
                 return old_sale['payload']
@@ -162,14 +167,17 @@ class FirestoreStore:
                 return previous['payload']
             row=get(target,tx)
             if not row: raise Conflict('Unknown record.')
-            totals=get(self.totals(),tx) or ZERO.copy()
+            totals=None
             if kind=='repayment':
                 if amount>row['balance']: raise Conflict('Repayment exceeds outstanding balance.')
+                totals=get(self.totals(),tx) or ZERO.copy()
                 new=row['balance']-amount;field='balance'
                 totals['repayments']=integer(totals['repayments']+amount);totals['outstanding']=integer(totals['outstanding']-amount)
             else: new=integer(row['stock']+amount);field='stock'
             result={'id':rid,'kind':kind,'entity_id':entity_id,'amount':amount,'new_value':new,'status':'committed'}
-            tx.update(target,{field:new});tx.create(mr,{'request':request,'payload':result,'actor':self.actor,'created':firestore.SERVER_TIMESTAMP});tx.set(self.totals(),totals)
+            tx.update(target,{field:new});tx.create(mr,{'request':request,'payload':result,'actor':self.actor,'created':firestore.SERVER_TIMESTAMP})
+            if totals is not None:
+                tx.set(self.totals(),totals)
             return result
         return self.tx(work)
     def record_telemetry(self,payload):
@@ -200,7 +208,7 @@ class FirestoreStore:
         if approved is not True:raise Conflict('Explicit confirmation required.')
         dr=self.ref('action_drafts',did);mr=self.ref('movements',did)
         def work(tx):
-            d=get(dr,tx);m=get(mr,tx)
+            d, m = get_pair(tx, dr, mr)
             if m:
                 if 'token_hash' not in m:raise Conflict('Invalid action confirmation.')
                 self._authorized(m,token);return m['payload']
@@ -208,13 +216,16 @@ class FirestoreStore:
             if d['status']!='pending' or d['expires']<now():raise Conflict('Draft expired or discarded.')
             req=d['request'];p, versions = self._preview(tx, action_preview, req['kind'], req['entity_id'], req['amount'])
             if versions != d.get('versions') or p!=d['preview'] or not p['can_confirm']:raise Conflict('State changed or invalid; prepare again.')
-            totals=get(self.totals(),tx) or ZERO.copy()
             kind=req['kind'];entity=req['entity_id'];amount=req['amount']
+            totals=None
             if kind=='repayment':
+                totals=get(self.totals(),tx) or ZERO.copy()
                 target=self.ref('customers',entity);field='balance';totals['outstanding']=integer(totals['outstanding']-amount);totals['repayments']=integer(totals['repayments']+amount)
             else:target=self.ref('products',entity);field='stock'
             result={'id':did,'kind':kind,'entity_id':entity,'amount':amount,'new_value':p['new_value'],'status':'committed'}
-            tx.update(target,{field:p['new_value']});tx.create(mr,{'request':req,'payload':result,'actor':self.actor,'token_hash':d['token_hash'],'created':firestore.SERVER_TIMESTAMP});tx.update(dr,{'status':'committed'});tx.set(self.totals(),totals)
+            tx.update(target,{field:p['new_value']});tx.create(mr,{'request':req,'payload':result,'actor':self.actor,'token_hash':d['token_hash'],'created':firestore.SERVER_TIMESTAMP});tx.update(dr,{'status':'committed'})
+            if totals is not None:
+                tx.set(self.totals(),totals)
             return result
         return self.tx(work)
     @observed('approval','cancel_action')
