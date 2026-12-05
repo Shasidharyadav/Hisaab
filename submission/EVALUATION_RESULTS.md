@@ -35,13 +35,32 @@ These were sequential GitHub-hosted tests using the user-authorized Gemini Devel
 
 Evidence: [initial smoke](https://github.com/Shasidharyadav/Hisaab/actions/runs/47515208447), [repeated benchmark](https://github.com/Shasidharyadav/Hisaab/actions/runs/47515670331), [phase diagnostics](https://github.com/Shasidharyadav/Hisaab/actions/runs/47515943567).
 
-A completed direct Live text-input trial is not a successful spoken workflow. Small samples are exploratory, not representative P95/P99; failed requests are excluded from successful-latency summaries and counted separately. Successful typed drafts matched ₹120 total, ₹100 cash, ₹20 credit, with no ledger changes before approval. The app's audio-input timeout is not attributed conclusively to a provider defect. The candidate manual speech-turn endpointing implementation in PR #24 is awaiting real recheck; no improvement is claimed.
+A completed direct Live text-input trial is not a successful spoken workflow. Small samples are exploratory, not representative P95/P99; failed requests are excluded from successful-latency summaries and counted separately. Successful typed drafts matched ₹120 total, ₹100 cash, ₹20 credit, with no ledger changes before approval. The app's audio-input timeout is not attributed conclusively to a provider defect. The subsequent explicit manual speech-turn endpointing change passed both synthetic rechecks (below).
+
+### Voice revalidation after manual endpointing
+
+Feature commit `8caf35e99498282b97858d72a33039dce30e7a38`; [actual run](https://github.com/Shasidharyadav/Hisaab/actions/runs/47516802952), 2/2 synthetic English voice trials passed. Voice input streamed as PCM16/16 kHz through the real app bridge; no physical microphone or deployed browser was used. Timing after audio end is distinct from total trial wall clock.
+
+| Operation | Stock lookup | Mixed-payment bill |
+|---|---:|---:|
+| Connection ready | 687 ms | 177 ms |
+| Input audio duration | 1.967 s | 7.296 s |
+| Audio end to first tool | 661.59 ms | 811.55 ms |
+| Audio end to first response audio | 1,130.83 ms | 1,367.39 ms |
+| Local tool work | 0.43 ms | 14.93 ms |
+| Audio end to display-only preview | — | 827.08 ms |
+| Audio end to approval-ready draft | — | 5,815.21 ms |
+| Whole trial wall clock | 7.043 s | 13.432 s |
+
+The synthetic mixed-payment draft matched ₹120 total, ₹100 cash and ₹20 credit; no preapproval financial mutation was observed. The previous stock-query trial timed out at 70.045 s. These are individual observations, not a general percentage improvement or P95 claim. This validates the candidate on these two inputs, not all voice workflows.
+
+A seeded 19-case merchant benchmark was triggered in [this run](https://github.com/Shasidharyadav/Hisaab/actions/runs/47517213785). It exercises varied synthetic typed and spoken requests, approval/replay checks on disposable local SQLite, model-free shortcuts, invoice review and owner briefing. Results pending; no pass claim.
 
 ## Pending real measurements
 
 | Metric | Status |
 |---|---|
-| Gemini Live end-of-speech to useful first answer / approval-ready draft P50/P95 | Not measured |
+| Representative Gemini Live end-of-speech to useful first answer / approval-ready draft P50/P95 | Two synthetic rechecks above; representative percentiles not measured |
 | Representative typed ADK latency and real Firestore latency; reads and billed cost | Small synthetic typed sample above; production not measured |
 | Telugu/Hindi/English and code-switched accuracy; noise and task success | Not measured |
 | Live cancellation/reconnect, unauthorized/duplicate write checks and physical devices | Not verified |
