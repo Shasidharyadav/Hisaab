@@ -85,7 +85,8 @@ Production authenticates the cookie and origin, consumes a shop quota and limits
 - GET /api/agent/workflows, /context, /alerts, /briefing: scoped traces, remembered references, risk signals and latest briefing.
 - POST /api/agent/context/clear and /api/agent/briefing (empty JSON): clear memory or generate read-only briefing.
 - POST /api/agent/document: mime and base64 data, image up to 2 MiB (3 MiB HTTP body bound), structured review only.
-- WS workflow event contains recorded workflow trace. Live delegates to ADK. Managed mode may return observations.
+- WS workflow event contains recorded workflow trace. Live calls governed business functions directly; typed managed mode may return observations.
+- The voice response deadline is 20 seconds after the first `end_audio` marker. A stalled turn returns an `error` with `code: turn_timeout` and closes the socket; reconnect for another request. Cancel before approval release by closing the socket. Any unpublished draft is discarded when the storage worker drains; a delivered approval remains subject to the normal review and commit checks.
 
 ### Mobile review and live progress
 POST /api/actions accepts kind (restock or repayment), entity_id and positive integer amount, returning a reviewable movement draft. POST /api/agent/command/stream accepts text like /api/agent/command but returns newline-delimited JSON events: progress (sanitized agent/tool/status metadata), result (normal command response), or error (safe message). WebSocket workflow_progress events carry the same metadata. Only the final result/draft event contains a confirmation token, delivered to the authenticated UI. The stream consumes the same per-shop quota and timeout. No model thoughts or raw tool arguments are emitted.

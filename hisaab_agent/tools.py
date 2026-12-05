@@ -120,21 +120,29 @@ class ToolRegistry:
         if not row:
             raise Conflict('Unknown record; resolve by name first.')
         return row
-    def _search(self, kind, query, *, allow_semantic=True):
+    def _search(self, kind, query, *, allow_semantic=True, fresh_values=False):
         if not isinstance(query, str) or len(query) > 120 or not query.strip():
             raise Conflict('Enter a short record name.')
         q = query.strip().casefold()
         cache_key = (kind, q)
-        if cache_key in self.exact_names:
+        cached = cache_key in self.exact_names
+        if cached:
             self.catalogue_cache_hits += 1
         else:
             self.catalogue_index_lookups += 1
             self.exact_names[cache_key] = self.store.find_exact_name(kind, q)
         indexed = self.exact_names[cache_key]
+        if fresh_values and cached and indexed:
+            # Resolution cache may reuse an identity, not a stale balance/stock.
+            indexed = self.store.read(kind, indexed['id'])
+            if not indexed or indexed['name'].casefold() != q:
+                self.catalogue_index_lookups += 1
+                indexed = self.store.find_exact_name(kind, q)
+                self.exact_names[cache_key] = indexed
         if indexed:
             selected = [indexed]
         else:
-            rows = self._catalogue(kind)
+            rows = self.store.catalogue(kind) if fresh_values else self._catalogue(kind)
             matches = [row for row in rows if q in row['name'].casefold()]
             selected = [row for row in matches if row['name'].casefold() == q] or matches
         if len(selected)==1:self.context['last_'+('customer_id' if kind=='customers' else 'product_id')]=selected[0]['id']
@@ -168,10 +176,10 @@ class ToolRegistry:
     def _build(self):
         def search_products(query:str)->dict:
             """Resolve a product name to exact ID, unit, price and stock. Clarify multiple matches."""
-            return self._search('products',query)
+            return self._search('products',query,fresh_values=True)
         def search_customers(query:str)->dict:
             """Resolve a customer name to exact ID and balance. Clarify multiple matches."""
-            return self._search('customers',query)
+            return self._search('customers',query,fresh_values=True)
         def get_product(product_id:str)->dict:
             """Read an exact product and its current stock and price."""
             p=self._find('products',product_id);self.context['last_product_id']=p['id'];return p
@@ -292,7 +300,7 @@ class ToolRegistry:
             return prepare_restock(product['id'], catalogue_quantity(product, quantity, unit))
         def customer_purchase_history(customer_name: str) -> dict:
             """Check recent recorded purchases by customer name; suitable for explaining usual items."""
-            return customer_history(self._resolve('customers', customer_name))
+            return customer_history(self._find('customers', self._resolve('customers', customer_name)['id']))
         def business_report(kind: str) -> dict:
             """Report one view: summary, low_stock, recent_sales, credit, cash, top_products, movements, reorder_history, or alerts."""
             reports = {

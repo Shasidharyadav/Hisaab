@@ -57,7 +57,7 @@ class LiveVoice {
           try{
             final m=jsonDecode(data) as Json;
             if(m['type']=='ready'&&!ready.isCompleted)ready.complete();
-            if(m['type']=='error'){if(!ready.isCompleted)ready.completeError(ApiException('${m['text']}'));status('${m['text']}');unawaited(close());}
+            if(m['type']=='error'){if(!ready.isCompleted)ready.completeError(ApiException('${m['text']}'));unawaited(close(message:'${m['text']}'));}
             if(m['type']=='turn_complete'){processing=false;status('Ready for your next request');}
             if(m['type']=='interrupted')unawaited(stopAudio());
             event(m);
@@ -153,14 +153,14 @@ class LiveVoice {
       }));
     });
   }
-  Future<void> close() async {
+  Future<void> close({String message='Voice session closed'}) async {
     if(_closing)return;_closing=true;_lifecycle++;_finishing=false;connecting=false;_fallbackGeneration++;_fallback=null;_timer?.cancel();final was=recording;recording=false;processing=false;
     _voiceStopwatch = null;
     if (!_disposed) event({'type': 'voice_closed'});
     try{if(_recorder!=null&&(was||await recorder.isRecording()))await recorder.stop();}catch(_){}
     await _micSub?.cancel();_micSub=null;final s=_socket;_socket=null;await _socketSub?.cancel();_socketSub=null;await s?.close();
     try{await stopAudio();}catch(_){}
-    _closing=false;if(!_disposed)status('Voice session closed');
+    _closing=false;if(!_disposed)status(message);
   }
   Future<void> dispose() async {_disposed=true;await close();await _recorder?.dispose();if(_playerOpen)await _player?.closePlayer();}
 }
