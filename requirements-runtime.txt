@@ -1,0 +1,2 @@
+-r requirements-cloud.txt
+google-cloud-aiplatform[agent_engines,adk]==2.11.0

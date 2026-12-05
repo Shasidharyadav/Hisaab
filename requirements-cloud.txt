@@ -1,0 +1,13 @@
+-r requirements.txt
+google-genai==2.34.0
+google-adk==2.16.0
+google-cloud-firestore>=2.20,<3
+firebase-admin>=6.8,<8
+google-cloud-translate>=3.20,<4
+opentelemetry-sdk>=1.45.2,<1.46
+opentelemetry-exporter-gcp-trace>=1.8,<2
+google-cloud-speech>=2.30,<3
+google-cloud-texttospeech>=2.20,<3
+google-cloud-documentai>=3.0,<4
+google-cloud-vision>=3.0,<4
+google-cloud-tasks>=2.16,<3

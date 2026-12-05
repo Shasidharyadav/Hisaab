@@ -1,0 +1,87 @@
+name: Base image comparison
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        base: [trixie, alpine]
+        variant: [local, cloud, managed]
+    env:
+      BASE_FAMILY: ${{ matrix.base }}
+      VARIANT: ${{ matrix.variant }}
+      IMAGE: hisaab-comparison:${{ matrix.base }}-${{ matrix.variant }}
+      SCANNER: ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build with the same application recipe and record timing
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/comparison"
+          recipe=Dockerfile
+          if [[ "$BASE_FAMILY" == trixie ]]; then
+            recipe="$RUNNER_TEMP/Trixie.Dockerfile"
+            {
+              printf '%s\n' 'FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS patched'
+              printf '%s\n' 'RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*'
+              sed -n '/^FROM patched AS build$/,$p' Dockerfile
+            } > "$recipe"
+            grep -qx 'FROM patched AS build' "$recipe"
+          fi
+          local_only=0
+          managed=0
+          if [[ "$VARIANT" == local ]]; then local_only=1; fi
+          if [[ "$VARIANT" == managed ]]; then managed=1; fi
+          started=$SECONDS
+          status=0
+          docker build --pull --no-cache --progress plain -f "$recipe" \
+            --build-arg "LOCAL_ONLY=$local_only" \
+            --build-arg "INSTALL_MANAGED_RUNTIME=$managed" \
+            --tag "$IMAGE" . 2>&1 | tee "$RUNNER_TEMP/comparison/build.log" || status=$?
+          printf 'build_seconds=%d\nbuild_exit=%d\n' "$((SECONDS-started))" "$status" \
+            | tee "$RUNNER_TEMP/comparison/build.txt"
+          test "$status" -eq 0
+          docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}} {{.Size}}' "$IMAGE" \
+            | tee "$RUNNER_TEMP/comparison/image.txt"
+          docker save -o "$RUNNER_TEMP/image.tar" "$IMAGE"
+      - name: Check non-root runtime, SQLite, TLS, and provider imports
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/comparison/smoke.log"
+          docker run --rm --network none -e HISAAB_MODE=local -e HISAAB_DB=/tmp/comparison.sqlite3 \
+            --entrypoint /venv/bin/python "$IMAGE" \
+            -c "import os, sqlite3, ssl; from fastapi.testclient import TestClient; from app.main import app; assert os.getuid() == 65532; client = TestClient(app, base_url='http://localhost'); assert client.get('/healthz').status_code == 200; assert client.get('/api/state').json()['products'] == []; print(sqlite3.sqlite_version, ssl.OPENSSL_VERSION)" \
+            2>&1 | tee "$log"
+          if [[ "$VARIANT" != local ]]; then
+            docker run --rm --network none --entrypoint /venv/bin/python "$IMAGE" \
+              -c "import firebase_admin, google.adk, google.genai; from google.cloud import firestore" \
+              2>&1 | tee -a "$log"
+          fi
+          if [[ "$VARIANT" == managed ]]; then
+            docker run --rm --network none --entrypoint /venv/bin/python "$IMAGE" \
+              -c "import vertexai; assert hasattr(vertexai, 'Client')" 2>&1 | tee -a "$log"
+          fi
+      - name: Scan the saved image including unimportant advisories
+        if: ${{ !cancelled() }}
+        run: |
+          test -s "$RUNNER_TEMP/image.tar"
+          status=0
+          docker run --rm -v "$RUNNER_TEMP/image.tar:/image.tar:ro" "$SCANNER" \
+            scan image --archive --all-vulns --all-packages --format json /image.tar \
+            > "$RUNNER_TEMP/comparison/audit.json" 2> "$RUNNER_TEMP/comparison/audit.log" || status=$?
+          printf 'scanner_exit=%d\n' "$status" | tee "$RUNNER_TEMP/comparison/scan.txt"
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: base-comparison-${{ matrix.base }}-${{ matrix.variant }}
+          path: ${{ runner.temp }}/comparison/
+          if-no-files-found: warn

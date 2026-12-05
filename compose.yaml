@@ -1,0 +1,31 @@
+name: hisaab
+services:
+  app:
+    build:
+      context: .
+      args:
+        LOCAL_ONLY: "1"
+    environment:
+      HISAAB_MODE: local
+      HISAAB_DB: /data/hisaab.sqlite3
+      HISAAB_LOCAL_ORIGIN: http://localhost:8080
+      PORT: "8080"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - hisaab-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+volumes:
+  hisaab-data:

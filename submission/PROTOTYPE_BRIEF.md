@@ -1,0 +1,5 @@
+# HISAAB — Voice-Native Agentic Business Operating System
+
+Hisaab is a multilingual, voice-native agentic business operating system for small merchants and kirana stores. It converts everyday spoken instructions into coordinated workflows across sales, inventory, customer credit, procurement and business intelligence. Gemini Live handles natural voice interaction, Google ADK coordinates specialized agents, and a deterministic policy layer validates structured actions against authoritative business records. The owner explicitly approves every consequential financial transaction before the system records it. Flutter Android and iOS clients and a mobile-first web application provide a unified experience, with ten bundled interface languages and downloadable Google Cloud Translation packs. Hisaab is designed to make safe, intelligent business automation accessible to merchants who find traditional forms and fragmented bookkeeping tools difficult to use.
+
+The integrated release passes automated CI; live Google Cloud configuration and acceptance testing are pending.
