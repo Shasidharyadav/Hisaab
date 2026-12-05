@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.core import Conflict, Store
-from app.live import LiveTurn, LiveWorkflows
+from app.live import LiveTurn, LiveWorkflows, VoiceTurnTimeout
 from hisaab_agent.agent import run_command
 from hisaab_agent.tools import ToolRegistry
 
@@ -316,3 +316,74 @@ def test_live_can_cancel_new_call_after_duplicate_at_session_limit(shop):
         await workflow.discard()
 
     asyncio.run(scenario())
+
+
+def test_voice_deadline_starts_on_stop_and_cannot_be_extended(shop):
+    async def scenario():
+        store, _, _, _ = shop
+        workflow = LiveWorkflows(Socket(), store, None)
+        workflow.turn_timeout = 0.03
+        waiter = asyncio.create_task(workflow.wait_for_turn_timeout())
+        await asyncio.sleep(0.04)
+        assert not waiter.done()
+        assert workflow.mark_end_audio()
+        first_end = workflow.turn.end_at
+        assert not workflow.mark_end_audio()
+        assert workflow.turn.end_at == first_end
+        assert await asyncio.wait_for(waiter, 1) is workflow.turn
+
+    asyncio.run(scenario())
+
+
+def test_voice_completed_turn_resets_deadline(shop):
+    async def scenario():
+        store, _, _, _ = shop
+        workflow = LiveWorkflows(Socket(), store, None)
+        workflow.turn_timeout = 0.05
+        waiter = asyncio.create_task(workflow.wait_for_turn_timeout())
+        assert workflow.mark_end_audio()
+        await workflow.finish()
+        await asyncio.sleep(0.07)
+        assert not waiter.done()
+        assert workflow.mark_end_audio()
+        assert await asyncio.wait_for(waiter, 1) is workflow.turn
+
+    asyncio.run(scenario())
+
+
+def test_voice_timeout_cannot_release_prepared_approval(shop):
+    async def scenario():
+        store, _, _, _ = shop
+        socket = Socket()
+
+        async def respond(_):
+            pass
+
+        workflow = LiveWorkflows(socket, store, respond)
+        await workflow.start([live_call()])
+        await workflow.pending
+        draft = workflow.registry.draft
+        workflow.turn.end_at = time.perf_counter() - workflow.turn_timeout - 1
+        with pytest.raises(VoiceTurnTimeout):
+            await workflow.finish()
+        await workflow.discard(status='timeout')
+        assert not any(m['type'] == 'draft' for m in socket.messages)
+        assert socket.messages[-1]['type'] == 'draft_preview_cleared'
+        with pytest.raises(Conflict):
+            store.commit(draft['draft_id'], True, draft['confirmation_token'])
+        assert not store.snapshot()['sales']
+
+    asyncio.run(scenario())
+
+
+def test_repeat_stock_lookup_reads_current_value(shop):
+    store, rice, _, _ = shop
+    registry = ToolRegistry(store)
+    first = registry.invoke('search_products', {'query': 'Rice'})
+    assert first['matches'][0]['stock'] == 6000
+    with store.connect() as conn:
+        conn.execute('update product set stock=7 where id=?', (rice['id'],))
+    second = registry.invoke('search_products', {'query': 'RICE'})
+    assert second['matches'][0]['stock'] == 7
+    assert registry.catalogue_index_lookups == 1
+    assert registry.catalogue_cache_hits == 1

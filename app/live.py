@@ -13,6 +13,12 @@ from hisaab_agent.tools import ToolRegistry
 
 MAX_SESSION_TOOL_CALLS = 32
 MAX_TOOL_RESULT_BYTES = 16_000
+# Bound waiting after Stop, separately from the overall socket lifetime.
+VOICE_TURN_TIMEOUT_SECONDS = 20.0
+
+
+class VoiceTurnTimeout(TimeoutError):
+    pass
 
 
 @dataclass
@@ -76,11 +82,42 @@ class LiveWorkflows:
         self.attempts = 0
         self.turn = LiveTurn(1)
         self.previous_turn = None
+        self.turn_changed = asyncio.Event()
+        self.turn_timeout = VOICE_TURN_TIMEOUT_SECONDS
+
+    def mark_end_audio(self):
+        # Repeated Stop controls must never extend the deadline.
+        if self.turn.end_at is not None:
+            return False
+        self.turn.end_at = time.perf_counter()
+        self.turn_changed.set()
+        return True
+
+    def deadline_reached(self, turn):
+        return (turn.end_at is not None and
+                time.perf_counter() - turn.end_at >= self.turn_timeout)
+
+    async def wait_for_turn_timeout(self):
+        while True:
+            self.turn_changed.clear()
+            turn = self.turn
+            if turn.end_at is None:
+                await self.turn_changed.wait()
+                continue
+            remaining = self.turn_timeout - (time.perf_counter() - turn.end_at)
+            if remaining <= 0:
+                return turn
+            try:
+                await asyncio.wait_for(self.turn_changed.wait(), timeout=remaining)
+            except asyncio.TimeoutError:
+                if self.turn is turn:
+                    return turn
 
     def _advance_turn(self):
         turn = self.turn
         self.previous_turn = turn
         self.turn = LiveTurn(turn.index + 1)
+        self.turn_changed.set()
         return turn
 
     async def _run(self, calls):
@@ -162,8 +199,11 @@ class LiveWorkflows:
         turn = self.turn
         turn.complete_at = time.perf_counter()
         if self.pending:
-            await self.pending
+            # Cancelling the receiver must not repeatedly cancel a storage worker.
+            await asyncio.shield(self.pending)
             self.pending = None
+        if self.deadline_reached(turn):
+            raise VoiceTurnTimeout('Voice response deadline reached.')
         registry = self.registry
         self.turn_ids.clear()
         if registry is not None:
@@ -176,9 +216,9 @@ class LiveWorkflows:
             await self.ws.send_json({'type': 'workflow', 'data': record})
         return self._advance_turn()
 
-    async def discard(self, *, notify=True, interrupted=False):
+    async def discard(self, *, notify=True, interrupted=False, status='cancelled'):
         pending = self.pending
-        if pending:
+        if pending and not pending.done() and not pending.cancelling():
             pending.cancel()
         turn = self.turn
         try:
@@ -188,17 +228,17 @@ class LiveWorkflows:
                 await self.ws.send_json({'type': 'draft_preview_cleared', 'turn_index': turn.index})
         finally:
             if pending:
-                await asyncio.gather(pending, return_exceptions=True)
+                await asyncio.shield(asyncio.gather(pending, return_exceptions=True))
                 self.pending = None
             self.turn_ids.clear()
             registry = self.registry
             if registry is not None:
                 await asyncio.to_thread(registry.discard_pending)
                 self.registry = None
-                await asyncio.to_thread(registry.finish, 'cancelled')
+                await asyncio.to_thread(registry.finish, status)
             self._advance_turn()
         if turn.end_at is not None or turn.first_tool_at is not None:
-            emit('provider', operation='gemini_live_turn', status='cancelled', channel='voice', **turn.metrics())
+            emit('provider', operation='gemini_live_turn', status=status, channel='voice', **turn.metrics())
 
     def report_client_timing(self, control):
         index = control.get('turn_index')
@@ -279,8 +319,8 @@ async def bridge(ws, store):
                         if not isinstance(control, dict):
                             continue
                         if control.get('type') == 'end_audio':
-                            workflows.turn.end_at = time.perf_counter()
-                            await session.send_realtime_input(audio_stream_end=True)
+                            if workflows.mark_end_audio():
+                                await session.send_realtime_input(audio_stream_end=True)
                         elif control.get('type') == 'client_timing':
                             workflows.report_client_timing(control)
 
@@ -326,16 +366,41 @@ async def bridge(ws, store):
                             await ws.send_json({'type': 'turn_complete', 'metric': metric})
                             await asyncio.to_thread(record_telemetry_safely, store, metric)
 
-            tasks = [asyncio.create_task(receive_client()), asyncio.create_task(receive_model())]
+            receive_input = asyncio.create_task(receive_client())
+            receive_output = asyncio.create_task(receive_model())
+            deadline = asyncio.create_task(workflows.wait_for_turn_timeout())
+            tasks = [receive_input, receive_output, deadline]
+            timed_out = False
             try:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                for task in done:
-                    task.result()
+                if receive_input not in done:
+                    timed_out = deadline in done or (
+                        receive_output in done and not receive_output.cancelled()
+                        and isinstance(receive_output.exception(), VoiceTurnTimeout)
+                    )
+                if not timed_out:
+                    for task in done:
+                        task.result()
             finally:
+                # Stop both receivers before sending the terminal notice, so no
+                # unpublished approval can reach the client after a timeout.
                 for task in tasks:
-                    task.cancel()
+                    if not task.done():
+                        task.cancel()
+                if timed_out:
+                    pending = workflows.pending
+                    if pending and not pending.done() and not pending.cancelling():
+                        pending.cancel()
+                    try:
+                        await asyncio.wait_for(ws.send_json({
+                            'type': 'error', 'code': 'turn_timeout',
+                            'text': 'Voice request timed out. Retry or use manual entry.',
+                        }), timeout=2)
+                        await asyncio.wait_for(ws.close(code=1011), timeout=2)
+                    except Exception:
+                        pass
                 await asyncio.gather(*tasks, return_exceptions=True)
-                await workflows.discard(notify=False)
+                await workflows.discard(notify=False, status='timeout' if timed_out else 'cancelled')
     except Exception:
         emit('provider', operation='gemini_live_failure', status='error', channel='voice')
         try:
