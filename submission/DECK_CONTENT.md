@@ -1,7 +1,7 @@
 # Hisaab — presentation content
 Team KeyStone | Build with Google Gemini | PS 02
 
-This is the editable text outline and exact replacement copy for the designed deck, not the original PDF or PPTX. The cover's existing team name is retained verbatim; confirm the official dashboard entry before altering the cover or submitting.
+This is the full editorial outline for the replacement [editable PowerPoint](Hisaab_Prototype_Submission.pptx) and [PDF](Hisaab_Prototype_Submission.pdf). The original designed files were unavailable. The deck condenses this outline into ten slides; the reproducible layout source is [build_submission.mjs](build_submission.mjs). The cover's existing team name is retained verbatim; confirm the official dashboard entry before altering the cover or submitting.
 
 ## 01 — HISAAB
 Speak. Reason. Execute.
