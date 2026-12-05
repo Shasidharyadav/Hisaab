@@ -96,3 +96,12 @@ def test_models_default_and_override(monkeypatch):
     monkeypatch.setenv('GEMINI_LIVE_MODEL', 'example-live')
     assert provider.planner_model() == 'example-planner'
     assert provider.live_model() == 'example-live'
+
+
+def test_key_only_gateway_configuration(monkeypatch):
+    from app.main import config
+    monkeypatch.setenv('GOOGLE_API_KEY', 'test-only')
+    result = config()
+    assert result['cloud_configured'] is True
+    assert 'test-only' not in str(result)
+    assert not any(result['capabilities'].values())

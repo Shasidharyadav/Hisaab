@@ -44,6 +44,8 @@ async def run_command(store,text,channel='text',read_only=False,progress=None):
     if (report := quick_report(text)) is not None:
         return await run_quick_report(store, report, channel, progress)
     if os.getenv('HISAAB_RUNTIME_RESOURCE'):
+        if configure_adk() != 'vertex':
+            raise RuntimeError('Managed planning requires Vertex AI configuration.')
         from hisaab_agent.managed import run_managed
         return await run_managed(store,text,channel,read_only,progress=progress)
     configure_adk()
