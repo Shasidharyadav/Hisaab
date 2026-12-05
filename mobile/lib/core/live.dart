@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/scheduler.dart';
 import 'package:record/record.dart';
 import 'package:flutter_sound/flutter_sound.dart';
 import 'api.dart';
@@ -21,6 +22,7 @@ class LiveVoice {
   StreamSubscription<dynamic>? _socketSub;
   StreamSubscription<Uint8List>? _micSub;
   Timer? _timer;
+  Stopwatch? _voiceStopwatch;
   bool _playerOpen=false,_playing=false,_disposed=false,_closing=false,_finishing=false;
   int _lifecycle=0;
   bool recording=false,processing=false,connecting=false;
@@ -38,6 +40,7 @@ class LiveVoice {
   Future<void> stopAudio() async {_epoch++;await _audio.catchError((Object _){});if(_playing){_playing=false;await player.stopPlayer();}}
   Future<void> start() async {
     if(_disposed||recording||connecting||processing||_closing)return;
+    _voiceStopwatch = null;
     final life=_lifecycle;
     connecting=true;status('Connecting…');
     try{
@@ -128,6 +131,7 @@ class LiveVoice {
     _finishing=true;final life=_lifecycle;
     try{
       if(_fallback!=null){await finishFallback();return;}
+      _voiceStopwatch = Stopwatch()..start();
       _timer?.cancel();
       await recorder.stop();if(life!=_lifecycle)return;
       await _micSub?.cancel();if(life!=_lifecycle)return;
@@ -135,8 +139,24 @@ class LiveVoice {
     }catch(_){if(life==_lifecycle){await close();status('Recording ended unexpectedly.');}}
     finally{if(life==_lifecycle)_finishing=false;}
   }
+  void reportRendered(int turn, String stage, bool Function() isVisible) {
+    final stopwatch = _voiceStopwatch;
+    final socket = _socket;
+    if (stopwatch == null || socket == null) return;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (_socket != socket || socket.readyState != WebSocket.open || !isVisible()) return;
+      socket.add(jsonEncode({
+        'type': 'client_timing',
+        'turn_index': turn,
+        'stage': stage,
+        'elapsed_ms': stopwatch.elapsedMicroseconds / 1000,
+      }));
+    });
+  }
   Future<void> close() async {
     if(_closing)return;_closing=true;_lifecycle++;_finishing=false;connecting=false;_fallbackGeneration++;_fallback=null;_timer?.cancel();final was=recording;recording=false;processing=false;
+    _voiceStopwatch = null;
+    if (!_disposed) event({'type': 'voice_closed'});
     try{if(_recorder!=null&&(was||await recorder.isRecording()))await recorder.stop();}catch(_){}
     await _micSub?.cancel();_micSub=null;final s=_socket;_socket=null;await _socketSub?.cancel();_socketSub=null;await s?.close();
     try{await stopAudio();}catch(_){}

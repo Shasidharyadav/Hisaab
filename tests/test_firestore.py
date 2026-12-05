@@ -131,6 +131,7 @@ def test_name_based_sale_uses_scoped_index_and_batch_versions(shop, monkeypatch)
     milk = shop.add_product('Milk', 'ml', 4000, 3000, 50)
     foreign = FirestoreStore(shop.db, str(uuid.uuid4()), 'other-owner')
     foreign.add_product('Foreign only', 'unit', 100, 5, 0)
+    foreign_rice = foreign.add_product('Rice', 'g', 9000, 5000, 1000)
 
     def unexpected(_kind):
         pytest.fail('Exact local names should use the tenant index')
@@ -141,14 +142,18 @@ def test_name_based_sale_uses_scoped_index_and_batch_versions(shop, monkeypatch)
         'customer_name': 'buyer',
         'cash_rupees': '10',
         'items': [
-            {'name': 'RICE', 'quantity': '1', 'unit': 'kg'},
+            {'name': 'RICE', 'quantity': '0.5', 'unit': 'kg'},
+            {'name': ' rice ', 'quantity': '500', 'unit': 'g'},
             {'name': 'Milk', 'quantity': '0.5', 'unit': 'l'},
         ],
     })
+    assert registry.catalogue_index_lookups == 3 and registry.catalogue_cache_hits == 1
     assert result['preview']['total'] == 8000
     assert {item['product_id'] for item in result['preview']['items']} == {rice['id'], milk['id']}
     assert shop.find_exact_name('products', 'foreign only') is None
     assert foreign.find_exact_name('customers', 'buyer') is None
+    other_matches = ToolRegistry(foreign).invoke('search_products', {'query': 'Rice'})['matches']
+    assert [match['id'] for match in other_matches] == [foreign_rice['id']]
     assert shop.read('customers', customer['id'])['balance'] == 0
 
     movement = shop.prepare_action('restock', milk['id'], 100)

@@ -60,12 +60,19 @@ Draft response contains draft_id, preview, confirmation_token and prepare_ms. Co
 
 ## WebSocket protocol
 
-Browser opens same-origin `/ws/live`. After the Gemini connection succeeds, server sends JSON `{"type":"ready"}`. Client streams binary mono PCM16 little-endian at 16 kHz; send JSON `{"type":"end_audio"}` when capture ends. Server returns PCM16 audio at 24 kHz, and JSON events:
+Browser opens same-origin `/ws/live`. After the Gemini connection succeeds, the server sends JSON `{"type":"ready"}`. The client streams binary mono PCM16 little-endian at 16 kHz and sends `{"type":"end_audio"}` after the final PCM frame. The server returns PCM16 audio at 24 kHz and JSON events.
+
 - input_transcription / output_transcription: text
-- draft: data (reviewable preview + token)
+- draft_preview: turn_index and display-only sale data, with `can_confirm: false`
+- draft_preview_cleared: turn_index of a cancelled preview
+- draft: turn_index and data (reviewable draft ID, preview and confirmation token)
 - interrupted: stop playback
 - turn_complete: metric
 - error: safe error text
+
+The sale preview can appear during the provider turn. Only `draft` authorizes the UI to present the approval action, and the gateway still requires explicit confirmation and revalidates the sale. An interruption or disconnect clears the provisional preview. An older client can keep using the `draft` event alone.
+
+After rendering a preview or draft, a client may report `{"type":"client_timing","turn_index":1,"stage":"preview","elapsed_ms":1400}` on the same socket. `elapsed_ms` starts at the client Stop event. The gateway accepts a bounded duration once per published stage for the current or previous turn. This message only records diagnostics.
 
 Production authenticates the cookie and origin, consumes a shop quota and limits the session to 300 seconds. Audio chunks are bounded to 65,536 bytes. Real provider API negotiation and audio device behavior must be tested with the actual project.
 

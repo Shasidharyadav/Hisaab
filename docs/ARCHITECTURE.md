@@ -56,7 +56,11 @@ sequenceDiagram
     G->>P: prepare_sale_by_name with spoken amounts and units
     P->>F: Resolve names and read authoritative records
     P->>F: Validate and create pending draft
-    P-->>A: Calculated preview + confirmation token
+    opt Voice turn still in progress
+      P-->>A: Display-only sale preview
+      G-->>A: Provider turn completes
+    end
+    P-->>A: Reviewable draft and confirmation token
     A-->>U: Review cash, credit, items and issues
     U->>A: Explicit confirm
     A->>P: Commit draft ID and token

@@ -4,14 +4,51 @@ import asyncio
 import json
 import os
 import time
+from dataclasses import dataclass, field
 
-from app.observability import emit, model_usage, observed, record_telemetry_safely
+from app.observability import emit, model_usage, number, observed, record_telemetry_safely
 from hisaab_agent.adk_tools import function_tool
 from hisaab_agent.agent import MAX_TOOL_CALLS, POLICY
 from hisaab_agent.tools import ToolRegistry
 
 MAX_SESSION_TOOL_CALLS = 32
 MAX_TOOL_RESULT_BYTES = 16_000
+
+
+@dataclass
+class LiveTurn:
+    index: int
+    end_at: float | None = None
+    first_audio_at: float | None = None
+    first_tool_at: float | None = None
+    draft_ready_at: float | None = None
+    preview_sent_at: float | None = None
+    complete_at: float | None = None
+    draft_sent_at: float | None = None
+    context_load_ms: float | None = None
+    tool_work_ms: float | None = None
+    usage: dict | None = None
+    catalogue_index_lookups: int = 0
+    catalogue_cache_hits: int = 0
+    reported_stages: set[str] = field(default_factory=set)
+
+    def metrics(self):
+        def duration(start, end):
+            return round((end - start) * 1000, 2) if start is not None and end is not None and end >= start else None
+
+        return {
+            'turn_index': self.index,
+            'server_end_to_first_audio_ms': duration(self.end_at, self.first_audio_at),
+            'server_end_to_first_tool_ms': duration(self.end_at, self.first_tool_at),
+            'server_context_load_ms': self.context_load_ms,
+            'server_tool_work_ms': round(self.tool_work_ms, 2) if self.tool_work_ms is not None else None,
+            'server_end_to_preview_ms': duration(self.end_at, self.preview_sent_at),
+            'server_draft_ready_to_turn_complete_ms': duration(self.draft_ready_at, self.complete_at),
+            'server_turn_complete_to_draft_ms': duration(self.complete_at, self.draft_sent_at),
+            'server_end_to_draft_ms': duration(self.end_at, self.draft_sent_at),
+            'catalogue_index_lookups': self.catalogue_index_lookups,
+            'catalogue_cache_hits': self.catalogue_cache_hits,
+        }
 
 
 def live_declarations(registry, model):
@@ -37,9 +74,18 @@ class LiveWorkflows:
         self.turn_ids = set()
         self.seen_ids = set()
         self.attempts = 0
+        self.turn = LiveTurn(1)
+        self.previous_turn = None
+
+    def _advance_turn(self):
+        turn = self.turn
+        self.previous_turn = turn
+        self.turn = LiveTurn(turn.index + 1)
+        return turn
 
     async def _run(self, calls):
         responses = []
+        turn = self.turn
         for call in calls:
             result = {'error': 'Tool unavailable.'}
             if self.attempts >= MAX_SESSION_TOOL_CALLS:
@@ -51,7 +97,9 @@ class LiveWorkflows:
                 if call.id:
                     self.seen_ids.add(call.id)
                 if self.registry is None:
+                    started = time.perf_counter()
                     memory = await asyncio.to_thread(self.store.load_agent_context)
+                    turn.context_load_ms = round((time.perf_counter() - started) * 1000, 2)
                     self.registry = ToolRegistry(
                         self.store, channel='voice', memory=memory,
                         max_calls=MAX_TOOL_CALLS, single_draft=True,
@@ -61,6 +109,7 @@ class LiveWorkflows:
                         'tool': call.name, 'status': 'running',
                     }})
                     steps_before = len(self.registry.trace)
+                    started = time.perf_counter()
                     try:
                         result = await self.registry.invoke_async(call.name, dict(call.args or {}))
                         if len(json.dumps(result, ensure_ascii=False).encode()) > MAX_TOOL_RESULT_BYTES:
@@ -68,6 +117,27 @@ class LiveWorkflows:
                     except Exception:
                         emit('agent_tool', operation=call.name, channel='voice', status='error')
                         result = {'error': 'Business tool failed. Try again or use manual entry.'}
+                    finished = time.perf_counter()
+                    turn.tool_work_ms = (turn.tool_work_ms or 0) + (finished - started) * 1000
+                    turn.catalogue_index_lookups = self.registry.catalogue_index_lookups
+                    turn.catalogue_cache_hits = self.registry.catalogue_cache_hits
+                    draft = self.registry.draft
+                    if draft and turn.draft_ready_at is None:
+                        turn.draft_ready_at = finished
+                        if draft.get('kind') != 'movement' and turn.complete_at is None:
+                            # Publish only display fields. The identifier and token stay in the registry
+                            # until the provider completes the turn.
+                            sale = draft['preview']
+                            preview = {key: sale[key] for key in (
+                                'customer', 'total', 'cash', 'credit', 'new_balance', 'credit_limit', 'issues',
+                            )}
+                            preview['items'] = [
+                                {key: line[key] for key in ('name', 'quantity', 'unit', 'amount')}
+                                for line in sale['items']
+                            ]
+                            preview['can_confirm'] = False
+                            turn.preview_sent_at = time.perf_counter()
+                            await self.ws.send_json({'type': 'draft_preview', 'turn_index': turn.index, 'data': preview})
                     if len(self.registry.trace) > steps_before:
                         await self.ws.send_json({'type': 'workflow_progress', 'data': self.registry.trace[-1]})
             responses.append((call.id, call.name, result))
@@ -84,34 +154,67 @@ class LiveWorkflows:
             self.pending.result()
         if self.attempts < MAX_SESSION_TOOL_CALLS:
             self.turn_ids.update(call.id for call in calls if call.id and call.id not in self.seen_ids)
+        if self.turn.first_tool_at is None:
+            self.turn.first_tool_at = time.perf_counter()
         self.pending = asyncio.create_task(self._run(calls))
 
-    async def finish(self, after_draft_sent):
+    async def finish(self):
+        turn = self.turn
+        turn.complete_at = time.perf_counter()
         if self.pending:
             await self.pending
             self.pending = None
         registry = self.registry
         self.turn_ids.clear()
-        if registry is None:
-            return
-        if registry.draft:
-            await self.ws.send_json({'type': 'draft', 'data': registry.draft})
-            after_draft_sent()
-        # The UI has received its reviewable draft. It owns subsequent cancel or approve.
-        self.registry = None
-        record = await asyncio.to_thread(registry.finish)
-        await self.ws.send_json({'type': 'workflow', 'data': record})
-
-    async def discard(self):
-        if self.pending:
-            self.pending.cancel()
-            await asyncio.gather(self.pending, return_exceptions=True)
-            self.pending = None
-        registry, self.registry = self.registry, None
-        self.turn_ids.clear()
         if registry is not None:
-            await asyncio.to_thread(registry.discard_pending)
-            await asyncio.to_thread(registry.finish, 'cancelled')
+            if registry.draft:
+                turn.draft_sent_at = time.perf_counter()
+                await self.ws.send_json({'type': 'draft', 'turn_index': turn.index, 'data': registry.draft})
+            # The UI now owns the subsequent cancel or approve.
+            self.registry = None
+            record = await asyncio.to_thread(registry.finish)
+            await self.ws.send_json({'type': 'workflow', 'data': record})
+        return self._advance_turn()
+
+    async def discard(self, *, notify=True, interrupted=False):
+        pending = self.pending
+        if pending:
+            pending.cancel()
+        turn = self.turn
+        try:
+            if interrupted:
+                await self.ws.send_json({'type': 'interrupted'})
+            elif turn.preview_sent_at is not None and notify:
+                await self.ws.send_json({'type': 'draft_preview_cleared', 'turn_index': turn.index})
+        finally:
+            if pending:
+                await asyncio.gather(pending, return_exceptions=True)
+                self.pending = None
+            self.turn_ids.clear()
+            registry = self.registry
+            if registry is not None:
+                await asyncio.to_thread(registry.discard_pending)
+                self.registry = None
+                await asyncio.to_thread(registry.finish, 'cancelled')
+            self._advance_turn()
+        if turn.end_at is not None or turn.first_tool_at is not None:
+            emit('provider', operation='gemini_live_turn', status='cancelled', channel='voice', **turn.metrics())
+
+    def report_client_timing(self, control):
+        index = control.get('turn_index')
+        stage = control.get('stage')
+        elapsed_ms = control.get('elapsed_ms')
+        if type(index) is not int or stage not in ('preview', 'draft') or not number(elapsed_ms) or elapsed_ms > 300_000:
+            return
+        for turn in (self.turn, self.previous_turn):
+            if turn is None or turn.index != index:
+                continue
+            sent_at = turn.preview_sent_at if stage == 'preview' else turn.draft_sent_at
+            if sent_at is not None and stage not in turn.reported_stages:
+                turn.reported_stages.add(stage)
+                emit('client_event', operation='voice_' + stage + '_rendered', channel='voice', turn_index=index,
+                     client_duration_ms=elapsed_ms, elapsed_ms=(time.perf_counter() - sent_at) * 1000)
+            return
 
     def is_cancelled_by(self, call_ids):
         return bool(self.turn_ids.intersection(call_ids))
@@ -139,7 +242,8 @@ async def bridge(ws, store):
             'system_instruction': POLICY + (
                 ' Call the business functions directly. For routine work choose one high-level function. '
                 'Keep the original quantity, unit and amount when preparing a draft. '
-                'Describe a draft as awaiting review. Ask before guessing an ambiguous identity. '
+                'After preparing a sale draft, briefly ask the merchant to review the displayed bill. '
+                'Speak any issue that blocks approval. Ask before guessing an ambiguous identity. '
                 'When a search finds no exact record, explain the result and ask for clarification. '
                 'Do not repeat searches with slight variations or retry draft preparation silently.'
             ),
@@ -156,18 +260,9 @@ async def bridge(ws, store):
             await ws.send_json({'type': 'ready'})
             started = time.perf_counter()
             sent_bytes = 0
-            last_end = first_audio = first_draft = None
-            usage = None
-
-            def elapsed():
-                return round((time.perf_counter() - last_end) * 1000, 2) if last_end is not None else None
-
-            def mark_draft():
-                nonlocal first_draft
-                first_draft = elapsed()
 
             async def receive_client():
-                nonlocal sent_bytes, last_end, first_audio, first_draft, usage
+                nonlocal sent_bytes
                 while True:
                     message = await ws.receive()
                     if message['type'] == 'websocket.disconnect':
@@ -181,19 +276,20 @@ async def bridge(ws, store):
                         )
                     elif message.get('text'):
                         control = json.loads(message['text'])
-                        if isinstance(control, dict) and control.get('type') == 'end_audio':
-                            last_end = time.perf_counter()
-                            first_audio = first_draft = usage = None
+                        if not isinstance(control, dict):
+                            continue
+                        if control.get('type') == 'end_audio':
+                            workflows.turn.end_at = time.perf_counter()
                             await session.send_realtime_input(audio_stream_end=True)
+                        elif control.get('type') == 'client_timing':
+                            workflows.report_client_timing(control)
 
             async def receive_model():
-                nonlocal first_audio, usage
                 while True:
                     async for message in session.receive():
                         sc = message.server_content
                         if sc and sc.interrupted:
-                            await ws.send_json({'type': 'interrupted'})
-                            await workflows.discard()
+                            await workflows.discard(interrupted=True)
                             continue
                         cancellation = getattr(message, 'tool_call_cancellation', None)
                         if cancellation and workflows.is_cancelled_by(cancellation.ids or []):
@@ -201,11 +297,11 @@ async def bridge(ws, store):
                         if message.tool_call:
                             await workflows.start(message.tool_call.function_calls)
                         if message.data:
-                            if first_audio is None:
-                                first_audio = elapsed()
+                            if workflows.turn.first_audio_at is None:
+                                workflows.turn.first_audio_at = time.perf_counter()
                             await ws.send_bytes(message.data)
                         if message.usage_metadata:
-                            usage = message.usage_metadata.model_dump(mode='json', exclude_none=True)
+                            workflows.turn.usage = message.usage_metadata.model_dump(mode='json', exclude_none=True)
                         if not sc:
                             continue
                         for key in ('input_transcription', 'output_transcription'):
@@ -213,19 +309,20 @@ async def bridge(ws, store):
                             if transcript and transcript.text:
                                 await ws.send_json({'type': key, 'text': transcript.text})
                         if sc.turn_complete:
-                            await workflows.finish(mark_draft)
+                            turn = await workflows.finish()
                             metric = {
                                 'kind': 'gemini_live_turn', 'model': model,
-                                'server_end_to_first_audio_ms': first_audio,
-                                'server_end_to_draft_ms': first_draft,
+                                **turn.metrics(),
                                 'session_input_audio_seconds': sent_bytes / 32000,
                                 'session_elapsed_ms': round((time.perf_counter() - started) * 1000, 2),
                             }
-                            if usage:
-                                metric['provider_usage'] = usage
+                            if turn.usage:
+                                metric['provider_usage'] = turn.usage
                             emit('provider', operation='gemini_live_turn', channel='voice',
-                                 first_audio_ms=first_audio, first_draft_ms=first_draft,
-                                 audio_seconds=sent_bytes / 32000, **model_usage([usage] if usage else []))
+                                 first_audio_ms=metric['server_end_to_first_audio_ms'],
+                                 first_draft_ms=metric['server_end_to_draft_ms'],
+                                 audio_seconds=sent_bytes / 32000, **turn.metrics(),
+                                 **model_usage([turn.usage] if turn.usage else []))
                             await ws.send_json({'type': 'turn_complete', 'metric': metric})
                             await asyncio.to_thread(record_telemetry_safely, store, metric)
 
@@ -238,7 +335,7 @@ async def bridge(ws, store):
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
-                await workflows.discard()
+                await workflows.discard(notify=False)
     except Exception:
         emit('provider', operation='gemini_live_failure', status='error', channel='voice')
         try:

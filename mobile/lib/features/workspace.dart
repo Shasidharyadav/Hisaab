@@ -20,7 +20,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  late final ShopNotifications notifications;
  bool notificationsOn=false;
  final email=TextEditingController(),password=TextEditingController(),query=TextEditingController(),instruction=TextEditingController();
- Json? session,summary,draft;
+ Json? session,summary,draft,voicePreview;
  Json state={},alerts={},capabilities={};
  String speechLanguage='en-IN';
  List<Json> workflows=[],conversation=[];
@@ -60,7 +60,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  }
  Future<void> signOut() async{
   generation++;await live.close();try{await notifications.disable();}catch(_){}await api.logout(revoke:true);
-  if(!mounted)return;setState((){session=null;summary=null;state={};alerts={};capabilities={};notificationsOn=false;workflows=[];conversation=[];draft=null;reply='';briefing='';page=0;password.clear();instruction.clear();query.clear();});
+  if(!mounted)return;setState((){session=null;summary=null;state={};alerts={};capabilities={};notificationsOn=false;workflows=[];conversation=[];draft=null;voicePreview=null;reply='';briefing='';page=0;password.clear();instruction.clear();query.clear();});
  }
  Future<void> renewNotifications()async{if(capabilities['notifications']!=true||session?['role']!='owner'||!notifications.configured)return;try{await notifications.renew('${session!['shop_id']}:${session!['uid']}');}catch(_){} }
  Future<void> setNotifications(bool enable)async{await run(()async{if(enable){await notifications.enable('${session!['shop_id']}:${session!['uid']}');}else{await notifications.disable();}if(mounted)setState(()=>notificationsOn=enable);});}
@@ -70,7 +70,24 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   final type=message['type'];
   if(type=='fallback_ready'){setState((){});}
   else if(type=='fallback_transcript'){setState(()=>instruction.text=message['text']?.toString()??'');}
-  else if(type=='draft'){final d=message['data'] as Json;unawaited(acceptDraft(d));}
+  else if(type=='draft_preview' && draft==null && !busy){
+   setState(()=>voicePreview=message);
+   final turn=message['turn_index'];
+   if(turn is int)live.reportRendered(turn,'preview',()=>mounted&&voicePreview==message&&draft==null);
+  }
+  else if(type=='draft_preview_cleared'||type=='interrupted'||type=='voice_closed'){
+   if(voicePreview!=null&&(type!='draft_preview_cleared'||voicePreview!['turn_index']==message['turn_index'])){
+    setState(()=>voicePreview=null);
+   }
+  }
+  else if(type=='draft'){
+   if(voicePreview!=null)setState(()=>voicePreview=null);
+   final d=message['data'] as Json;
+   final turn=message['turn_index'];
+   unawaited(acceptDraft(d).then((_){
+    if(mounted&&draft==d&&turn is int)live.reportRendered(turn,'draft',()=>mounted&&draft==d);
+   }));
+  }
   else if(type=='input_transcription'||type=='output_transcription'){
    final role=type=='input_transcription'?'You':'Hisaab';
    setState((){if(conversation.isNotEmpty&&conversation.last['role']==role){conversation.last['text']='${conversation.last['text']}${message['text']}';}else{conversation.add({'role':role,'text':message['text']});}if(conversation.length>80)conversation.removeAt(0);});
@@ -237,7 +254,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
    await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(ctx)=>SafeArea(child:SingleChildScrollView(padding:const EdgeInsets.fromLTRB(20,0,20,24),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
     const Text('Engineering diagnostics',style:TextStyle(fontSize:24,fontWeight:FontWeight.w700)),const SizedBox(height:8),const Text('Recent measured shop samples. Not a service uptime guarantee.'),const SizedBox(height:16),
     Row(children:[metric('Workflow completion',wf['completion_rate']==null?'—':'${((wf['completion_rate'] as num)*100).toStringAsFixed(1)}%'),metric('Workflows','${wf['samples']}')]),
-    for(final entry in {'typed_and_agent':'ADK','voice_first_audio':'Voice first audio','voice_draft':'Voice draft','speech_fallback':'Speech fallback'}.entries) ListTile(contentPadding:EdgeInsets.zero,title:Text('${entry.value} P95'),subtitle:Text('${latency[entry.key]['samples']} samples'),trailing:Text(ms(latency[entry.key]['p95_ms']))),
+    for(final entry in {'typed_and_agent':'ADK','voice_first_audio':'Voice first audio','voice_first_tool':'Voice first tool','voice_context_load':'Voice context load','voice_tool_work':'Voice tool work','voice_preview':'Voice preview','voice_draft_wait':'Voice draft to turn completion','voice_draft_send':'Voice draft release','voice_draft':'Voice draft','speech_fallback':'Speech fallback'}.entries) if(latency[entry.key] is Map) ListTile(contentPadding:EdgeInsets.zero,title:Text('${entry.value} P95'),subtitle:Text('${latency[entry.key]['samples']} samples'),trailing:Text(ms(latency[entry.key]['p95_ms']))),
     ListTile(contentPadding:EdgeInsets.zero,title:const Text('Tool errors'),trailing:Text('${tools['errors']} / ${tools['samples']}')),
     const Text('Actual cost per transaction is unavailable until billing is reconciled.')
    ]))));
@@ -253,15 +270,15 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   const Section('Assistant activity'),...workflows.take(15).map((w)=>ExpansionTile(tilePadding:EdgeInsets.zero,title:Text('${w['channel']} · ${w['status']}'),subtitle:Text('${rows(w['steps']).length} recorded tool steps'),children:rows(w['steps']).map((s)=>ListTile(dense:true,title:Text(stepLabel(s)),trailing:Text('${s['status']} · ${s['elapsed_ms']} ms'))).toList())),
   if(workflows.isEmpty)const LText('No assistant workflows recorded.'),
  ]);
- Widget draftPanel(){final d=draft!,p=d['preview'] as Map;final movement=d['kind']=='movement';return Container(margin:const EdgeInsets.only(bottom:18),padding:const EdgeInsets.all(15),decoration:BoxDecoration(color:soft,border:Border.all(color:line),borderRadius:BorderRadius.circular(18)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-  const LText('REVIEW REQUIRED',style:TextStyle(color:forest,fontSize:11,fontWeight:FontWeight.w700,letterSpacing:1.2)),const SizedBox(height:7),
+ Widget draftPanel(Json p,{bool movement=false,bool provisional=false}){return Container(margin:const EdgeInsets.only(bottom:18),padding:const EdgeInsets.all(15),decoration:BoxDecoration(color:soft,border:Border.all(color:line),borderRadius:BorderRadius.circular(18)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+  Semantics(liveRegion:provisional,child:LText(provisional?'Working on your request':'REVIEW REQUIRED',style:const TextStyle(color:forest,fontSize:11,fontWeight:FontWeight.w700,letterSpacing:1.2))),const SizedBox(height:7),
   Text(movement?'${p['kind']=='repayment'?tr('Repayment'):tr('Stock receipt')} · ${p['name']}':'${tr('Sale')} · ${p['customer']}',style:Theme.of(context).textTheme.titleLarge),
   Text(movement?(p['kind']=='repayment'?money(p['amount']):'${p['amount']} ${p['unit']}'):money(p['total']),style:Theme.of(context).textTheme.headlineLarge),
   if(movement)Text('${tr('Before')}: ${p['kind']=='repayment'?money(p['prior_value']):'${p['prior_value']} ${p['unit']}'} · ${tr('After')}: ${p['kind']=='repayment'?money(p['new_value']):'${p['new_value']} ${p['unit']}'}'),
   if(!movement)...rows(p['items']).map((i)=>LedgerRow(title:'${i['name']}',detail:'${i['quantity']} ${i['unit']}',value:money(i['amount']))),
   if(!movement)Text('${tr('Cash')} ${money(p['cash'])} · ${tr('Credit')} ${money(p['credit'])}\n${tr('Outstanding')}: ${money(p['new_balance'])} · ${tr('Limit')}: ${money(p['credit_limit'])}'),
   ...((p['issues'] as List?)??[]).map((i)=>Text('$i',style:const TextStyle(color:Colors.red))),
-  const SizedBox(height:10),Row(children:[Expanded(child:FilledButton(onPressed:busy||p['can_confirm']!=true?null:approve,child:const LText('Confirm & record',textAlign:TextAlign.center))),const SizedBox(width:8),TextButton(onPressed:busy?null:discard,child:const LText('Discard'))])
+  if(!provisional)...[const SizedBox(height:10),Row(children:[Expanded(child:FilledButton(onPressed:busy||p['can_confirm']!=true?null:approve,child:const LText('Confirm & record',textAlign:TextAlign.center))),const SizedBox(width:8),TextButton(onPressed:busy?null:discard,child:const LText('Discard'))])]
  ]));}
  Widget loginScreen()=>Scaffold(body:SafeArea(child:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(25),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:430),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   const CircleAvatar(radius:26,backgroundColor:forest,child:Icon(Icons.auto_awesome,color:accent)),const SizedBox(height:24),LText('Welcome back.',style:Theme.of(context).textTheme.headlineLarge),const LText('Sign in to your shop.'),TextButton.icon(onPressed:()=>openLanguagePicker(context),icon:const Icon(Icons.language),label:Text(languageNames[appLanguage.value]!)),const SizedBox(height:24),
@@ -274,7 +291,10 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   if(initial)return const Scaffold(body:Center(child:CircularProgressIndicator()));
   if(session==null)return loginScreen();
   return Scaffold(appBar:AppBar(title:const Row(children:[BrandMark(),SizedBox(width:8),LText('hisaab.',style:TextStyle(fontSize:28,fontWeight:FontWeight.w800,letterSpacing:-1.7))]),actions:[IconButton(tooltip:tr('Refresh'),onPressed:busy?null:()=>run(refresh),icon:const Icon(Icons.refresh)),PopupMenuButton<String>(onSelected:(v){if(v=='notify_on'&&!busy){unawaited(setNotifications(true));}else if(v=='notify_off'&&!busy){unawaited(setNotifications(false));}else if(v=='diagnostics'&&!busy){unawaited(showDiagnostics());}else if(v=='language'){unawaited(openLanguagePicker(context));}else if(v=='logout'&&!busy){unawaited(signOut());}else if(v=='memory'){unawaited(run(()async{await api.call('agent/context/clear',{});}));}},itemBuilder:(_)=>[if(capabilities['notifications']==true&&notifications.configured&&session?['role']=='owner')PopupMenuItem(value:'notify_on',child:Text(notificationsOn?'Refresh briefing notifications':'Enable briefing notifications')),if(notifications.configured)const PopupMenuItem(value:'notify_off',child:Text('Disable briefing notifications')),if(session?['role']=='owner')const PopupMenuItem(value:'diagnostics',child:Text('Engineering diagnostics')),const PopupMenuItem(value:'language',child:LText('Language')),const PopupMenuItem(value:'memory',child:LText('Clear remembered context')),const PopupMenuItem(value:'logout',child:LText('Sign out'))])]),
-   body:SafeArea(child:RefreshIndicator(onRefresh:()=>run(refresh),child:ListView(key:PageStorageKey(page),padding:const EdgeInsets.fromLTRB(20,10,20,24),children:[if(machineTranslated)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Google machine translation · Check amounts and English approval labels.',style:TextStyle(fontSize:11,color:muted))),if(busy)const LinearProgressIndicator(minHeight:2),if(draft!=null)draftPanel(),if(error.isNotEmpty)Padding(padding:const EdgeInsets.only(bottom:8),child:LText(error,style:const TextStyle(color:Colors.red))),[home,stock,voice,credit,activity][page](),]))),
+   body:SafeArea(child:RefreshIndicator(onRefresh:()=>run(refresh),child:ListView(key:PageStorageKey(page),padding:const EdgeInsets.fromLTRB(20,10,20,24),children:[if(machineTranslated)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Google machine translation · Check amounts and English approval labels.',style:TextStyle(fontSize:11,color:muted))),if(busy)const LinearProgressIndicator(minHeight:2),
+    if(draft!=null)draftPanel(draft!['preview'] as Json,movement:draft!['kind']=='movement')
+    else if(voicePreview!=null)draftPanel(voicePreview!['data'] as Json,provisional:true),
+    if(error.isNotEmpty)Padding(padding:const EdgeInsets.only(bottom:8),child:LText(error,style:const TextStyle(color:Colors.red))),[home,stock,voice,credit,activity][page](),]))),
    bottomNavigationBar:SignatureNav(index:page,onSelect:go));
  }
 }

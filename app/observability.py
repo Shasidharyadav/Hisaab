@@ -48,7 +48,11 @@ def emit(event,*,status='ok',elapsed_ms=None,operation=None,channel=None,status_
         if method in {'GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','WS'}:entry['method']=method
         if number(status_code):entry['status_code']=int(status_code)
         if number(elapsed_ms):entry['elapsed_ms']=round(elapsed_ms,2)
-        for key in ('input_tokens','output_tokens','total_tokens','model_calls','distinct_agents','tool_calls','audio_seconds','first_audio_ms','first_draft_ms','draft_count','close_code','client_duration_ms'):
+        for key in ('input_tokens','output_tokens','total_tokens','model_calls','distinct_agents','tool_calls',
+                    'audio_seconds','first_audio_ms','first_draft_ms','draft_count','close_code','client_duration_ms',
+                    'turn_index','server_end_to_first_tool_ms','server_context_load_ms','server_tool_work_ms','server_end_to_preview_ms',
+                    'server_draft_ready_to_turn_complete_ms','server_turn_complete_to_draft_ms',
+                    'catalogue_index_lookups','catalogue_cache_hits'):
             if number(metrics.get(key)):entry[key]=round(metrics[key],2)
         if _tracer is not None:
             from opentelemetry.trace import get_current_span
@@ -151,9 +155,21 @@ def distribution(values):
     if not vals:return {'samples':0,'p50_ms':None,'p95_ms':None,'p99_ms':None}
     return {'samples':len(vals),**{f'p{int(p*100)}_ms':round(vals[max(0,math.ceil(len(vals)*p)-1)],2) for p in (.5,.95,.99)}}
 def shop_diagnostics(telemetry,workflows):
-    groups={}
-    for kind,field,label in [('adk_command','elapsed_ms','typed_and_agent'),('gemini_live_turn','server_end_to_first_audio_ms','voice_first_audio'),('gemini_live_turn','server_end_to_draft_ms','voice_draft'),('chirp3','elapsed_ms','speech_fallback'),('cloud_tts','elapsed_ms','speech_synthesis')]:
-        groups[label]=distribution([r.get(field) for r in telemetry if r.get('kind')==kind])
+    stages = [
+        ('adk_command', 'elapsed_ms', 'typed_and_agent'),
+        ('gemini_live_turn', 'server_end_to_first_audio_ms', 'voice_first_audio'),
+        ('gemini_live_turn', 'server_end_to_first_tool_ms', 'voice_first_tool'),
+        ('gemini_live_turn', 'server_context_load_ms', 'voice_context_load'),
+        ('gemini_live_turn', 'server_tool_work_ms', 'voice_tool_work'),
+        ('gemini_live_turn', 'server_end_to_preview_ms', 'voice_preview'),
+        ('gemini_live_turn', 'server_draft_ready_to_turn_complete_ms', 'voice_draft_wait'),
+        ('gemini_live_turn', 'server_turn_complete_to_draft_ms', 'voice_draft_send'),
+        ('gemini_live_turn', 'server_end_to_draft_ms', 'voice_draft'),
+        ('chirp3', 'elapsed_ms', 'speech_fallback'),
+        ('cloud_tts', 'elapsed_ms', 'speech_synthesis'),
+    ]
+    groups = {label: distribution([r.get(field) for r in telemetry if r.get('kind') == kind])
+              for kind, field, label in stages}
     done=sum(w.get('status')=='completed' for w in workflows)
     steps=[s for w in workflows for s in w.get('steps',[]) if isinstance(s,dict)]
     usage=Counter()
