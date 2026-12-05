@@ -9,24 +9,24 @@ One line per request from Preetham, in his words where possible. Status is evide
 | 1 | "Hey Hisaab" wake word, local in the browser while the tab is open | done, verify on real mic | static/wake.js; tests/test_wake.py |
 | 2 | Hey Hisaab showed "not available" on Chrome 142 (en-US downloadable) | done, verify | en-IN→en-US fallback; prefer installed pack |
 | 3 | AI replies fast and actually work | done on develop design, verify live | develop single agent; models verified 2026-12-06: gemini-3.5-flash-lite + gemini-3.8-live in asia-south1 |
-| 4 | English, Hinglish and Telugu understood (sale drafts + questions) | in progress | 2026-12-06 real calls on develop agent: EN/Hinglish/Telugu-English sales OK (3.4–4.6 s), Telugu & English stock questions OK; Telugu-script sale FAILED (బియ్యం not matched) → translation hint assigned to Agent 1 |
+| 4 | English, Hinglish and Telugu understood (sale drafts + questions) | done | real Gemini 2026-12-06 on merged branch: EN/Hinglish/Telugu/Telugu-English sales correct; Telugu-script 3/3 after English-letters fix; questions 1.5–2 s |
 | 5 | Stock setup page after login, Submit saves stock | done | static/setup.js; tests/test_setup.py |
 | 6 | Skip button → straight to Home to add credit while serving | done | same |
 | 7 | Live demo URL | deployed (old branch), redeploy pending | https://hisaab-642172058998.us-central1.run.app — logs: https://console.cloud.google.com/run/detail/us-central1/hisaab/logs?project=hisaab-516720 |
 | 8 | Repo link | Preetham pushes himself (personal account); Claude must NOT push | local branch feature/product-v2 |
-| 9 | Assistant creates a new customer when the named customer doesn't exist | in progress | Agent 1 (ledger backend) |
-| 10 | Credit limit must not block a sale; warn the shopkeeper instead | in progress | Agent 1 |
-| 11 | Update a customer's credit limit/amount | in progress | Agent 1 (API) + Agent 2 (UI) |
-| 12 | Credit page useful: see each customer's credit sales and payments | in progress | Agent 1 (ledger API) + Agent 2 (UI) |
-| 13 | A way to remove (undo) a wrong sale | in progress | Agent 1 (void API) + Agent 2 (UI) |
+| 9 | Assistant creates a new customer when the named customer doesn't exist | done | real Gemini: 'for Ramesh on credit' created Ramesh + credit draft; tests/test_ledger.py |
+| 10 | Credit limit must not block a sale; warn the shopkeeper instead | done | preview warnings; limit 0 = no limit; SQLite + Firestore emulator tests |
+| 11 | Update a customer's credit limit/amount | done | POST /api/customers/{id}/limit + customer sheet Edit limit |
+| 12 | Credit page useful: see each customer's credit sales and payments | done | GET /api/customers/{id}/ledger + static/credit.js; needs Firestore indexes deployed |
+| 13 | A way to remove (undo) a wrong sale | done | POST /api/sales/{id}/void (stock + dues + totals restored); Undo in Activity and ledger |
 | 14 | Assistant replied twice in one bubble | done | push-to-talk on Vertex; one bubble per turn; tests/test_voice_turns.py |
 | 15 | Same sale got prepared/recorded twice | done, verify live | Cloud Run logs 21:34:01–15 (old build): two voice workflows within 1 s, each calling prepare_sale twice. Fixes: push-to-talk (one turn per press) + develop's single draft per request |
 | 16 | Stuck on "Working on it" until page refresh | done | 30 s reply watchdog + develop's cancel/timeout |
-| 17 | Visible logout | in progress | Agent 2 |
-| 18 | Hisaab agent can add stock (new products) by voice/text | in progress | Agent 1 |
-| 19 | Multi-user: Admin option on login page → admin panel to see/manage users | in progress | Agent 3 |
-| 20 | New users log in and add their own stock (manually or via Hisaab) | in progress | Agent 3 (create shop owner) + #5 + #18 |
-| 21 | "What is the stock status" → "no access", worked later | in progress | logs: no errors, tools ok → model skipped tools. Rule 'always use tools, never claim no access' + stock-status phrasings to quick report → Agent 1 |
+| 17 | Visible logout | done | header Sign out (static/credit.js) |
+| 18 | Hisaab agent can add stock (new products) by voice/text | done | real Gemini: 'Add Toor Dal ₹140/kg, 20 kg' created correctly |
+| 19 | Multi-user: Admin option on login page → admin panel to see/manage users | done, verify live | app/admin.py, static/admin.js; Firebase Auth faked in tests |
+| 20 | New users log in and add their own stock (manually or via Hisaab) | done, verify live | admin creates shop owner → setup page / add_product_by_name |
+| 21 | "What is the stock status" → "no access", worked later | done | stock phrases → instant report (0.0 s); rule: always use tools |
 | 22 | "Asks to start a new session" | closed — Preetham clarified it never asked; he restarted after no reply (covered by #16) | — |
 | 23 | Use teammate's develop changes where good | done | branch built on origin/develop 9944fd7 |
 | 24 | Database choice | decided: Firestore (already implemented, free tier, credits) | — |
