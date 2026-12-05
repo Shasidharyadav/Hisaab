@@ -37,6 +37,12 @@ _LOCALIZED_REPORTS = {
     'low stock unna items chupinchu.': ('low_stock', 'te-latn'),
     'evari credit baaki undi?': ('credit', 'te-latn'),
     'sales and cash collections summary chupinchu.': ('summary', 'te-latn'),
+    'ఏ సరుకులు అయిపోతున్నాయి?': ('low_stock', 'te'),
+    'మొత్తం బకాయి ఎంత?': ('credit', 'te'),
+    'మొత్తం అమ్మకాలు ఎంత?': ('summary', 'te'),
+    'कौन सा सामान खत्म होने वाला है?': ('low_stock', 'hi'),
+    'कुल बकाया कितना है?': ('credit', 'hi'),
+    'कुल बिक्री कितनी हुई?': ('summary', 'hi'),
 }
 
 
