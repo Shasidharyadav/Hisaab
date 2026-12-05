@@ -16,21 +16,82 @@ _QUICK_REPORTS = {
 }
 
 
+# Exact, explicitly read-only phrases only. Never fuzzy-match an instruction,
+# strip a trailing mutation, or interpret an arbitrary transcript as a shortcut.
+_LOCALIZED_REPORTS = {
+    'ఏ సరుకుల నిల్వ తక్కువగా ఉంది?': ('low_stock', 'te'),
+    'తక్కువ స్టాక్ ఉన్న సరుకులు చూపించు.': ('low_stock', 'te'),
+    'ఎవరి బకాయి ఎంత ఉంది?': ('credit', 'te'),
+    'బకాయి ఉన్న కస్టమర్లను చూపించు.': ('credit', 'te'),
+    'నమోదైన అమ్మకాలు మరియు నగదు వసూళ్ల సారాంశం చూపించు.': ('summary', 'te'),
+    'అమ్మకాల సారాంశం చూపించు.': ('summary', 'te'),
+    'कौन से सामान का स्टॉक कम है?': ('low_stock', 'hi'),
+    'कम स्टॉक वाले सामान दिखाओ।': ('low_stock', 'hi'),
+    'किसका उधार बाकी है?': ('credit', 'hi'),
+    'ग्राहकों का बकाया दिखाओ।': ('credit', 'hi'),
+    'दर्ज बिक्री और नकद वसूली का सारांश दिखाओ।': ('summary', 'hi'),
+    'बिक्री का सारांश दिखाओ।': ('summary', 'hi'),
+    'low stock items dikhao.': ('low_stock', 'hi-latn'),
+    'kiska udhaar baaki hai?': ('credit', 'hi-latn'),
+    'sales aur cash collection ka summary dikhao.': ('summary', 'hi-latn'),
+    'low stock unna items chupinchu.': ('low_stock', 'te-latn'),
+    'evari credit baaki undi?': ('credit', 'te-latn'),
+    'sales and cash collections summary chupinchu.': ('summary', 'te-latn'),
+}
+
+
+def _normalize(text):
+    return ' '.join(text.casefold().split())
+
+
 def quick_report(text: str) -> str | None:
-    return _QUICK_REPORTS.get(' '.join(text.casefold().split()))
+    key = _normalize(text)
+    if key in _LOCALIZED_REPORTS:
+        return _LOCALIZED_REPORTS[key][0]
+    return _QUICK_REPORTS.get(key)
+
+
+def quick_report_locale(text: str) -> str:
+    return _LOCALIZED_REPORTS.get(_normalize(text), (None, 'en'))[1]
+
+
+_LABELS = {
+    'te': ('తక్కువ నిల్వ ఉన్న సరుకులు', 'తక్కువ నిల్వ ఉన్న సరుకులు లేవు.', 'మొత్తం బకాయి',
+           'నమోదైన అమ్మకాలు', 'అమ్మకాల నగదు', 'బకాయి వసూళ్లు'),
+    'hi': ('कम स्टॉक वाले सामान', 'किसी सामान का स्टॉक कम नहीं है।', 'कुल बकाया',
+           'दर्ज बिक्री', 'बिक्री से नकद', 'उधार की वसूली'),
+    'hi-latn': ('Kam stock wale items', 'Kisi item ka stock kam nahi hai.', 'Kul udhaar baaki',
+                'Darj sales', 'Sales se cash', 'Udhaar ki vasooli'),
+    'te-latn': ('Low stock unna items', 'Low stock unna items levu.', 'Mottam baaki',
+                'Namodaina sales', 'Sales cash', 'Baaki vasoollu'),
+}
+
+
+def localized_reply(kind, result, locale):
+    low, empty, outstanding, sales, cash, paid = _LABELS[locale]
+    if kind == 'low_stock':
+        products = ', '.join(f"{p['name']} ({p['stock']} {p['unit']})" for p in result['products'][:5])
+        return f"{low}: {result['count']}. {products}" if products else empty
+    if kind == 'credit':
+        customers = ', '.join(f"{c['name']} ({_rupees(c['balance'])})" for c in result['customers'][:5])
+        return f"{outstanding}: {_rupees(result['outstanding'])}." + (f" {customers}" if customers else '')
+    return (f"{sales}: {_rupees(result['total_sales'])}. "
+            f"{cash}: {_rupees(result['cash_sales'])}. {paid}: {_rupees(result['repayments'])}.")
 
 
 def _rupees(paise: int) -> str:
     return f'₹{paise // 100}.{paise % 100:02d}'
 
 
-async def run_quick_report(store, kind, channel='text', progress=None):
+async def run_quick_report(store, kind, channel='text', progress=None, *, locale='en'):
     started = time.perf_counter()
     registry = ToolRegistry(store, channel, read_only=True, max_calls=1, progress=progress)
     result = await registry.invoke_async('business_report', {'kind': kind})
     if result.get('error'):
         raise Conflict('The report is unavailable.')
-    if kind == 'low_stock':
+    if locale in _LABELS:
+        reply = localized_reply(kind, result, locale)
+    elif kind == 'low_stock':
         products = ', '.join(f"{p['name']} ({p['stock']} {p['unit']})" for p in result['products'][:5])
         count = result['count']
         label = 'product' if count == 1 else 'products'

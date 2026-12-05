@@ -250,3 +250,17 @@ def test_financial_contention_returns_503_without_retry_or_detail_leak(client, m
     assert response.json() == {'detail': 'Records are busy. Check the outcome before retrying.'}
     assert len(attempts) == 1
     assert store.snapshot()['sales'] == []
+
+
+def test_summary_totals_only_opt_in_preserves_default_and_auth(client):
+    assert client.get('/api/summary?include_low_stock=false').status_code == 401
+    sign_in(client)
+    response = client.post('/api/products', json={'name':'Low item','unit':'unit','price':100,
+                           'stock':1,'threshold':2}, headers=ORIGIN)
+    assert response.status_code == 200
+    full = client.get('/api/summary')
+    compact = client.get('/api/summary?include_low_stock=false')
+    assert full.status_code == compact.status_code == 200
+    assert full.json()['low_stock'][0]['name'] == 'Low item'
+    assert compact.json() == {k:v for k,v in full.json().items() if k != 'low_stock'}
+    assert compact.headers['cache-control'] == 'no-store'

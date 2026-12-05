@@ -40,9 +40,9 @@ financial actions, ask which to review first. Do not claim a draft is a recorded
     )
 @observed('agent_workflow','run_command')
 async def run_command(store,text,channel='text',read_only=False,progress=None):
-    from hisaab_agent.quick_reports import quick_report, run_quick_report
+    from hisaab_agent.quick_reports import quick_report, quick_report_locale, run_quick_report
     if (report := quick_report(text)) is not None:
-        return await run_quick_report(store, report, channel, progress)
+        return await run_quick_report(store, report, channel, progress, locale=quick_report_locale(text))
     if os.getenv('HISAAB_RUNTIME_RESOURCE'):
         if configure_adk() != 'vertex':
             raise RuntimeError('Managed planning requires Vertex AI configuration.')

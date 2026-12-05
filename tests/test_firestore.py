@@ -173,3 +173,41 @@ def test_gateway_passes_actor_role_to_registry(shop):
     tools = ToolRegistry(store).interactive_tools()
     assert 'prepare_sale_by_name' in tools
     assert 'prepare_repayment_by_name' not in tools
+
+
+def test_restock_does_not_touch_financial_totals(shop, monkeypatch):
+    p, _, _ = data(shop)
+    before = shop.summary(include_low_stock=False)
+    def unexpected():
+        pytest.fail('Restock accessed unrelated financial totals document')
+    with monkeypatch.context() as patch:
+        patch.setattr(shop, 'totals', unexpected)
+        rid = str(uuid.uuid4())
+        first = shop.movement('restock', p['id'], 100, rid, True)
+        assert first == shop.movement('restock', p['id'], 100, rid, True)
+        draft = shop.prepare_action('restock', p['id'], 200)
+        result = shop.commit_action(draft['draft_id'], True, draft['confirmation_token'])
+        assert result == shop.commit_action(draft['draft_id'], True, draft['confirmation_token'])
+    assert shop.summary(include_low_stock=False) == before
+    assert shop.read('products', p['id'])['stock'] == p['stock'] + 300
+
+
+def test_parallel_shops_keep_balances_and_receipts_isolated(shop):
+    shops = [FirestoreStore(shop.db, str(uuid.uuid4()), f'owner-{i}') for i in range(4)]
+    def activity(s):
+        p = s.add_product('Same item', 'unit', 199, 10, 0)
+        for _ in range(3):
+            d = s.prepare({'items': [{'product_id': p['id'], 'quantity': 1}]})
+            receipt = commit(s, d)
+            assert receipt == commit(s, d)
+        return p, d
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        records = list(pool.map(activity, shops))
+    for i, s in enumerate(shops):
+        p, _ = records[i]
+        assert s.summary(include_low_stock=False)['total_sales'] == 597
+        assert s.read('products', p['id'])['stock'] == 7
+        foreign_product, foreign_draft = records[(i+1) % len(shops)]
+        assert s.read('products', foreign_product['id']) is None
+        with pytest.raises(Conflict):
+            commit(s, foreign_draft)

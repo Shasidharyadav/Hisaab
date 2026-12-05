@@ -279,7 +279,8 @@ async def state(store=Depends(store_for)):
     # Firestore is unchanged: use the usual worker pool with no local SQLite limit.
     return await run_in_threadpool(_state_response, store)
 @app.get('/api/summary')
-def summary(store=Depends(store_for)): return store.summary()
+def summary(store=Depends(store_for), include_low_stock: bool=True):
+    return store.summary(include_low_stock=include_low_stock)
 @app.get('/api/diagnostics')
 def diagnostics(p=Depends(principal)):
     if security.production and p.role!='owner':raise HTTPException(403,'Owner access required.')
