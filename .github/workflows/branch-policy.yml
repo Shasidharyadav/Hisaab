@@ -1,0 +1,38 @@
+name: Branch policy
+on:
+  pull_request_target:
+    branches: [develop, main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+permissions: {}
+jobs:
+  branch-policy:
+    name: branch-policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # Trusted base-branch workflow, no checkout or execution of PR code.
+      - name: Validate source and target
+        env:
+          TARGET_BRANCH: ${{ github.event.pull_request.base.ref }}
+          SOURCE_BRANCH: ${{ github.event.pull_request.head.ref }}
+          SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          TARGET_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$TARGET_BRANCH" in
+            main)
+              if [[ "$SOURCE_REPO" != "$TARGET_REPO" || "$SOURCE_BRANCH" != develop ]]; then
+                echo "::error::Only the upstream develop branch may propose a release to main."
+                exit 1
+              fi
+              ;;
+            develop)
+              case "$SOURCE_BRANCH" in
+                feature/*|feat/*|fix/*|bugfix/*|hotfix/*|docs/*|chore/*|test/*|refactor/*|perf/*|ci/*|security/*) ;;
+                *) echo "::error::Use a scoped feature or maintenance branch targeting develop."; exit 1 ;;
+              esac
+              ;;
+            *) echo "::error::Unexpected target branch."; exit 1 ;;
+          esac
+          echo "Branch route accepted. Owner approval and CI are enforced by repository rules."
