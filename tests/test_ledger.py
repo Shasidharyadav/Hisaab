@@ -299,7 +299,7 @@ def test_record_tools_require_english_letters_so_transliterated_names_match(shop
     assert 'English letters' in refused['error']
     assert {c['name'] for c in store.snapshot()['customers']} == before
     assert 'English letters' in registry.invoke('add_product_by_name', {
-        'name': 'బియ్యం', 'unit': 'kg', 'price_rupees': '60', 'stock': '5'})['error']
+        'name': 'బియ్యం', 'unit': 'kg', 'price_rupees': '60', 'opening_stock': '5'})['error']
     assert registry.invoke('add_customer_by_name', {'name': "D'Souza Kirana-2"})['status'] == 'created'
 
 
@@ -313,34 +313,101 @@ def test_record_tools_require_english_letters_so_transliterated_names_match(shop
     ('unit', '25', '12', '', ('unit', 2500, 12, 0)),
 ])
 def test_add_product_tool_converts_units(shop, unit, price, stock, alert, expected):
+    # Opening stock is never written by the model: the product starts at zero and the spoken
+    # quantity becomes a stock-receipt draft (converted to catalogue units) for owner approval.
     store, *_ = shop
-    args = {'name': 'Sugar', 'unit': unit, 'price_rupees': price, 'stock': stock}
+    base, paise, quantity, threshold = expected
+    args = {'name': 'Sugar', 'unit': unit, 'price_rupees': price, 'opening_stock': stock}
     if alert:
         args['low_stock_alert'] = alert
-    result = ToolRegistry(store).invoke('add_product_by_name', args)
+    registry = ToolRegistry(store)
+    result = registry.invoke('add_product_by_name', args)
     product = result['product']
-    assert (product['unit'], product['price'], product['stock'], product['threshold']) == expected
+    assert result['status'] == 'created'
+    assert (product['unit'], product['price'], product['stock'], product['threshold']) == (base, paise, 0, threshold)
     assert store.read('products', product['id']) == product
+    draft = result['restock_draft']
+    assert draft['kind'] == 'movement' and 'confirmation_token' not in draft
+    assert draft['preview']['kind'] == 'restock' and draft['preview']['entity_id'] == product['id']
+    assert (draft['preview']['amount'], draft['preview']['prior_value'], draft['preview']['new_value']) == (
+        quantity, 0, quantity)
+    assert registry.draft['draft_id'] == draft['draft_id'] and registry.draft['confirmation_token']
+
+
+def test_add_product_without_opening_stock_prepares_no_draft(shop):
+    store, *_ = shop
+    registry = ToolRegistry(store, single_draft=True)
+    for name, extra in (('Sugar', {}), ('Salt', {'opening_stock': ''}), ('Jaggery', {'opening_stock': '0'})):
+        result = registry.invoke('add_product_by_name', {'name': name, 'unit': 'kg', 'price_rupees': '45', **extra})
+        assert result['status'] == 'created' and result['restock_draft'] is None
+        assert result['product']['stock'] == 0
+    assert registry.draft is None
+
+
+def test_add_product_opening_stock_is_committed_only_after_owner_approval(shop):
+    store, *_ = shop
+    registry = ToolRegistry(store, single_draft=True)
+    result = registry.invoke('add_product_by_name',
+                             {'name': 'Sugar', 'unit': 'kg', 'price_rupees': '45', 'opening_stock': '50'})
+    product_id = result['product']['id']
+    assert store.read('products', product_id)['stock'] == 0
+    draft = registry.draft
+    store.commit_action(draft['draft_id'], True, draft['confirmation_token'])
+    assert store.read('products', product_id)['stock'] == 50000
+
+
+def test_add_product_respects_single_draft(shop):
+    store, *_ = shop
+    registry = ToolRegistry(store, single_draft=True)
+    first = registry.invoke('prepare_restock_by_name', {'product_name': 'Rice', 'quantity': '1', 'unit': 'kg'})
+    result = registry.invoke('add_product_by_name',
+                             {'name': 'Sugar', 'unit': 'kg', 'price_rupees': '45', 'opening_stock': '5'})
+    assert result['status'] == 'created' and result['product']['stock'] == 0
+    assert result['restock_draft'] is None and 'existing draft' in result['note']
+    assert registry.draft['draft_id'] == first['draft_id']
+    # A second opening stock in the same request cannot replace the draft either.
+    again = registry.invoke('add_product_by_name',
+                            {'name': 'Salt', 'unit': 'kg', 'price_rupees': '20', 'opening_stock': '5'})
+    assert again['restock_draft'] is None and registry.draft['draft_id'] == first['draft_id']
+    # After one product's opening-stock draft, another prepare_* is refused.
+    fresh = ToolRegistry(store, single_draft=True)
+    made = fresh.invoke('add_product_by_name',
+                        {'name': 'Dal', 'unit': 'kg', 'price_rupees': '90', 'opening_stock': '2'})
+    assert made['restock_draft']
+    assert fresh.invoke('prepare_restock_by_name', {'product_name': 'Rice', 'quantity': '1', 'unit': 'kg'})['error']
+
+
+def test_add_product_requires_a_price(shop):
+    store, *_ = shop
+    result = ToolRegistry(store).invoke('add_product_by_name', {'name': 'Dal', 'unit': 'kg', 'opening_stock': '1'})
+    assert result['error']
+    assert store.find_exact_name('products', 'dal') is None
+    doc = ToolRegistry(store).functions['add_product_by_name'][1].__doc__
+    assert 'ask' in doc.lower() and 'price' in doc.lower()
 
 
 @pytest.mark.parametrize('args', [
-    {'name': 'Rice', 'unit': 'kg', 'price_rupees': '60', 'stock': '1'},
-    {'name': 'Dal', 'unit': 'box', 'price_rupees': '60', 'stock': '1'},
-    {'name': 'Dal', 'unit': 'piece', 'price_rupees': '60', 'stock': '1.5'},
-    {'name': 'Dal', 'unit': 'kg', 'price_rupees': '0', 'stock': '1'},
-    {'name': 'Dal', 'unit': 'kg', 'price_rupees': '60.001', 'stock': '1'},
+    {'name': 'Rice', 'unit': 'kg', 'price_rupees': '60', 'opening_stock': '1'},
+    {'name': 'Dal', 'unit': 'box', 'price_rupees': '60', 'opening_stock': '1'},
+    {'name': 'Dal', 'unit': 'piece', 'price_rupees': '60', 'opening_stock': '1.5'},
+    {'name': 'Dal', 'unit': 'kg', 'price_rupees': '0', 'opening_stock': '1'},
+    {'name': 'Dal', 'unit': 'kg', 'price_rupees': '60.001', 'opening_stock': '1'},
+    {'name': 'Dal', 'unit': 'kg', 'price_rupees': '', 'opening_stock': '1'},
+    {'name': 'Dal', 'unit': 'kg', 'price_rupees': '60', 'opening_stock': 'lots'},
 ])
 def test_add_product_tool_rejects_bad_input(shop, args):
     store, *_ = shop
-    result = ToolRegistry(store).invoke('add_product_by_name', args)
+    registry = ToolRegistry(store)
+    result = registry.invoke('add_product_by_name', args)
     assert result['error']
     assert store.find_exact_name('products', 'dal') is None
+    assert registry.draft is None
 
 
 def test_add_product_duplicate_message(shop):
     store, *_ = shop
     result = ToolRegistry(store).invoke('add_product_by_name',
-                                        {'name': 'rice', 'unit': 'kg', 'price_rupees': '60', 'stock': '1'})
+                                        {'name': 'rice', 'unit': 'kg', 'price_rupees': '60', 'opening_stock': '1'})
     assert 'already exists' in result['error']
 
 
@@ -360,7 +427,7 @@ def test_record_tools_respect_read_only_and_role(shop):
     operator = Operator(store.path)
     tools = ToolRegistry(operator)
     assert 'add_customer_by_name' not in tools.interactive_tools()
-    assert tools.invoke('add_product_by_name', {'name': 'X', 'unit': 'kg', 'price_rupees': '1', 'stock': '1'})['error']
+    assert tools.invoke('add_product_by_name', {'name': 'X', 'unit': 'kg', 'price_rupees': '1', 'opening_stock': '1'})['error']
 
 
 def test_instructions_cover_record_creation_and_translation():
@@ -373,6 +440,8 @@ def test_instructions_cover_record_creation_and_translation():
         assert 'same language and script' in text
         assert 'Never create products during a sale request without asking' in text
         assert "never say you lack access to the shop's data" in text
+        assert ('Adding a product creates it with zero stock; opening stock becomes a stock receipt the owner '
+                'approves. Ask for the price if it was not stated.') in text
 
 
 # HTTP -----------------------------------------------------------------------

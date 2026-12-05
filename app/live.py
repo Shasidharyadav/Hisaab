@@ -28,6 +28,7 @@ LIVE_INSTRUCTION = POLICY + (
     'Speak any issue that blocks approval and mention any credit-limit warning. Ask before guessing an ambiguous identity. '
     'When a search finds no exact record, explain the result and ask for clarification, unless the owner is clearly naming a new customer '
     '(then use add_customer_by_name) or asking to add a new product (then use add_product_by_name). '
+    'For a new product with opening stock, call add_product_by_name once with the opening stock; it prepares the stock receipt itself. '
     'Do not repeat searches with slight variations or retry draft preparation silently.'
 )
 

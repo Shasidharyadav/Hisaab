@@ -354,19 +354,31 @@ class ToolRegistry:
             limit = 0 if credit_limit_rupees in ('', None) else scaled_integer(credit_limit_rupees, 100)
             customer = self._create('customers', 'Customer', lambda: self.store.add_customer(name, limit), name)
             return {'customer': customer, 'status': 'created'}
-        def add_product_by_name(name: str, unit: str, price_rupees: str, stock: str, low_stock_alert: str = '') -> dict:
-            """Create a new product when the owner asks to add or stock one that was not found. unit is kg, g, litre, l, ml, piece or unit; price_rupees is decimal INR per kg, per litre or per piece; stock and low_stock_alert are decimal text in the spoken unit (alert blank means 0)."""
+        def add_product_by_name(name: str, unit: str, price_rupees: str, opening_stock: str = '',
+                                low_stock_alert: str = '') -> dict:
+            """Create a new product with zero stock when the owner asks to add or stock one that was not found. unit is kg, g, litre, l, ml, piece or unit; price_rupees is decimal INR per kg, per litre or per piece and is required: ask the owner for the price if it was not stated, never guess. opening_stock and low_stock_alert are decimal text in the spoken unit (blank means none). Opening stock is not added directly: it becomes a stock-receipt draft the owner approves."""
             _require_english_letters(name, 'product', 'బియ్యం → Rice')
             spoken = _NEW_PRODUCT_UNITS.get(unit.strip().lower()) if isinstance(unit, str) else None
             if not spoken:
                 raise Conflict('Unit must be kg, g, litre, ml or piece.')
             base, factor = spoken
             price = scaled_integer(price_rupees, 100, minimum=1)
-            quantity = scaled_integer(stock, factor)
+            quantity = 0 if opening_stock in ('', None) else scaled_integer(opening_stock, factor)
             threshold = 0 if low_stock_alert in ('', None) else scaled_integer(low_stock_alert, factor)
+            # The model may create the catalogue record, but stock only moves through an owner-approved receipt.
             product = self._create('products', 'Product',
-                                   lambda: self.store.add_product(name, base, price, quantity, threshold), name)
-            return {'product': product, 'status': 'created'}
+                                   lambda: self.store.add_product(name, base, price, 0, threshold), name)
+            result = {'product': product, 'status': 'created', 'restock_draft': None}
+            if quantity:
+                if self.single_draft and self.draft is not None:
+                    result['note'] = ('Review the existing draft first; then ask to receive the opening stock '
+                                      'for this product.')
+                else:
+                    try:
+                        result['restock_draft'] = prepare_restock(product['id'], quantity)
+                    except Conflict as exc:
+                        result['note'] = f'Product created; the opening stock receipt was not prepared: {exc}'[:300]
+            return result
         def business_report(kind: str) -> dict:
             """Report one view: summary, low_stock, recent_sales, credit, cash, top_products, movements, reorder_history, or alerts."""
             reports = {

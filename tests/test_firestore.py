@@ -348,8 +348,13 @@ def test_record_tools_create_customer_then_sale(shop):
     sale = registry.invoke('prepare_sale_by_name', {'customer_name': 'Ramesh', 'cash_rupees': '0',
                                                     'items': [{'name': 'Rice', 'quantity': '1', 'unit': 'kg'}]})
     assert sale['preview']['customer_id'] == created['customer']['id']
-    product = registry.invoke('add_product_by_name', {'name': 'Sugar', 'unit': 'kg', 'price_rupees': '45',
-                                                      'stock': '2.5', 'low_stock_alert': '1'})['product']
-    assert (product['unit'], product['price'], product['stock'], product['threshold']) == ('g', 4500, 2500, 1000)
+    added = ToolRegistry(shop, single_draft=True).invoke('add_product_by_name', {
+        'name': 'Sugar', 'unit': 'kg', 'price_rupees': '45', 'opening_stock': '2.5', 'low_stock_alert': '1'})
+    product = added['product']
+    assert (product['unit'], product['price'], product['stock'], product['threshold']) == ('g', 4500, 0, 1000)
+    assert shop.read('products', product['id'])['stock'] == 0
+    receipt = added['restock_draft']
+    assert receipt['kind'] == 'movement' and 'confirmation_token' not in receipt
+    assert (receipt['preview']['entity_id'], receipt['preview']['amount']) == (product['id'], 2500)
     assert 'already exists' in registry.invoke('add_product_by_name', {'name': 'rice', 'unit': 'kg',
-                                                                       'price_rupees': '1', 'stock': '1'})['error']
+                                                                       'price_rupees': '1', 'opening_stock': '1'})['error']
