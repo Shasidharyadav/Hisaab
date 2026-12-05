@@ -17,18 +17,20 @@ One line per request from Preetham, in his words where possible. Status is evide
 | 9 | Assistant creates a new customer when the named customer doesn't exist | done | real Gemini: 'for Ramesh on credit' created Ramesh + credit draft; tests/test_ledger.py |
 | 10 | Credit limit must not block a sale; warn the shopkeeper instead | done | preview warnings; limit 0 = no limit; SQLite + Firestore emulator tests |
 | 11 | Update a customer's credit limit/amount | done | POST /api/customers/{id}/limit + customer sheet Edit limit |
-| 12 | Credit page useful: see each customer's credit sales and payments | done | GET /api/customers/{id}/ledger + static/credit.js; needs Firestore indexes deployed |
+| 12 | Credit page useful: see each customer's credit sales and payments | done | GET /api/customers/{id}/ledger + static/credit.js; Firestore indexes READY 2026-12-06 |
 | 13 | A way to remove (undo) a wrong sale | done | POST /api/sales/{id}/void (stock + dues + totals restored); Undo in Activity and ledger |
 | 14 | Assistant replied twice in one bubble | done | push-to-talk on Vertex; one bubble per turn; tests/test_voice_turns.py |
 | 15 | Same sale got prepared/recorded twice | done, verify live | Cloud Run logs 21:34:01–15 (old build): two voice workflows within 1 s, each calling prepare_sale twice. Fixes: push-to-talk (one turn per press) + develop's single draft per request |
 | 16 | Stuck on "Working on it" until page refresh | done | 30 s reply watchdog + develop's cancel/timeout |
 | 17 | Visible logout | done | header Sign out (static/credit.js) |
-| 18 | Hisaab agent can add stock (new products) by voice/text | done | real Gemini: 'Add Toor Dal ₹140/kg, 20 kg' created correctly |
+| 18 | Hisaab agent can add stock (new products) by voice/text | done | product created at 0 stock; opening stock becomes a receive-stock draft the owner approves (review finding) |
 | 19 | Multi-user: Admin option on login page → admin panel to see/manage users | done, verify live | app/admin.py, static/admin.js; Firebase Auth faked in tests |
 | 20 | New users log in and add their own stock (manually or via Hisaab) | done, verify live | admin creates shop owner → setup page / add_product_by_name |
-| 21 | "What is the stock status" → "no access", worked later | done | stock phrases → instant report (0.0 s); rule: always use tools |
+| 21 | "What is the stock status" → "no access", worked later | done | stock phrases → instant full stock summary (EN/Hinglish/Telugu); rule: always use tools |
 | 22 | "Asks to start a new session" | closed — Preetham clarified it never asked; he restarted after no reply (covered by #16) | — |
 | 23 | Use teammate's develop changes where good | done | branch built on origin/develop 9944fd7 |
 | 24 | Database choice | decided: Firestore (already implemented, free tier, credits) | — |
 | 25 | Node/React frontend rewrite | deferred to after submission (agreed 2026-12-05) | — |
 | 26 | Refactor for efficiency without breaking features | ongoing, per change | — |
+| 27 | Typed answer shown twice (bubble + reply panel) | done | answer only in bubble; panel keeps observations |
+| 28 | Staff (operator) accounts see owner-only buttons | done | hidden for operators (tests/test_roles_ui.py) |
