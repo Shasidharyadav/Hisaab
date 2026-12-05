@@ -100,6 +100,23 @@ class FirestoreStore:
         return {**{kind: self.catalogue(kind) for kind in ('products', 'customers')},
                 **{kind: self.recent(kind) for kind in ('sales', 'events', 'movements')}}
 
+    def coherent_dashboard(self):
+        # One read-only transaction keeps the dashboard rows and totals at one read time.
+        def read_snapshot(tx):
+            state={}
+            for kind in ('products','customers'):
+                state[kind]=[s.to_dict() for s in self.col(kind).order_by('name').limit(1000).stream(transaction=tx,timeout=8)]
+            for kind,collection in (('sales','sales'),('events','outbox'),('movements','movements')):
+                query=self.col(collection).order_by('created',direction=firestore.Query.DESCENDING).limit(100)
+                state[kind]=[s.to_dict()['payload'] for s in query.stream(transaction=tx,timeout=8)]
+            totals=get(self.totals(),tx) or ZERO.copy()
+            summary={**totals,'low_stock':[p for p in state['products'] if p['stock']<=p['threshold']]}
+            return {'state':state,'summary':summary}
+        try:
+            return firestore.transactional(read_snapshot)(self.db.transaction(read_only=True,max_attempts=5))
+        except Aborted as exc:
+            raise TransactionBusy() from exc
+
     @observed('database','summary')
     def summary(self, *, include_low_stock=True):
         totals = get(self.totals()) or ZERO.copy()

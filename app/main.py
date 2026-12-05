@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictInt, StrictBool, Field, ConfigDict
 from starlette.concurrency import run_in_threadpool
-from anyio import CapacityLimiter, to_thread
+from anyio import CapacityLimiter, Semaphore, WouldBlock, to_thread
 from anyio.lowlevel import RunVar
 from app.core import Store, Conflict, TransactionBusy
 from app.security import Security, COOKIE, SESSION_SECONDS, local_request_allowed
@@ -264,6 +264,7 @@ def logout(request:Request):
 # requests stay asynchronous instead of occupying threads needed by sales/summary.
 # RunVar gives each async runtime its own limiter (including test event loops).
 _local_state_limiter = RunVar('local_state_limiter')
+_local_state_admission = RunVar('local_state_admission')
 
 def _accepts_gzip(header):
     # Respect explicit q=0, even if a wildcard allows other codings.
@@ -316,9 +317,30 @@ async def state(store=Depends(store_for), request: Request=None):
         compress = bool(request and not security.production and _accepts_gzip(request.headers.get('accept-encoding','')))
         records = bool(version is not None and request.headers.get('x-hisaab-state-mode')=='records')
         dashboard=bool(version is not None and request.headers.get('x-hisaab-include-summary')=='1')
-        return await to_thread.run_sync(_state_response, store, version, compress, records, dashboard, limiter=limiter)
+        admission=_local_state_admission.get(None)
+        if admission is None:
+            admission=Semaphore(128)
+            _local_state_admission.set(admission)
+        try:
+            admission.acquire_nowait()
+        except WouldBlock:
+            raise HTTPException(503,'Dashboard busy. Please refresh shortly.',headers={'Retry-After':'1'})
+        try:
+            return await to_thread.run_sync(_state_response, store, version, compress, records, dashboard, limiter=limiter)
+        finally:
+            admission.release()
     # Firestore is unchanged: use the usual worker pool with no local SQLite limit.
     return await run_in_threadpool(_state_response, store)
+
+
+@app.get('/api/dashboard')
+def coherent_dashboard(store=Depends(store_for)):
+    if isinstance(store,Store):
+        result=store.dashboard('0')
+        state=result['changed']; summary=result['summary']
+        summary['low_stock']=[p for p in state['products'] if p['stock']<=p['threshold']]
+        return {'state':state,'summary':summary}
+    return call(store.coherent_dashboard)
 
 
 @app.get('/api/catalogue/{kind}')

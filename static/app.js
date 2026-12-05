@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id), money=n=>new Intl.NumberFormat('en-IN',
 let providerCaps={},speechFallback=false,ttsNode=null,ttsEpoch=0,speechEpoch=0;
 let state={products:[],customers:[],sales:[],events:[],movements:[]},summary=null,telemetry=[],loaded=false,draft=null,cloud=false,ws=null,ctx=null,stream=null,processor=null,source=null,chunks=[],recording=false,playAt=0,playing=[],replaying=null,connecting=false;
 let authRequired=false,sessionKey='local',sessionEpoch=0;let localSync=false,stateVersion=null,refreshGeneration=0,productLimit=100,customerLimit=100;let toastTimer;const note=(s,error=false)=>{$('notice').textContent=s;$('notice').className=error?'error':'success';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('notice').textContent='',6000)};
-const safeReadPaths=new Set(['state','summary','telemetry','agent/workflows','agent/alerts','agent/briefing']);
+const safeReadPaths=new Set(['state','dashboard','summary','telemetry','agent/workflows','agent/alerts','agent/briefing']);
 async function api(path,body,headers={}){
     const epoch=sessionEpoch,read=body===undefined;
     const options=read?{headers}:{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)};
@@ -27,7 +27,7 @@ async function api(path,body,headers={}){
         throw Error('Unexpected server response.');
     }
     if(epoch!==sessionEpoch)throw Error('Session changed.');
-    if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:JSON.stringify(j.detail)||'Request failed.');
+    if(!r.ok){const error=Error(typeof j.detail==='string'?j.detail:JSON.stringify(j.detail)||'Request failed.');error.status=r.status;throw error}
     return j;
 }
 let activeSheet=null,previousFocus=null;
@@ -174,6 +174,12 @@ async function readState(){
     return {state:next,version:response.version,summary:response.summary||null};
 }
 async function readLedger(){
+    if(!localSync){
+        try{
+            const data=await api('dashboard');
+            return {next:{state:data.state,version:null},summary:data.summary};
+        }catch(error){if(error.status!==404)throw error}
+    }
     const next=await readState();
     const summary=next.summary||await api('summary?include_low_stock=false');
     return {next,summary};

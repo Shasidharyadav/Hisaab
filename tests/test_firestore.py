@@ -211,3 +211,15 @@ def test_parallel_shops_keep_balances_and_receipts_isolated(shop):
         assert s.read('products', foreign_product['id']) is None
         with pytest.raises(Conflict):
             commit(s, foreign_draft)
+
+
+def test_coherent_dashboard_matches_committed_financial_records(shop):
+    p=shop.add_product('Dashboard rice','unit',199,10,1)
+    buyer=shop.add_customer('Dashboard buyer',10000)
+    d=shop.prepare({'customer_id':buyer['id'],'cash_paise':100,'items':[{'product_id':p['id'],'quantity':2}]})
+    receipt=shop.commit(d['draft_id'],True,d['confirmation_token'])
+    dashboard=shop.coherent_dashboard()
+    assert dashboard['state']==shop.snapshot()
+    assert dashboard['summary']==shop.summary()
+    assert dashboard['state']['sales']==[receipt]
+    assert dashboard['summary']['outstanding']==298

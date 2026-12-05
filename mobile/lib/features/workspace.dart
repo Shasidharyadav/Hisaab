@@ -26,6 +26,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  List<Json> workflows=[],conversation=[];
  String voiceStatus='Ready when you are',reply='',error='',briefing='';
  bool initial=true,busy=false,lowOnly=false,dueOnly=false,cloud=false;
+ int stockPage=0,creditPage=0;
  int page=0,generation=0;
  List<Json> get products=>rows(state['products']);
  List<Json> get customers=>rows(state['customers']);
@@ -37,16 +38,24 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
   catch(e){session=null;error=e.toString();}
   finally{if(mounted)setState(()=>initial=false);}
  }
+ Future<Json> readLedger() async{
+  try{return await api.call('dashboard') as Json;}
+  on ApiException catch(e){
+   if(e.status!=404)rethrow;
+   final records=await Future.wait([api.call('state'),api.call('summary')]);
+   return {'state':records[0],'summary':records[1]};
+  }
+ }
  Future<void> refresh() async{
-  final g=generation;final list=await Future.wait([api.call('state'),api.call('summary'),api.call('agent/alerts'),api.call('agent/workflows'),api.call('agent/briefing'),api.call('config')]);
+  final g=generation;final list=await Future.wait([readLedger(),api.call('agent/alerts'),api.call('agent/workflows'),api.call('agent/briefing'),api.call('config')]);
   if(!mounted||g!=generation)return;
-  setState((){state=list[0] as Json;summary=list[1] as Json;alerts=list[2] as Json;workflows=rows(list[3]);briefing=(list[4] as Map?)?['reply']?.toString()??'';cloud=(list[5] as Map)['cloud_configured']==true;capabilities=Map<String,dynamic>.from((list[5] as Map)['capabilities'] as Map? ?? {});});
+  setState((){state=(list[0] as Json)['state'] as Json;summary=(list[0] as Json)['summary'] as Json;alerts=list[1] as Json;workflows=rows(list[2]);briefing=(list[3] as Map?)?['reply']?.toString()??'';cloud=(list[4] as Map)['cloud_configured']==true;capabilities=Map<String,dynamic>.from((list[4] as Map)['capabilities'] as Map? ?? {});stockPage=creditPage=0;});
  }
  Future<void> refreshLedger() async{
   final g=generation;
-  final list=await Future.wait([api.call('state'),api.call('summary'),api.call('agent/alerts')]);
+  final list=await Future.wait([readLedger(),api.call('agent/alerts')]);
   if(!mounted||g!=generation)return;
-  setState((){state=list[0] as Json;summary=list[1] as Json;alerts=list[2] as Json;});
+  setState((){state=(list[0] as Json)['state'] as Json;summary=(list[0] as Json)['summary'] as Json;alerts=list[1] as Json;stockPage=creditPage=0;});
  }
  void rememberWorkflow(dynamic value){
   if(!mounted||value is! Map<String,dynamic>)return;
@@ -64,7 +73,7 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
  }
  Future<void> renewNotifications()async{if(capabilities['notifications']!=true||session?['role']!='owner'||!notifications.configured)return;try{await notifications.renew('${session!['shop_id']}:${session!['uid']}');}catch(_){} }
  Future<void> setNotifications(bool enable)async{await run(()async{if(enable){await notifications.enable('${session!['shop_id']}:${session!['uid']}');}else{await notifications.disable();}if(mounted)setState(()=>notificationsOn=enable);});}
- void go(int index){setState((){page=index;query.clear();});}
+ void go(int index){setState((){page=index;query.clear();stockPage=creditPage=0;});}
  void onVoice(Json message){
   if(!mounted||session==null)return;
   final type=message['type'];
@@ -212,27 +221,32 @@ class _WorkspaceState extends State<Workspace> with WidgetsBindingObserver{
    const SizedBox(height:5),Text(summary==null?'—':money(summary!['total_sales']),style:const TextStyle(fontSize:34,fontWeight:FontWeight.w700,letterSpacing:-1.8)),
    const SizedBox(height:8),const Divider(height:1,color:line),Row(children:[metric('Cash collected',summary==null?'—':money((summary!['cash_sales'] as num)+(summary!['repayments'] as num))),metric('Outstanding',summary==null?'—':money(summary!['outstanding']))])
   ])),
-  if(rows(summary?['low_stock']).isNotEmpty)ListTile(contentPadding:EdgeInsets.zero,leading:const CircleAvatar(backgroundColor:Color(0xfff4e8d2),foregroundColor:Color(0xff875b24),child:Icon(Icons.inventory_2_outlined)),title:Text('${rows(summary?['low_stock']).length} · ${tr('Low stock')}'),trailing:const Icon(Icons.chevron_right),onTap:(){go(1);setState(()=>lowOnly=true);}),
+  if(rows(summary?['low_stock']).isNotEmpty)ListTile(contentPadding:EdgeInsets.zero,leading:const CircleAvatar(backgroundColor:Color(0xfff4e8d2),foregroundColor:Color(0xff875b24),child:Icon(Icons.inventory_2_outlined)),title:Text('${rows(summary?['low_stock']).length} · ${tr('Low stock')}'),trailing:const Icon(Icons.chevron_right),onTap:(){go(1);setState((){lowOnly=true;stockPage=0;});}),
   const Section('Needs attention'),...rows(alerts['low_stock']?['products']).take(5).map((p)=>LedgerRow(title:'${p['name']}',detail:tr('Low stock'),value:'${p['stock']} ${p['unit']}',icon:Icons.inventory_2_outlined,onTap:()=>form('restock',selected:p))),
   if(rows(alerts['low_stock']?['products']).isEmpty&&rows(alerts['near_credit_limit']).isEmpty)const LText('No stock or credit risk signals.',style:TextStyle(color:muted)),
   ...rows(alerts['near_credit_limit']).take(5).map((c)=>LedgerRow(title:'${c['name']}',detail:tr('Near credit limit'),value:money(c['balance']),icon:Icons.account_balance_wallet_outlined)),
   const SizedBox(height:15),OutlinedButton.icon(onPressed:()=>go(4),icon:const Icon(Icons.auto_awesome),label:const LText('Business briefing'))
  ]);
- Widget search(String hint)=>TextField(controller:query,decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:tr(hint)),onChanged:(_)=>setState((){}));
+ Widget search(String hint)=>TextField(controller:query,decoration:InputDecoration(prefixIcon:const Icon(Icons.search),hintText:tr(hint)),onChanged:(_)=>setState((){stockPage=creditPage=0;}));
+ List<Json> get filteredStock=>products.where((p)=>p['name'].toString().toLowerCase().contains(query.text.toLowerCase())&&(!lowOnly||(p['stock'] as num)<=(p['threshold'] as num))).toList();
+ List<Json> get filteredCredit=>customers.where((c)=>c['name'].toString().toLowerCase().contains(query.text.toLowerCase())&&(!dueOnly||(c['balance'] as num)>0)).toList();
+ Widget pageControls(int index,int count,ValueChanged<int> goPage)=>Row(children:[if(index>0)TextButton(onPressed:()=>goPage(index-1),child:LText('Previous')),const Spacer(),if((index+1)*100<count)TextButton(onPressed:()=>goPage(index+1),child:LText('Show more'))]);
  Widget stock()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   title('INVENTORY','Stockroom.','Know what is on your shelves.'),
   Container(decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(17)),child:Row(children:[metric('Products','${products.length}'),metric('Low stock','${products.where((p)=>(p['stock'] as num)<=(p['threshold'] as num)).length}')])),const SizedBox(height:14),
   Wrap(spacing:9,runSpacing:6,children:[FilledButton.icon(onPressed:busy?null:()=>form('product'),icon:const Icon(Icons.add),label:const LText('Product')),OutlinedButton(onPressed:()=>form('restock'),child:const LText('Receive stock'))]),const SizedBox(height:14),search('Find a product'),
-  Wrap(spacing:8,children:[ChoiceChip(label:const LText('All products'),selected:!lowOnly,onSelected:(_)=>setState(()=>lowOnly=false)),ChoiceChip(label:const LText('Low stock'),selected:lowOnly,onSelected:(_)=>setState(()=>lowOnly=true))]),
-  ...products.where((p)=>p['name'].toString().toLowerCase().contains(query.text.toLowerCase())&&(!lowOnly||(p['stock'] as num)<=(p['threshold'] as num))).map((p)=>LedgerRow(title:'${p['name']}',detail:'${money(p['price'])} / ${p['unit']=='g'?'kg':p['unit']=='ml'?'L':'unit'}',value:'${p['stock']} ${p['unit']}',icon:Icons.inventory_2_outlined,onTap:()=>form('restock',selected:p))),
+  Wrap(spacing:8,children:[ChoiceChip(label:const LText('All products'),selected:!lowOnly,onSelected:(_)=>setState((){lowOnly=false;stockPage=0;})),ChoiceChip(label:const LText('Low stock'),selected:lowOnly,onSelected:(_)=>setState((){lowOnly=true;stockPage=0;}))]),
+  ...filteredStock.skip(stockPage*100).take(100).map((p)=>LedgerRow(title:'${p['name']}',detail:'${money(p['price'])} / ${p['unit']=='g'?'kg':p['unit']=='ml'?'L':'unit'}',value:'${p['stock']} ${p['unit']}',icon:Icons.inventory_2_outlined,onTap:()=>form('restock',selected:p))),
+  if(filteredStock.length>100)pageControls(stockPage,filteredStock.length,(value)=>setState(()=>stockPage=value)),
   if(products.isEmpty)const Padding(padding:EdgeInsets.all(18),child:LText('No products yet. Add your catalogue.'))
  ]);
  Widget credit()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
   title('CUSTOMER LEDGER','Credit book.','Track what customers owe you.'),
   Container(width:double.infinity,padding:const EdgeInsets.all(20),decoration:BoxDecoration(color:forest,borderRadius:BorderRadius.circular(22)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const LText('OUTSTANDING CREDIT',style:TextStyle(color:Colors.white70,fontSize:11,letterSpacing:1)),const SizedBox(height:8),Text(summary==null?'—':money(summary!['outstanding']),style:const TextStyle(color:Colors.white,fontSize:35,fontWeight:FontWeight.w700,letterSpacing:-1.5)),const SizedBox(height:8),Text('${customers.length} ${tr('Customers')} · ${money(summary?['repayments'])} ${tr('Repayment')}',style:const TextStyle(color:Colors.white70)),const SizedBox(height:12),FilledButton(onPressed:()=>form('repayment'),style:FilledButton.styleFrom(backgroundColor:accent,foregroundColor:forest),child:const LText('Record repayment'))])),
   Section('Customers',trailing:TextButton.icon(onPressed:()=>form('customer'),icon:const Icon(Icons.add),label:const LText('Add'))),search('Find a customer'),
-  Wrap(spacing:8,children:[ChoiceChip(label:const LText('All customers'),selected:!dueOnly,onSelected:(_)=>setState(()=>dueOnly=false)),ChoiceChip(label:const LText('Outstanding'),selected:dueOnly,onSelected:(_)=>setState(()=>dueOnly=true))]),
-  ...customers.where((c)=>c['name'].toString().toLowerCase().contains(query.text.toLowerCase())&&(!dueOnly||(c['balance'] as num)>0)).map((c)=>LedgerRow(title:'${c['name']}',detail:'${tr('Limit')} ${money(c['credit_limit'])} · ${tr((c['balance'] as num)>0?'Outstanding':'Settled')}',value:money(c['balance']),icon:Icons.person_outline,onTap:()=>form('repayment',selected:c))),
+  Wrap(spacing:8,children:[ChoiceChip(label:const LText('All customers'),selected:!dueOnly,onSelected:(_)=>setState((){dueOnly=false;creditPage=0;})),ChoiceChip(label:const LText('Outstanding'),selected:dueOnly,onSelected:(_)=>setState((){dueOnly=true;creditPage=0;}))]),
+  ...filteredCredit.skip(creditPage*100).take(100).map((c)=>LedgerRow(title:'${c['name']}',detail:'${tr('Limit')} ${money(c['credit_limit'])} · ${tr((c['balance'] as num)>0?'Outstanding':'Settled')}',value:money(c['balance']),icon:Icons.person_outline,onTap:()=>form('repayment',selected:c))),
+  if(filteredCredit.length>100)pageControls(creditPage,filteredCredit.length,(value)=>setState(()=>creditPage=value)),
   if(customers.isEmpty)const LText('No customers yet.')
  ]);
  Widget voice()=>Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
