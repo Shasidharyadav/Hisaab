@@ -52,6 +52,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS briefing(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS entity_revision(kind TEXT NOT NULL, entity_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(kind,entity_id));
             CREATE TABLE IF NOT EXISTS draft_versions(id TEXT PRIMARY KEY, versions TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS product_folded_name ON product(hisaab_casefold(name));
+            CREATE INDEX IF NOT EXISTS customer_folded_name ON customer(hisaab_casefold(name));
             CREATE TRIGGER IF NOT EXISTS product_stock_revision AFTER UPDATE OF stock ON product WHEN NEW.stock != OLD.stock
             BEGIN
                 INSERT INTO entity_revision VALUES('products', NEW.id, 1)
@@ -64,7 +66,11 @@ class Store:
             END;''')
             c.commit()
     def connect(self):
-        c=sqlite3.connect(self.path,timeout=10); c.row_factory=sqlite3.Row; return c
+        c=sqlite3.connect(self.path,timeout=10)
+        c.row_factory=sqlite3.Row
+        # Register the same Unicode fold on every connection, including old DB migrations.
+        c.create_function('hisaab_casefold', 1, str.casefold, deterministic=True)
+        return c
     def add_product(self,n,unit,price,stock,threshold):
         n=name(n)
         if unit not in ('g','ml','unit'): raise Conflict('Unit must be g, ml or unit.')
@@ -99,8 +105,14 @@ class Store:
             return [dict(row) for row in conn.execute(f'SELECT * FROM {table} ORDER BY name')]
 
     def find_exact_name(self, kind, folded_name):
-        # SQLite NOCASE only covers ASCII. Preserve Unicode matching in the registry.
-        return None
+        table = {'products': 'product', 'customers': 'customer'}[kind]
+        with closing(self.connect()) as conn:
+            rows = conn.execute(
+                f'SELECT * FROM {table} WHERE hisaab_casefold(name)=? LIMIT 2', (folded_name,)
+            ).fetchall()
+        # Existing databases may contain Unicode casefold collisions. Never select one
+        # arbitrarily: return None so the registry preserves ambiguity detection.
+        return dict(rows[0]) if len(rows) == 1 else None
 
     def recent(self, kind, limit=100):
         table, order = {'sales': ('sale', 'created'), 'events': ('outbox', 'rowid'),

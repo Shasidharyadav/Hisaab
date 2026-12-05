@@ -259,7 +259,10 @@ def logout(request:Request):
     response.delete_cookie(COOKIE,path='/',secure=True,httponly=True,samesite='strict')
     return response
 @app.get('/api/state')
-def state(store=Depends(store_for)): return store.snapshot()
+def state(store=Depends(store_for)):
+    # Both storage adapters return JSON-compatible business records. Serialize here in
+    # the sync worker, rather than traversing the full snapshot again on the event loop.
+    return JSONResponse(store.snapshot())
 @app.get('/api/summary')
 def summary(store=Depends(store_for)): return store.summary()
 @app.get('/api/diagnostics')

@@ -1,0 +1,62 @@
+name: Matched performance candidate audit
+on:
+  push:
+    branches: ['feature/measured-performance-fixes']
+permissions:
+  contents: read
+env:
+  HISAAB_MODE: local
+  GOOGLE_API_KEY: ''
+  GEMINI_API_KEY: ''
+  GOOGLE_CLOUD_PROJECT: ''
+  HISAAB_RUNTIME_RESOURCE: ''
+  GOOGLE_GENAI_USE_VERTEXAI: 'false'
+  GOOGLE_GENAI_USE_ENTERPRISE: 'false'
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [http, storage, write]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Run matched baseline and candidate using the verified audit harness
+        env:
+          WORKLOAD: ${{ matrix.workload }}
+        run: |
+          set -euo pipefail
+          base=13f4a49eb418907eb006df8f9a04a5de1266e098
+          harness=382186bf950d22394f5ea042656f7e833ab4648d
+          git worktree add --detach "$RUNNER_TEMP/base" "$base"
+          mkdir -p "$RUNNER_TEMP/harness" "$GITHUB_WORKSPACE/performance-comparison"
+          for script in performance_http_audit performance_write_audit; do
+            git show "$harness:scripts/$script.py" > "$RUNNER_TEMP/harness/$script.py"
+          done
+          for label in baseline candidate; do
+            if [ "$label" = baseline ]; then source="$RUNNER_TEMP/base"; else source="$GITHUB_WORKSPACE"; fi
+            cd "$source"
+            echo "REVISION $label $(git rev-parse HEAD)"
+            if [ "$WORKLOAD" = storage ]; then
+              for workers in 1 4 8; do
+                PYTHONPATH="$source" python scripts/benchmark_interactive.py --size 1000 --repeats 100 --workers "$workers" | tee "$GITHUB_WORKSPACE/performance-comparison/$label-storage-$workers.json"
+              done
+            else
+              PYTHONPATH="$source" python "$RUNNER_TEMP/harness/performance_${WORKLOAD}_audit.py"
+              filename="$WORKLOAD"; if [ "$WORKLOAD" = write ]; then filename=writes; fi
+              cp "performance-results/$filename.json" "$GITHUB_WORKSPACE/performance-comparison/$label-$WORKLOAD.json"
+            fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: matched-${{ matrix.workload }}
+          path: performance-comparison/

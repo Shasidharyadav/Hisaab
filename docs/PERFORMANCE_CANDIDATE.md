@@ -1,0 +1,8 @@
+# Measured performance candidate
+
+This candidate follows the repeated audit (run 47531776651), not an architecture rewrite.
+
+- SQLite expression indexes use the existing Python Unicode casefold rule. Each application connection registers the deterministic SQL function; startup adds indexes to existing SQLite databases without rewriting records. Existing casefold collisions remain ambiguous (nonunique indexes, fall back to full matching). Partial matching and Firestore behavior are unchanged. External SQLite tools that insert/update indexed names must register the same function; use application APIs for writes. Back up a local DB with the app stopped before migration. If a Python upgrade changes Unicode casefold semantics, rebuild the expression indexes before use.
+- The authenticated /api/state response uses JSONResponse in its existing synchronous handler to avoid a redundant generic conversion. Both storage adapters provide plain JSON-compatible dictionaries. Full response, no-store, access rules and public client contract remain unchanged.
+- No transaction policy, approval, token, stock/credit, provider, or deployment changes. SQLite write contention and production cloud behavior remain unoptimized/unverified pending matched measurements.
+- Candidate benchmark compares release 13f4a49 with the feature branch on the same runner for each workload, using the verified audit harness, identical data and concurrency. Baseline always runs first; order/runner noise may influence results. Storage, real loopback HTTP and in-process write results are distinct. No performance gain is asserted until evidence is available.
