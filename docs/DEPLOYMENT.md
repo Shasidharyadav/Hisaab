@@ -7,6 +7,26 @@
 4. Build with Dockerfile and deploy the image to Cloud Run using a dedicated identity, HTTPS, port 8080, bounded concurrency, timeout >= 300 seconds and max instances appropriate to your credits. Set HISAAB_MODE=production, GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION, GOOGLE_GENAI_USE_VERTEXAI=true, GEMINI_LIVE_MODEL, GEMINI_PLANNER_MODEL, FIREBASE_WEB_API_KEY and HISAAB_ORIGIN (exact deployed HTTPS origin, no trailing slash). Discover the assigned service URL before setting its origin. Use Cloud Run service identity/ADC, not GOOGLE_APPLICATION_CREDENTIALS with key files. Do not expose SQLite local mode. Public ingress must remain controlled until sign-in, access rules and rate limiting are verified.
 5. Verify `/healthz`, valid/invalid login, revocation, isolation with two provisioned shops, actual Gemini Live audio and ADK, quota exhaustion, mobile mic permissions, offline queue and reconnect. Firebase session cookies are Secure/HttpOnly/SameSite=Strict. Authenticated mutation routes and WebSocket require the configured origin. Sign-out invalidates the presented session server-side; revoke all user tokens from Firebase admin if compromised. A live session is limited to 300 seconds and authorization is rechecked every 30 seconds.
 
+## Platform admin
+A platform admin chooses **Admin** on the sign-in screen (shown only in production mode) to open the admin panel: shop/user overview, create shop owner, disable/enable users. Admin access is a server-side record, never a client claim.
+
+Create the first admin with operator ADC (not the runtime identity) after setting `GOOGLE_CLOUD_PROJECT`:
+
+```sh
+# Existing Firebase user:
+python scripts/provision_admin.py --email ADMIN_EMAIL
+# Or create the Firebase user too; the password is read from stdin (hidden on a terminal), never argv:
+python scripts/provision_admin.py --email ADMIN_EMAIL --create --password-stdin
+```
+
+The script never prints passwords. To revoke admin access set `active` to `false` on the record (takes effect on the next request) or delete it.
+
+Firestore collections (server-only; `firestore.rules` denies all client access):
+- `platform_admins/{sha256(uid)}` = `{active: true, email}`: who may use `/api/admin/*`.
+- `admin_sessions/{sha256(session_cookie)}` = `{delete_at}`: binds an admin session cookie to the admin surface, so a shop session cannot be replayed as an admin session. Add a TTL policy on `delete_at` (as for `revoked_sessions`).
+
+Admin sessions use a separate cookie, `__Host-hisaab-admin` (Secure, HttpOnly, SameSite=Strict, 2 hours), and every admin request re-verifies the Firebase session (with revocation check), the session record and the active admin record. Admin sign-in shares the login rate limits of shop sign-in. Creating a shop creates the Firebase user (or attaches an existing account that has no membership), `shops/{uuid}` `{name, created}` and the owner membership in one transaction; a newly created user is deleted again if that write fails. Disabling a user sets the membership inactive, disables the Firebase user and revokes refresh tokens; admins cannot disable themselves. The overview reads `shops` (first 200), each shop's `meta/totals` document and one page of up to 1000 Firebase users. Each admin action emits an `admin` audit event with the admin and target uid only. The runtime service account's existing `roles/datastore.user` and `roles/firebaseauth.admin` cover these operations; no extra role is needed. Not yet verified against a live Firebase project.
+
 ## Architecture
 Firestore document collections per shop: products, customers, sales, drafts, outbox, movements, meta/totals, telemetry, quota. Membership is derived from verified Firebase identity via server-controlled documents. Transactions use stock and customer revalidation, owner-session confirmation token hashes, actor binding, immutable sale IDs and replay checks. Product and customer counts are deliberately limited to 1000 each per shop for this prototype. Totals use one transactional counter document per shop (contention at high scale; load test before scaling). The API currently supports one shop per identity. Owners manage catalogue, customer creation, restock and repayment; operators may read and commit actor-bound sales. Further role refinement and UI/real-device acceptance remain release tasks. No real payment gateway or outbound order is enabled.
 

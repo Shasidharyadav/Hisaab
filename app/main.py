@@ -471,4 +471,5 @@ def start_observability():
 def stop_observability():
     emit('shutdown');shutdown()
 
+from app.admin import router as admin_router; app.include_router(admin_router)  # platform admin (app/admin.py)
 app.add_middleware(ObservabilityMiddleware)
