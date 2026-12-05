@@ -313,3 +313,19 @@ def test_header_sign_out_visible_when_auth_required(browser, server):
         button.click()
     assert request.value.method == 'POST'
     page.close()
+
+
+def test_activity_marks_backend_voided_sale_and_formats_undo_entry(browser, server):
+    # Shapes captured from the real backend on 2026-12-06: void_sale() adds voided_at/void_reason/voided_by
+    # at the top level of the sale record and records a movement of kind 'void' whose amount is paise.
+    voided = {**SALE, 'voided_at': '2026-12-06T03:40:00+00:00', 'void_reason': 'wrong item', 'voided_by': 'local'}
+    page = open_app(browser, server, sales=(voided,))
+    page.snapshot['movements'] = [{'kind': 'void', 'entity_id': 'c2', 'amount': 12000}]
+    page.reload()
+    page.locator('[data-nav=activity]').click()
+    sale_row = page.locator('#history .history-sale')
+    expect(sale_row).to_contain_text('Undone')
+    expect(sale_row.locator('.undo-btn')).to_have_count(0)
+    expect(page.locator('#history')).to_contain_text('Bala · Sale undone')
+    expect(page.locator('#history')).to_contain_text('₹120.00')
+    expect(page.locator('#history')).not_to_contain_text('+12000')

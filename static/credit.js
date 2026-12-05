@@ -267,7 +267,8 @@ function startSale() {
 
 /* ---------- Activity: transactions with "Undo sale" ---------- */
 
-const isVoided = record => !!(record.voided || record.status === 'voided' || record.sale?.voided);
+// The backend marks an undone sale with voided_at (plus void_reason/voided_by) on the sale record.
+const isVoided = record => !!(record.voided_at || record.voided || record.status === 'voided' || record.sale?.voided);
 
 export function renderCreditHistory() {
     if (!ctx) return;
@@ -275,7 +276,8 @@ export function renderCreditHistory() {
     const names = new Map([...state.products, ...state.customers].map(x => [x.id, x.name]));
     const rows = [
         ...state.sales.map(record => ({sale: record, title: record.sale.customer + ' · ' + record.sale.items.map(i => i.name).join(', ') + ' · Sale', value: money(record.sale.total)})),
-        ...state.movements.map(x => ({title: (names.get(x.entity_id) || 'Record') + ' · ' + x.kind, value: x.kind === 'repayment' ? money(x.amount) : '+' + x.amount})),
+        ...state.movements.map(x => ({title: (names.get(x.entity_id) || 'Record') + ' · ' + (x.kind === 'void' ? t('Sale undone') : x.kind),
+            value: x.kind === 'repayment' ? money(x.amount) : x.kind === 'void' ? '−' + money(x.amount) : '+' + x.amount})),
     ].filter(r => (r.title + ' ' + r.value + (r.sale && isVoided(r.sale) ? ' undone' : '')).toLowerCase().includes(query));
     host.replaceChildren();
     if (!rows.length) { emptyState(host, ctx.isLoaded() ? 'No matching transactions' : 'Connect to view history.'); return; }
