@@ -60,6 +60,14 @@ def catalogue_quantity(product, quantity, unit):
     return scaled_integer(quantity, spoken[1], minimum=1)
 
 
+def _require_english_letters(name, kind, example):
+    """New records use English letters so a transliterated name (రవి) matches the existing one (Ravi)
+    instead of creating a duplicate. Seen with a real Telugu request on 2026-12-06."""
+    if isinstance(name, str) and any(ch.isalpha() and not ch.isascii() for ch in name):
+        raise Conflict(f'Write the {kind} name in English letters (for example {example}) and search again; '
+                       f'create it only if that search finds nothing.')
+
+
 class ToolRegistry:
     def __init__(self,store,channel='text',memory=None,max_calls=24,read_only=False,progress=None,
                  max_model_calls=12, single_draft=False):
@@ -342,11 +350,13 @@ class ToolRegistry:
             return customer_history(self._find('customers', self._resolve('customers', customer_name)['id']))
         def add_customer_by_name(name: str, credit_limit_rupees: str = '') -> dict:
             """Create a new customer record (no money moves). Use only when the owner clearly names a new customer who was not found. credit_limit_rupees is decimal INR text; blank means no limit."""
+            _require_english_letters(name, 'customer', 'రవి → Ravi')
             limit = 0 if credit_limit_rupees in ('', None) else scaled_integer(credit_limit_rupees, 100)
             customer = self._create('customers', 'Customer', lambda: self.store.add_customer(name, limit), name)
             return {'customer': customer, 'status': 'created'}
         def add_product_by_name(name: str, unit: str, price_rupees: str, stock: str, low_stock_alert: str = '') -> dict:
             """Create a new product when the owner asks to add or stock one that was not found. unit is kg, g, litre, l, ml, piece or unit; price_rupees is decimal INR per kg, per litre or per piece; stock and low_stock_alert are decimal text in the spoken unit (alert blank means 0)."""
+            _require_english_letters(name, 'product', 'బియ్యం → Rice')
             spoken = _NEW_PRODUCT_UNITS.get(unit.strip().lower()) if isinstance(unit, str) else None
             if not spoken:
                 raise Conflict('Unit must be kg, g, litre, ml or piece.')

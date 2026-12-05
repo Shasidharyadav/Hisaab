@@ -289,6 +289,20 @@ def test_add_customer_tool_then_prepare_sale_for_new_customer(shop):
     assert ToolRegistry(store).invoke('add_customer_by_name', {'name': 'Bad', 'credit_limit_rupees': 'lots'})['error']
 
 
+def test_record_tools_require_english_letters_so_transliterated_names_match(shop):
+    # Real Gemini call 2026-12-06: "రవికి 2 కిలోల బియ్యం…" created a duplicate customer 'రవి' next to 'Ravi'.
+    # Names must be written in English letters, so the model searches 'Ravi' and finds the existing record.
+    store, *_ = shop
+    registry = ToolRegistry(store)
+    before = {c['name'] for c in store.snapshot()['customers']}
+    refused = registry.invoke('add_customer_by_name', {'name': 'రవి'})
+    assert 'English letters' in refused['error']
+    assert {c['name'] for c in store.snapshot()['customers']} == before
+    assert 'English letters' in registry.invoke('add_product_by_name', {
+        'name': 'బియ్యం', 'unit': 'kg', 'price_rupees': '60', 'stock': '5'})['error']
+    assert registry.invoke('add_customer_by_name', {'name': "D'Souza Kirana-2"})['status'] == 'created'
+
+
 @pytest.mark.parametrize('unit,price,stock,alert,expected', [
     ('kg', '60', '2.5', '1', ('g', 6000, 2500, 1000)),
     ('g', '60', '750', '', ('g', 6000, 750, 0)),
@@ -468,3 +482,13 @@ def test_draft_card_renders_warnings():
     css = (ROOT / 'static/style.css').read_text(encoding='utf-8')
     assert 'p.warnings' in app and 'draft-warning' in app
     assert '.draft-warning' in css
+
+
+def test_instructions_ask_for_customer_names_in_english_letters():
+    # Real Gemini 2026-12-06: with only product words translated, 'రవి' was passed to the sale tool,
+    # not matched to 'Ravi', and the request ran out of model calls after one correction.
+    from hisaab_agent import agent
+    from app.live import LIVE_INSTRUCTION
+    for text in (agent.POLICY, LIVE_INSTRUCTION):
+        assert 'రవి → Ravi' in text
+    assert agent.MAX_MODEL_CALLS == 6
