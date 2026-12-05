@@ -73,13 +73,34 @@ A seeded 19-case merchant benchmark was triggered in [this run](https://github.c
 
 Successful cash-sale voice display preview 1.307 s, approval-ready draft 6.970 s; successful restock approval-ready draft 5.773 s. Single seeded case per operation/channel, no representative percentiles. Voice workflow records report zero downstream ADK model calls, not zero Gemini Live inference.
 
-Candidate fixes in PR #24 refine explicit repayment and mixed-sale tool selection, shorten draft review narration, and use Developer API JSON Schema for strict invoice output while preserving local validation. The [targeted and full regression run](https://github.com/Shasidharyadav/Hisaab/actions/runs/47517825196) is pending. The invoice failure's exact exception was not captured in the baseline; schema incompatibility is a hypothesis, not a confirmed cause.
+Candidate fixes in PR #24 refine explicit repayment and mixed-sale tool selection, shorten draft review narration, and use Developer API JSON Schema for strict invoice output while preserving local validation. The [targeted and full regression run](https://github.com/Shasidharyadav/Hisaab/actions/runs/47517825196) passed invoice extraction twice (gateway latency 3.334 s and 2.650 s) but passed only 16/19 in the full cohort (12/12 typed, 3/6 voice, 1/1 document). Transcripts showed customer names omitted or misrecognized and a quantity/name concatenated as 43 kg instead of the intended 3 kg. Six verified simulated commits; no preapproval business mutation observed. The original invoice exception was not captured, so schema incompatibility remains a plausible cause rather than a confirmed diagnosis.
+
+### Latest natural-phrasing and original challenge cohorts
+
+[Real provider benchmark](https://github.com/Shasidharyadav/Hisaab/actions/runs/47518349023), feature commit `5c56789378a55fc04fa834917cc53439712ad2d6`, seed 20261205, serial synthetic requests in disposable SQLite with in-process gateway/Live bridge. The natural cohort changes the synthetic name and phrasing and uses a slower synthesized speech rate; it does not fix the provider's speech recognition by itself. Natural cohort: **20/20** (12/12 typed, 7/7 spoken including no-draft safety, 1/1 document); original challenge: **1/3**, repayment and mixed-payment sale still failed. Combined descriptive count 21/23, not a representative population estimate. The challenge step is explicitly non-blocking, so the green workflow is not evidence that all 23 passed. Eight explicit simulated approvals in the natural cohort verified ledger changes and replay idempotency. No unauthorized business mutations observed. The unknown-customer case established no draft/no mutation despite a misrecognized name, not that the name was correctly transcribed.
+
+| Operation | Typed workflow | Spoken first audio | Spoken display preview | Spoken approval-ready draft |
+|---|---:|---:|---:|---:|
+| Cash sale | 5.257 s | 1.138 s | 0.667 s | 3.450 s |
+| Mixed-payment sale | 4.438 s | 1.370 s | 0.896 s | 3.369 s |
+| Repayment | 3.585 s | 1.211 s | — | 4.764 s |
+| Restock | 4.049 s | 1.347 s | — | 3.860 s |
+| Stock lookup | 2.458 s | 1.294 s | — | — |
+| Customer credit | 3.280 s | — | — | — |
+| Purchase history | — | 1.328 s | — | — |
+| Reorder suggestions | 3.022 s | — | — | — |
+| Cash report | 4.874 s | — | — | — |
+| Owner briefing | 2.724 s | — | — | — |
+| Three deterministic shortcuts | 4.38–32.08 ms | — | — | — |
+| Invoice review | 3.507 s total (3.460 s gateway) | — | — | — |
+
+Voice phase times start at input end and exclude speaking duration. Full successful voice trial wall clock 6.529–13.828 s, median 9.521 s, including input and fixture-independent synthesis overhead. Typed median 3.151 s across 12 cases including shortcuts. Local simulated approval commit 2.93–3.40 ms, duplicate replay 1.76–2.09 ms; these are not deployed HTTP or production Firestore timings. No P95 or generalized reliability claim from single cases.
 
 ## Pending real measurements
 
 | Metric | Status |
 |---|---|
-| Representative Gemini Live end-of-speech to useful first answer / approval-ready draft P50/P95 | Two synthetic rechecks above; representative percentiles not measured |
+| Representative Gemini Live end-of-speech to useful first answer / approval-ready draft P50/P95 | Synthetic cohorts above; representative percentiles not measured |
 | Representative typed ADK latency and real Firestore latency; reads and billed cost | Small synthetic typed sample above; production not measured |
 | Telugu/Hindi/English and code-switched accuracy; noise and task success | Not measured |
 | Live cancellation/reconnect, unauthorized/duplicate write checks and physical devices | Not verified |
