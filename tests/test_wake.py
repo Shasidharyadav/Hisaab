@@ -370,3 +370,19 @@ def test_toggle_cancels_pack_download(pw, server):
     assert page.evaluate('__sr.starts') == 0
     expect(page.locator('#wakeStatus')).to_contain_text('off')
     browser.close()
+
+
+def test_wake_pauses_while_a_sheet_is_open(pw, server):
+    from playwright.sync_api import expect
+    browser, page = speak_page(pw, server)
+    page.locator('#wakeToggle').click()
+    page.wait_for_function('__sr.current && __sr.current.running')
+    page.locator('[data-sheet=offline]').first.click()
+    expect(page.locator('#sheet-offline')).to_be_visible()
+    page.wait_for_function('!__sr.current.running', timeout=2000)
+    expect(page.locator('#wakeStatus')).to_contain_text('paused')
+    page.locator('[data-close=offline]').click()
+    page.wait_for_function('__sr.current.running', timeout=2000)
+    expect(page.locator('#wakeStatus')).to_contain_text('Hey Hisaab')
+    expect(page.locator('#wakeStatus')).not_to_contain_text('paused')
+    browser.close()

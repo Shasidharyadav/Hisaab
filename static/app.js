@@ -309,7 +309,7 @@ const WAKE_SPEECH_LEVEL=.02,WAKE_SILENCE_MS=1500,WAKE_NO_SPEECH_MS=8000;
 const WAKE_MESSAGES={listening:'Listening for “Hey Hisaab”',paused:'Hey Hisaab paused',downloading:'Downloading speech pack…',unsupported:'Hey Hisaab needs Chrome',unavailable:'On-device speech isn’t available in this browser',error:'Microphone permission is needed for Hey Hisaab',off:'Hey Hisaab is off'};
 let handsFree=false,heardSpeechAt=0,quietSince=0;
 const wake=new WakeWord({
- canListen:()=>cloud&&navigator.onLine&&!draft&&!recording&&!connecting&&!startingRecording&&!replaying&&!stopping&&!playing.length&&!ttsNode&&!$('command').dataset.busy&&!$('orb').classList.contains('processing')&&document.visibilityState==='visible'&&!$('main').hidden,
+ canListen:()=>cloud&&navigator.onLine&&!draft&&!recording&&!connecting&&!startingRecording&&!replaying&&!stopping&&!playing.length&&!ttsNode&&!$('command').dataset.busy&&!$('orb').classList.contains('processing')&&document.visibilityState==='visible'&&!$('main').hidden&&!document.querySelector('dialog[open]'),
  onWake:()=>{navigate('voice');handsFree=true;$('mic').click()},
  onStatus:state=>{$('wakeStatus').textContent=WAKE_MESSAGES[state];$('wakeToggle').setAttribute('aria-pressed',String(['listening','paused','downloading'].includes(state)))}
 });
