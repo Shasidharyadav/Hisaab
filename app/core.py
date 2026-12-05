@@ -87,12 +87,42 @@ class Store:
     def snapshot(self):
         with closing(self.connect()) as c:
             return {'products':[dict(x) for x in c.execute('SELECT * FROM product ORDER BY name')],'customers':[dict(x) for x in c.execute('SELECT * FROM customer ORDER BY name')],'sales':[json.loads(x['payload']) for x in c.execute('SELECT * FROM sale ORDER BY created DESC LIMIT 100')],'events':[json.loads(x['payload']) for x in c.execute('SELECT * FROM outbox ORDER BY rowid DESC LIMIT 100')],'movements':[json.loads(x['payload']) for x in c.execute('SELECT * FROM movement ORDER BY created DESC LIMIT 100')]}
+    def read(self, kind, entity_id):
+        table = {'products': 'product', 'customers': 'customer'}[kind]
+        with closing(self.connect()) as conn:
+            row = conn.execute(f'SELECT * FROM {table} WHERE id=?', (record_id(entity_id),)).fetchone()
+        return dict(row) if row is not None else None
+
+    def catalogue(self, kind):
+        table = {'products': 'product', 'customers': 'customer'}[kind]
+        with closing(self.connect()) as conn:
+            return [dict(row) for row in conn.execute(f'SELECT * FROM {table} ORDER BY name')]
+
+    def find_exact_name(self, kind, folded_name):
+        # SQLite NOCASE only covers ASCII. Preserve Unicode matching in the registry.
+        return None
+
+    def recent(self, kind, limit=100):
+        table, order = {'sales': ('sale', 'created'), 'events': ('outbox', 'rowid'),
+                        'movements': ('movement', 'created')}[kind]
+        with closing(self.connect()) as conn:
+            return [json.loads(row[0]) for row in conn.execute(
+                f'SELECT payload FROM {table} ORDER BY {order} DESC LIMIT ?', (min(integer(limit, 1), 100),)
+            )]
+
+    def low_stock(self):
+        with closing(self.connect()) as conn:
+            return [dict(row) for row in conn.execute('SELECT * FROM product WHERE stock<=threshold')]
+
     @observed('database','summary')
-    def summary(self):
+    def summary(self, *, include_low_stock=True):
         with closing(self.connect()) as c:
             sales=[json.loads(x[0])['sale'] for x in c.execute('SELECT payload FROM sale')]
             paid=sum(json.loads(x[0])['amount'] for x in c.execute("SELECT payload FROM movement WHERE kind='repayment'"))
-            return {'sale_count':len(sales),'total_sales':sum(x['total'] for x in sales),'cash_sales':sum(x['cash'] for x in sales),'credit_sales':sum(x['credit'] for x in sales),'repayments':paid,'outstanding':c.execute('SELECT COALESCE(SUM(balance),0) FROM customer').fetchone()[0],'low_stock':[dict(x) for x in c.execute('SELECT * FROM product WHERE stock<=threshold')]}
+            summary = {'sale_count':len(sales),'total_sales':sum(x['total'] for x in sales),'cash_sales':sum(x['cash'] for x in sales),'credit_sales':sum(x['credit'] for x in sales),'repayments':paid,'outstanding':c.execute('SELECT COALESCE(SUM(balance),0) FROM customer').fetchone()[0]}
+            if include_low_stock:
+                summary['low_stock'] = [dict(row) for row in c.execute('SELECT * FROM product WHERE stock<=threshold')]
+            return summary
     def _preview(self, c, calculate, *args):
         def read(kind, entity_id):
             table = 'customer' if kind == 'customers' else 'product'
@@ -255,16 +285,24 @@ def action_preview(read,kind,entity_id,amount):
     if after>10**12:issues.append('Stock exceeds allowed limit.')
     return {'kind':kind,'entity_id':entity_id,'name':row['name'],'unit':'paise' if kind=='repayment' else row['unit'],'amount':amount,'prior_value':before,'new_value':after,'issues':issues,'can_confirm':not issues}
 
-def preview(read,req):
+def sale_inputs(req):
     cid=record_id(req['customer_id']) if req.get('customer_id') else None
-    customer=read('customers',cid) if cid else None
-    if cid and not customer: raise Conflict('Unknown customer: clarify first.')
     quantities={}
     if not isinstance(req.get('items'),list) or not 1<=len(req['items'])<=100: raise Conflict('Choose 1–100 line items.')
     for item in req['items']:
         q=integer(item['quantity'],1); pid=record_id(item['product_id'])
         quantities[pid]=integer(quantities.get(pid,0)+q,1)
-    if not quantities or len(quantities)>100: raise Conflict('Choose 1–100 products.')
+    return cid, quantities
+
+
+def preview(read, req):
+    return price_sale(read, req, *sale_inputs(req))
+
+
+def price_sale(read, req, cid, quantities):
+    customer = read('customers', cid) if cid else None
+    if cid and not customer:
+        raise Conflict('Unknown customer: clarify first.')
     rows=[]; total=0; issues=[]
     for pid,q in sorted(quantities.items()):
         p=read('products',pid)

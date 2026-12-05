@@ -13,7 +13,8 @@ def data(tmp_path):
     return s,p,c
 def test_registry_and_no_commit_tool(data):
     s,p,c=data;r=ToolRegistry(s)
-    assert len(DOMAINS)==9 and len(r.functions)==23
+    assert {entry[0] for entry in r.functions.values()} == set(DOMAINS)
+    assert "prepare_sale" in r.functions and "prepare_sale_by_name" in r.interactive_tools()
     assert not any('commit' in k or 'execute' in k for k in r.functions)
     x=r.invoke('search_products',{'query':'Rice'})
     assert x['matches'][0]['id']==p['id'] and not x['ambiguous']

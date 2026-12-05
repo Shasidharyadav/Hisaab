@@ -1,21 +1,28 @@
-"""Real ADK SDK construction and tool schema smoke test; no provider network calls."""
+"""Real ADK and Gen AI SDK declaration checks without provider network calls."""
 import pytest
+
 pytest.importorskip('google.adk')
-from google.adk.tools import AgentTool,FunctionTool
+from google.adk.tools import AgentTool, FunctionTool
+
 from app.core import Store
-from hisaab_agent.tools import ToolRegistry
+from app.live import live_declarations
 from hisaab_agent.agent import make_agent
-def test_actual_adk_agents_construct(tmp_path,monkeypatch):
-    monkeypatch.setenv('GEMINI_PLANNER_MODEL','gemini-2.5-flash')
-    s=Store(tmp_path/'adk.sqlite3')
-    root=make_agent(ToolRegistry(s))
-    assert root.name=='hisaab_orchestrator'
-    specialists=[x for x in root.tools if isinstance(x,AgentTool)]
-    assert len(specialists)==9
-    # Generate provider declarations now, not on the first real cloud request.
-    for obj in [root]+[x.agent for x in specialists]:
-        for tool in obj.tools:
-            t=tool if isinstance(tool,AgentTool) else FunctionTool(func=tool)
-            decl=t._get_declaration()
-            assert decl is not None and decl.name
-            assert 'commit' not in decl.name
+from hisaab_agent.tools import INTERACTIVE_TOOLS, ToolRegistry
+
+
+def test_interactive_agent_and_live_share_scoped_declarations(tmp_path, monkeypatch):
+    monkeypatch.setenv('GEMINI_PLANNER_MODEL', 'gemini-2.5-flash')
+    store = Store(tmp_path / 'adk.sqlite3')
+    agent = make_agent(ToolRegistry(store))
+    assert agent.name == 'hisaab_orchestrator'
+    assert all(isinstance(tool, FunctionTool) and not isinstance(tool, AgentTool) for tool in agent.tools)
+    for declarations in ([tool._get_declaration() for tool in agent.tools],
+                         live_declarations(ToolRegistry(store))):
+        assert tuple(declaration.name for declaration in declarations) == INTERACTIVE_TOOLS
+        assert all('commit' not in declaration.name for declaration in declarations)
+        sale = next(declaration for declaration in declarations if declaration.name == 'prepare_sale_by_name')
+        assert sale.parameters.required == ['items']
+        assert sale.parameters.properties['items'].items.required == ['name', 'quantity', 'unit']
+
+    read_only = make_agent(ToolRegistry(store, read_only=True))
+    assert all(not tool.name.startswith('prepare_') for tool in read_only.tools)

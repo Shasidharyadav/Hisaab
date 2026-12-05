@@ -122,3 +122,37 @@ def test_unrelated_transaction_value_error_is_preserved(shop):
 
     with pytest.raises(ValueError, match='Unrelated application error'):
         shop.tx(invalid)
+
+
+def test_name_based_sale_uses_scoped_index_and_batch_versions(shop, monkeypatch):
+    from hisaab_agent.tools import ToolRegistry
+
+    rice, customer, _ = data(shop)
+    milk = shop.add_product('Milk', 'ml', 4000, 3000, 50)
+    foreign = FirestoreStore(shop.db, str(uuid.uuid4()), 'other-owner')
+    foreign.add_product('Foreign only', 'unit', 100, 5, 0)
+
+    def unexpected(_kind):
+        pytest.fail('Exact local names should use the tenant index')
+
+    monkeypatch.setattr(shop, 'catalogue', unexpected)
+    registry = ToolRegistry(shop, single_draft=True)
+    result = registry.invoke('prepare_sale_by_name', {
+        'customer_name': 'buyer',
+        'cash_rupees': '10',
+        'items': [
+            {'name': 'RICE', 'quantity': '1', 'unit': 'kg'},
+            {'name': 'Milk', 'quantity': '0.5', 'unit': 'l'},
+        ],
+    })
+    assert result['preview']['total'] == 8000
+    assert {item['product_id'] for item in result['preview']['items']} == {rice['id'], milk['id']}
+    assert shop.find_exact_name('products', 'foreign only') is None
+    assert foreign.find_exact_name('customers', 'buyer') is None
+    assert shop.read('customers', customer['id'])['balance'] == 0
+
+    movement = shop.prepare_action('restock', milk['id'], 100)
+    shop.commit_action(movement['draft_id'], True, movement['confirmation_token'])
+    with pytest.raises(Conflict, match='Business state changed'):
+        commit(shop, registry.draft)
+    assert shop.summary(include_low_stock=False)['sale_count'] == 0
