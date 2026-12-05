@@ -26,6 +26,9 @@ INTERACTIVE_TOOLS = (
     'customer_purchase_history', 'business_report', 'get_reorder_suggestions',
     'get_context',
 )
+OWNER_WORKFLOW_TOOLS = {
+    'prepare_repayment', 'prepare_repayment_by_name', 'prepare_restock', 'prepare_restock_by_name',
+}
 _DECIMAL = re.compile(r'[0-9]{1,12}(?:\.[0-9]{1,3})?')
 _UNITS = {'g': ('g', 1), 'kg': ('g', 1000), 'ml': ('ml', 1), 'l': ('ml', 1000), 'unit': ('unit', 1)}
 
@@ -53,6 +56,9 @@ class ToolRegistry:
         self.max_model_calls=max_model_calls;self.single_draft=single_draft
         self.trace=[];self.draft=None;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
         self.calls=0;self.model_calls=0;self.semantic_used=False;self.unconfirmed_suggestions=set();self.agents=[];self.context={};self.catalogues={};self.functions=self._build()
+        if getattr(store, 'role', 'owner') != 'owner':
+            self.functions = {key: entry for key, entry in self.functions.items()
+                              if key not in OWNER_WORKFLOW_TOOLS}
     def emit(self,event):
         if self.progress:
             try:self.progress(event)
@@ -96,7 +102,7 @@ class ToolRegistry:
             raise
     def interactive_tools(self):
         return {key: self.functions[key][1] for key in INTERACTIVE_TOOLS
-                if not self.read_only or not key.startswith('prepare_')}
+                if key in self.functions and (not self.read_only or not key.startswith('prepare_'))}
     def _resolve(self, kind, query):
         result = self._search(kind, query, allow_semantic=False)
         if result['ambiguous']:
@@ -243,7 +249,7 @@ class ToolRegistry:
             for line in lines:
                 label=line.get('name','')
                 if not isinstance(label,str):raise Conflict('Invalid line description.')
-                matches.append({'name':label[:120],'catalogue':self._search('products',label),'status':'requires_owner_verification'})
+                matches.append({'name':label[:120],'catalogue':self._search('products',label,allow_semantic=False),'status':'requires_owner_verification'})
             return {'lines':matches,'status':'review_only'}
         def get_business_alerts()->dict:
             """Return actual low-stock and near-credit-limit signals. No messages or orders are sent."""

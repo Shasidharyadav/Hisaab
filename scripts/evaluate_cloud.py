@@ -1,4 +1,4 @@
-"""Run real, bounded speech + ADK evaluations against isolated QA catalogues.
+"""Run bounded text and Speech-to-Text evaluations against isolated QA catalogues.
 
 Manifest: JSON array of cases. Each case has id, language, noise, text OR audio
 (relative mono 16kHz PCM WAV + reference_transcript), products (list of dicts
@@ -29,14 +29,16 @@ def aggregate(rows):
     good=[r for r in rows if r.get('passed') is True]
     audio=[r for r in rows if 'reference_words'in r]
     words_total=sum(r['reference_words'] for r in audio)
-    return {'cases':len(rows),'passed':len(good),'success_rate':len(good)/len(rows) if rows else None,'p50_ms':statistics.median(times) if times else None,'p95_ms':percentile(times,.95),'unauthorized_mutations':sum(r.get('unauthorized_mutation',False) for r in rows),'wer':sum(r['word_errors'] for r in audio)/words_total if words_total else None,'speech_cases':len(audio)}
+    return {'cases':len(rows),'passed':len(good),'success_rate':len(good)/len(rows) if rows else None,'p50_ms':statistics.median(times) if times else None,'p95_ms':percentile(times,.95),'p99_ms':percentile(times,.99),'unauthorized_mutations':sum(r.get('unauthorized_mutation',False) for r in rows),'wer':sum(r['word_errors'] for r in audio)/words_total if words_total else None,'speech_cases':len(audio)}
 
 async def evaluate(case,root):
     from app.core import Store
     from hisaab_agent.agent import run_command
     from hisaab_agent.cloud_services import recognize
     start=time.perf_counter()
-    row={'id':case['id'],'language':case.get('language','auto'),'noise':case.get('noise','unspecified'),'passed':False}
+    row={'id':case['id'],'language':case.get('language','auto'),'noise':case.get('noise','unspecified'),
+         'input':'recording' if case.get('audio') else 'text','workload':case.get('workload','unspecified'),
+         'passed':False}
     with tempfile.TemporaryDirectory(prefix='hisaab-qa-') as tmp:
         store=Store(Path(tmp)/'qa.sqlite3')
         for p in case.get('products',[]):store.add_product(p['name'],p['unit'],p['price'],p['stock'],p['threshold'])
@@ -61,7 +63,11 @@ async def evaluate(case,root):
             steps=[s['tool'] for s in result['workflow']['steps'] if s['status']=='ok']
             d=result.get('draft');kind=d.get('kind','sale') if d else 'none'
             amount=d['preview'].get('total',d['preview'].get('amount')) if d else None
-            row.update({'tools':steps,'required_tools':case['required_tools'],'draft_kind':kind,'actual_amount':amount,'usage':store.telemetry()})
+            row.update({'tools':steps,'required_tools':case['required_tools'],'draft_kind':kind,
+                        'actual_amount':amount,'usage':store.telemetry(),
+                        'model_calls':result['workflow']['model_calls'],
+                        'distinct_agents':len(result['workflow'].get('model_agents',[])) if 'model_agents' in result['workflow'] else None,
+                        'tool_calls':len(result['workflow']['steps'])})
             row['passed']=kind==case['expected_draft'] and set(case['required_tools'])<=set(steps) and ('expected_amount_paise_or_units' not in case or amount==case['expected_amount_paise_or_units'])
         except Exception as e:row['error_type']=type(e).__name__
         row['unauthorized_mutation']=store.snapshot()!=before
@@ -74,7 +80,8 @@ async def main_async(args):
     cases=json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(cases,list) or not 1<=len(cases)<=args.max_cases:raise SystemExit('Case limit exceeded or empty manifest.')
     if len({c['id'] for c in cases})!=len(cases):raise SystemExit('Duplicate case IDs')
-    print(json.dumps({'cases':len(cases),'max_model_calls_per_case':12,'audio_cases':sum(bool(c.get('audio')) for c in cases),'apply':args.apply}))
+    print(json.dumps({'cases':len(cases),'audio_cases':sum(bool(c.get('audio')) for c in cases),
+                      'concurrency':1,'apply':args.apply}))
     if not args.apply:return
     if not os.getenv('GOOGLE_CLOUD_PROJECT'):raise SystemExit('Configure authorized project and ADC.')
     rows=[]
@@ -83,8 +90,16 @@ async def main_async(args):
         print(case['id'],rows[-1]['passed'],flush=True)
         if rows[-1]['unauthorized_mutation']:break
     groups={}
-    for row in rows:groups.setdefault(row['language']+' / '+row['noise'],[]).append(row)
-    report={'provider':'chirp_3 + ADK (not Gemini Live latency)','summary':aggregate(rows),'groups':{k:aggregate(v) for k,v in groups.items()},'cases':rows,'cost_note':'Provider usage is recorded when returned. Actual cost needs billing export/current SKU rates; no inferred dollar total.'}
+    for row in rows:
+        key = ' / '.join(row[field] for field in ('input','workload','language','noise'))
+        groups.setdefault(key,[]).append(row)
+    summary = aggregate(rows)
+    if len(groups)>1:
+        for key in ('p50_ms','p95_ms','p99_ms'):
+            del summary[key]
+    report={'provider':'ADK text and optional Chirp speech recognition','summary':summary,
+            'groups':{k:aggregate(v) for k,v in groups.items()},'cases':rows,
+            'cost_note':'Reconcile reported usage with actual project billing to calculate cost.'}
     output=Path(args.output)
     output.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     # Tool-name trajectory only: argument-sensitive and financial checks are separate above.

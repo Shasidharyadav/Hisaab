@@ -184,3 +184,15 @@ def test_live_disconnect_during_storage_prepare_discards_unpublished_draft(shop,
         assert store.snapshot()['sales'] == []
 
     asyncio.run(scenario())
+
+
+def test_operator_has_sale_and_read_tools_but_cannot_prepare_owner_movements(shop):
+    store, _, _, _ = shop
+    store.role = 'operator'
+    registry = ToolRegistry(store, single_draft=True)
+    offered = registry.interactive_tools()
+    assert {'prepare_sale_by_name', 'search_customers'} <= set(offered)
+    assert not any('repayment' in tool or 'restock' in tool for tool in offered)
+    for tool in ('prepare_repayment', 'prepare_repayment_by_name', 'prepare_restock', 'prepare_restock_by_name'):
+        assert registry.invoke(tool, {}) == {'error': 'Unknown tool'}
+    assert registry.draft is None

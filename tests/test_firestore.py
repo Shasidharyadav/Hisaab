@@ -156,3 +156,15 @@ def test_name_based_sale_uses_scoped_index_and_batch_versions(shop, monkeypatch)
     with pytest.raises(Conflict, match='Business state changed'):
         commit(shop, registry.draft)
     assert shop.summary(include_low_stock=False)['sale_count'] == 0
+
+
+def test_gateway_passes_actor_role_to_registry(shop):
+    from app.security import Principal, Security
+    from hisaab_agent.tools import ToolRegistry
+
+    gateway = Security.__new__(Security)
+    gateway.db = shop.db
+    store = gateway.store_for(Principal(uid='operator', shop_id=shop.shop.id, role='operator'))
+    tools = ToolRegistry(store).interactive_tools()
+    assert 'prepare_sale_by_name' in tools
+    assert 'prepare_repayment_by_name' not in tools

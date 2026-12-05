@@ -19,7 +19,7 @@ The user supplies an outcome rather than choosing a sequence of fields. The mode
 | Execution | No commit capability | Revalidate and atomically commit after explicit UI approval |
 | Follow-up | Explain stock alerts | Persist reorder-review drafts; never order automatically |
 
-Gemini Live delegates business instructions to the same ADK coordinator as text. The coordinator can call nine specialist AgentTools, sharing a bounded tool registry and persistent entity context. A separate optional managed planner validates dependency graphs locally; it has not been deployed. See AGENT_CORE_V2.md for the current tool catalogue and limits.
+Gemini Live handles audio and calls scoped business functions directly. Typed commands use one bounded ADK reasoning layer or an exact read-only shortcut. Both execution paths share the business policy and persisted entity references. The optional managed planner remains a separate text configuration. See [V3 architecture](V3_ARCHITECTURE.md).
 
 ## Current tool catalogue
 

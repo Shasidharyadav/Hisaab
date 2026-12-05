@@ -17,9 +17,8 @@ flowchart TB
     AUTH --> M[Server membership lookup]
     API --> LIVE[Vertex AI Gemini Live]
     API --> ADK[Google ADK runner]
-    LIVE --> ADK
-    ADK --> SPECIALISTS[Nine AgentTool specialists]
-    SPECIALISTS --> TOOLS[23 scoped tool handlers]
+    API -->|Read-only shortcuts| TOOLS[Scoped business functions]
+    LIVE --> TOOLS
     ADK --> TOOLS
     TOOLS --> POLICY[Shared deterministic preview]
     UI -->|Explicit confirmation| API
@@ -54,10 +53,8 @@ sequenceDiagram
     participant F as Firestore
     U->>A: Speak or type a sale
     A->>G: Authenticated scoped session
-    G->>P: get_business_state
-    P->>F: Read shop data
-    F-->>P: Actual products/customers
-    G->>P: prepare_sale with IDs and quantities
+    G->>P: prepare_sale_by_name with spoken amounts and units
+    P->>F: Resolve names and read authoritative records
     P->>F: Validate and create pending draft
     P-->>A: Calculated preview + confirmation token
     A-->>U: Review cash, credit, items and issues
@@ -88,10 +85,10 @@ Production does not silently fall back to local mode; Cloud Run startup rejects 
 
 SQLite is single-file local development storage; Firestore uses multi-document transactions and up to five transaction attempts. Draft approval expires after 10 minutes, and cloud actor binding and token hashes protect commits. Movement request UUIDs support retry without double recording. Transactional counters feed the business overview. Outbox entries are reorder-review records; no background publisher or external supplier dispatch is implemented.
 
-Cloud API has request-size bounds, no-store responses and request IDs. Gemini Live records server end-to-first-audio and end-to-draft metrics when available, audio duration and provider usage if supplied. ADK records command elapsed time. The Activity screen displays recent observed events; mixed latency values are not a formal benchmark. Separate workload distributions in evaluation reports.
+Cloud API has request-size bounds, no-store responses and request IDs. Gemini Live records server end-to-first-audio and end-to-draft metrics when available, audio duration and provider usage if supplied. ADK records command elapsed time. The Activity screen reports typed server latency and voice-to-draft latency separately. Evaluation reports also separate workloads and sample conditions.
 
 ## Known constraints
 
 Current design is deliberately bounded: one shop per identity, 1,000 products and customers each in cloud mode, recent 100 records per history type, a single per-shop totals document, in-memory per-command ADK sessions with persisted entity context and five-minute Live sessions. Production scale, pagination, resilient reconnect, richer conversational memory and actual managed Agent Runtime deployment need more work. See the release gate and decisions.
 
-See [Agent Core V2](AGENT_CORE_V2.md) for the unified coordinator, workflow persistence, action drafts, document review and optional managed planner.
+See [V3 architecture](V3_ARCHITECTURE.md) for tool limits, draft delivery and rollback.

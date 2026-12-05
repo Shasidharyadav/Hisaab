@@ -13,8 +13,8 @@ def get(ref,tx=None):
     return s.to_dict() if s.exists else None
 
 class FirestoreStore:
-    def __init__(self,db,shop_id,actor):
-        self.db=db; self.shop=db.collection('shops').document(uid(shop_id)); self.actor=actor
+    def __init__(self,db,shop_id,actor,*,role="owner"):
+        self.db=db; self.shop=db.collection('shops').document(uid(shop_id)); self.actor=actor;self.role=role
     def col(self,kind): return self.shop.collection(kind)
     def ref(self,kind,id): return self.col(kind).document(uid(id))
     def totals(self): return self.col('meta').document('totals')
