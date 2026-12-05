@@ -12,6 +12,8 @@ class Api {
   Api({String origin=const String.fromEnvironment('HISAAB_API_URL')}) : base=Uri.tryParse(origin);
   final Uri? base;
   final storage=const FlutterSecureStorage();
+  final _client=HttpClient()..connectionTimeout=const Duration(seconds:15);
+  void dispose()=>_client.close(force:true);
   String? _token;
   int _sessionGeneration=0;
   bool get configured => base!=null && base!.scheme=='https' && base!.host.isNotEmpty && base!.userInfo.isEmpty && (base!.path.isEmpty||base!.path=='/') && !base!.hasQuery && !base!.hasFragment;
@@ -32,22 +34,39 @@ class Api {
   Future<dynamic> call(String path,[Json? body]) async {
     if(!configured)throw const ApiException('Configure the authorized HTTPS backend first.');
     final generation=_sessionGeneration,token=_token;
-    final client=HttpClient()..connectionTimeout=const Duration(seconds:15);
+    HttpClientRequest? request;
+    StreamIterator<List<int>>? responseBody;
     try{
       final uri=base!.resolve('/api/$path');
-      final req=await client.openUrl(body==null?'GET':'POST',uri).timeout(const Duration(seconds:20));
+      final req=await _client.openUrl(body==null?'GET':'POST',uri);
+      request=req;
       req.followRedirects=false;
       req.headers.set(HttpHeaders.acceptHeader,'application/json');
       if(token!=null)req.headers.set(HttpHeaders.authorizationHeader,'Bearer $token');
       if(body!=null){req.headers.contentType=ContentType.json;req.write(jsonEncode(body));}
       final res=await req.close().timeout(const Duration(seconds:75));
-      final bytes=await res.fold<List<int>>([], (a,b){if(a.length+b.length>8*1024*1024)throw const ApiException('Response exceeds limit.');return a..addAll(b);}).timeout(const Duration(seconds:75));
+      final iterator=StreamIterator<List<int>>(res);
+      responseBody=iterator;
+      Future<List<int>> readBody() async {
+        final bytes=<int>[];
+        while(await iterator.moveNext()){
+          final chunk=iterator.current;
+          if(bytes.length+chunk.length>8*1024*1024)throw const ApiException('Response exceeds limit.');
+          bytes.addAll(chunk);
+        }
+        return bytes;
+      }
+      final bytes=await readBody().timeout(const Duration(seconds:75));
       if(generation!=_sessionGeneration)throw const ApiException('Session changed.');
       if(res.statusCode==401){await logout();throw const ApiException('Sign in required.',401);}
       if(res.statusCode<200||res.statusCode>=300){String message='Request failed.';try{final j=jsonDecode(utf8.decode(bytes));if(j is Map&&j['detail'] is String)message=j['detail'] as String;}catch(_){}throw ApiException(message,res.statusCode);}
       return jsonDecode(utf8.decode(bytes));
-    } on TimeoutException {throw const ApiException('Connection timed out. Check your records before retrying.');}
-    finally{client.close(force:true);}
+    } on TimeoutException {
+      request?.abort();
+      throw const ApiException('Connection timed out. Check your records before retrying.');
+    } finally {
+      await responseBody?.cancel();
+    }
   }
   Future<WebSocket> connectLive() async {
     if(!configured||_token==null)throw const ApiException('Sign in to use voice.');

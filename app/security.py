@@ -86,4 +86,4 @@ class Security:
         except Exception as e: raise PermissionError('Sign-in failed') from e
     def store_for(self,p):
         from app.firestore_store import FirestoreStore
-        return FirestoreStore(self.db,p.shop_id,p.uid)
+        return FirestoreStore(self.db,p.shop_id,p.uid,role=p.role)

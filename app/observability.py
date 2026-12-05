@@ -48,7 +48,7 @@ def emit(event,*,status='ok',elapsed_ms=None,operation=None,channel=None,status_
         if method in {'GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','WS'}:entry['method']=method
         if number(status_code):entry['status_code']=int(status_code)
         if number(elapsed_ms):entry['elapsed_ms']=round(elapsed_ms,2)
-        for key in ('input_tokens','output_tokens','total_tokens','model_calls','tool_calls','audio_seconds','first_audio_ms','first_draft_ms','draft_count','close_code','client_duration_ms'):
+        for key in ('input_tokens','output_tokens','total_tokens','model_calls','distinct_agents','tool_calls','audio_seconds','first_audio_ms','first_draft_ms','draft_count','close_code','client_duration_ms'):
             if number(metrics.get(key)):entry[key]=round(metrics[key],2)
         if _tracer is not None:
             from opentelemetry.trace import get_current_span

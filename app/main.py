@@ -314,27 +314,48 @@ async def document(req:Document,store=Depends(store_for)):
     if security.production:await run_in_threadpool(call,store.consume_ai_quota,'text',security.text_limit)
     try:return await asyncio.wait_for(review_document(store,raw,req.mime),timeout=60)
     except Exception:raise HTTPException(502,'Document review failed.')
-@app.post('/api/agent/command')
-async def command(req:Command,store=Depends(store_for)):
-    if not os.getenv('GOOGLE_CLOUD_PROJECT'): raise HTTPException(503,'Configure Google Cloud project and ADC to enable ADK.')
-    if not req.text.strip(): raise HTTPException(400,'Enter a valid instruction.')
+async def authorize_command(text, store):
+    from hisaab_agent.quick_reports import quick_report
+
+    if not text.strip():
+        raise HTTPException(400, 'Enter a valid instruction.')
+    if quick_report(text) is not None:
+        return
+    if not os.getenv('GOOGLE_CLOUD_PROJECT'):
+        raise HTTPException(503, 'Configure Google Cloud project and ADC to enable ADK.')
     if security.production:
-        await run_in_threadpool(call,store.consume_ai_quota,'text',security.text_limit)
+        await run_in_threadpool(call, store.consume_ai_quota, 'text', security.text_limit)
+
+
+@app.post('/api/agent/command')
+async def command(req: Command, store=Depends(store_for)):
+    await authorize_command(req.text, store)
     from hisaab_agent.agent import run_command
-    try: return await asyncio.wait_for(run_command(store,req.text),timeout=60)
+    try:
+        return await asyncio.wait_for(run_command(store, req.text), timeout=60)
+    except TimeoutError:
+        raise HTTPException(504, 'Assistant timed out. Try a shorter request or use manual entry.')
     except Exception:
-        log.warning('ADK request failed')
-        raise HTTPException(502,'ADK request failed. Check cloud configuration and model access.')
+        log.warning('Assistant request failed')
+        raise HTTPException(502, 'Assistant could not complete this request.')
+
+
 @app.post('/api/agent/command/stream')
-async def stream_command(req:Command,store=Depends(store_for)):
-    if not os.getenv('GOOGLE_CLOUD_PROJECT'):raise HTTPException(503,'Assistant is not configured.')
-    if not req.text.strip():raise HTTPException(400,'Enter a valid instruction.')
-    if security.production:await run_in_threadpool(call,store.consume_ai_quota,'text',security.text_limit)
+async def stream_command(req: Command, store=Depends(store_for)):
+    await authorize_command(req.text, store)
     from hisaab_agent.progress import workflow_events
+
     async def body():
-        async for event in workflow_events(store,req.text):
-            yield json.dumps(event,ensure_ascii=False)+'\n'
-    return StreamingResponse(body(),media_type='application/x-ndjson',headers={'Cache-Control':'no-store','X-Accel-Buffering':'no'})
+        from contextlib import aclosing
+
+        async with aclosing(workflow_events(store, req.text)) as events:
+            async for event in events:
+                yield json.dumps(event, ensure_ascii=False) + '\n'
+
+    return StreamingResponse(body(), media_type='application/x-ndjson',
+                             headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
+
+
 @app.websocket('/ws/live')
 async def live(ws:WebSocket):
     if not security.production and not local_request_allowed(ws.headers, browser_origin_required=True):

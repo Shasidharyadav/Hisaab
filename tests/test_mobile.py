@@ -200,3 +200,44 @@ def test_downloadable_language_pack(server):
         page.locator('#uiLanguage').select_option('en')
         expect(page.locator('#translationWarning')).not_to_be_visible()
         browser.close()
+
+
+def test_read_only_shortcut_does_not_reload_dashboard(server):
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers='block')
+        page.goto(server)
+        expect(page.locator('#metrics')).to_contain_text('₹0')
+        read_paths = {'state', 'summary', 'telemetry', 'agent/workflows', 'agent/alerts', 'agent/briefing'}
+        additional_reads = []
+        page.on('request', lambda request: additional_reads.append(request.url)
+                if request.url.removeprefix(server + '/api/') in read_paths else None)
+        page.locator('[data-prompt]').first.click()
+        page.locator('#command button').click()
+        expect(page.locator('#reply')).to_have_text('No products are low on stock.')
+        assert additional_reads == []
+
+
+def test_receipt_survives_failed_post_commit_refresh(server):
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(service_workers='block')
+        headers = {'Origin': server}
+        create = page.request.post(server + '/api/products', headers=headers, data={
+            'name': 'QA item', 'unit': 'unit', 'price': 500, 'stock': 10, 'threshold': 0,
+        })
+        assert create.ok
+        page.goto(server)
+        expect(page.locator('#metrics')).to_contain_text('₹0')
+        page.locator('[data-nav=voice]').click()
+        page.locator('#page-voice [data-sheet=sale]').click()
+        page.locator('#items select').first.select_option(label='QA item')
+        page.locator('#items input').first.fill('1')
+        page.locator('#sale button.primary').click()
+        expect(page.locator('#approve')).to_be_enabled()
+        page.route('**/api/state', lambda route: route.abort())
+        page.locator('#approve').click()
+        expect(page.locator('#receiptBody')).to_contain_text('₹5.00')
+        expect(page.locator('#notice')).to_have_text('Transaction recorded. Refresh to see updated totals.')
+        expect(page.locator('#approve')).to_be_disabled()
+        assert page.request.get(server + '/api/summary').json()['sale_count'] == 1

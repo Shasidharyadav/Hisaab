@@ -4,7 +4,8 @@ No callable here commits a financial transaction. Each invocation is scoped by t
 store selected by the authenticated gateway. Model-visible results omit secrets.
 """
 from collections import Counter, defaultdict
-import threading, time, uuid
+from decimal import Decimal
+import asyncio, re, threading, time, uuid
 from app.core import Conflict, integer
 from app.observability import emit,span
 
@@ -19,27 +20,66 @@ DOMAINS={
  'insights':('Insights','Find observed business patterns and explain their limitations.'),
  'proactive':('Proactive','Identify stock, credit and operational issues for owner review.'),
 }
+INTERACTIVE_TOOLS = (
+    'search_products', 'search_customers', 'prepare_sale_by_name',
+    'prepare_repayment_by_name', 'prepare_restock_by_name',
+    'customer_purchase_history', 'business_report', 'get_reorder_suggestions',
+    'get_context',
+)
+OWNER_WORKFLOW_TOOLS = {
+    'prepare_repayment', 'prepare_repayment_by_name', 'prepare_restock', 'prepare_restock_by_name',
+}
+_DECIMAL = re.compile(r'[0-9]{1,12}(?:\.[0-9]{1,3})?')
+_UNITS = {'g': ('g', 1), 'kg': ('g', 1000), 'ml': ('ml', 1), 'l': ('ml', 1000), 'unit': ('unit', 1)}
+
+
+def scaled_integer(value, scale, minimum=0):
+    if not isinstance(value, str) or not _DECIMAL.fullmatch(value):
+        raise Conflict('Use a decimal amount with digits and an optional decimal point.')
+    result = Decimal(value) * scale
+    if result != result.to_integral_value():
+        raise Conflict('The quantity or amount is smaller than the supported unit.')
+    return integer(int(result), minimum)
+
+
+def catalogue_quantity(product, quantity, unit):
+    spoken = _UNITS.get(unit.lower()) if isinstance(unit, str) else None
+    if not spoken or spoken[0] != product['unit']:
+        raise Conflict('The requested unit does not match the product catalogue.')
+    return scaled_integer(quantity, spoken[1], minimum=1)
+
+
 class ToolRegistry:
-    def __init__(self,store,channel='text',memory=None,max_calls=24,read_only=False,progress=None):
+    def __init__(self,store,channel='text',memory=None,max_calls=24,read_only=False,progress=None,
+                 max_model_calls=12, single_draft=False):
         self.progress=progress;self.store=store; self.channel=channel;self.memory=memory or {};self.max_calls=max_calls;self.read_only=read_only
-        self.trace=[];self.draft=None;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
-        self.calls=0;self.model_calls=0;self.semantic_used=False;self.unconfirmed_suggestions=set();self.agents=[];self.context={};self.functions=self._build()
+        self.max_model_calls=max_model_calls;self.single_draft=single_draft
+        self.trace=[];self.draft=None;self.abandoned=False;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
+        self.calls=0;self.model_calls=0;self.semantic_used=False;self.unconfirmed_suggestions=set();self.agents=[];self.context={};self.catalogues={};self.functions=self._build()
+        if getattr(store, 'role', 'owner') != 'owner':
+            self.functions = {key: entry for key, entry in self.functions.items()
+                              if key not in OWNER_WORKFLOW_TOOLS}
     def emit(self,event):
         if self.progress:
             try:self.progress(event)
             except Exception:pass
     def reserve_model_call(self,agent):
         with self.lock:
-            if self.model_calls>=12:raise Conflict('Shared model-call budget exhausted.')
+            if self.model_calls>=self.max_model_calls:raise Conflict('Shared model-call budget exhausted.')
             self.model_calls+=1;self.agents.append(str(agent));self.emit({'agent':str(agent),'status':'running'})
     def invoke(self,key,args):
         with self.lock:
+            if self.abandoned:return {'error':'Workflow cancelled.'}
             if key not in self.functions:return {'error':'Unknown tool'}
             if self.calls>=self.max_calls:return {'error':'Tool budget exhausted. Ask for a narrower request.'}
             self.calls+=1
             agent,fn=self.functions[key];start=time.perf_counter()
             try:
-                if self.read_only and key.startswith('prepare_'):raise Conflict('Read-only workflow.')
+                if key.startswith('prepare_'):
+                    if self.read_only:
+                        raise Conflict('Read-only workflow.')
+                    if self.single_draft and self.draft is not None:
+                        raise Conflict('Review the existing draft before preparing another.')
                 with span('tool.'+key):
                     result=fn(**args)
                 status='error' if result.get('error') else 'ok'
@@ -50,29 +90,55 @@ class ToolRegistry:
             self.trace.append({'step':self.calls,'agent':agent,'tool':key,'status':status,'elapsed_ms':round((time.perf_counter()-start)*1000,2)});self.emit(dict(self.trace[-1]))
             emit('agent_tool',operation=key,channel=self.channel,status=status,elapsed_ms=self.trace[-1]['elapsed_ms'])
             return result
-    def _snapshot(self):return self.store.snapshot()
-    def _find(self,kind,id):
-        rows=self._snapshot()[kind]
-        row=next((x for x in rows if x['id']==id),None)
-        if not row:raise Conflict('Unknown record; resolve by name first.')
+    async def invoke_async(self, key, args):
+        # Drain the worker before the caller disposes of unpublished approvals.
+        job = asyncio.create_task(asyncio.to_thread(self.invoke, key, args))
+        try:
+            return await asyncio.shield(job)
+        except asyncio.CancelledError:
+            try:
+                await asyncio.shield(job)
+            except Exception:
+                pass
+            raise
+    def interactive_tools(self):
+        return {key: self.functions[key][1] for key in INTERACTIVE_TOOLS
+                if key in self.functions and (not self.read_only or not key.startswith('prepare_'))}
+    def _resolve(self, kind, query):
+        result = self._search(kind, query, allow_semantic=False)
+        if result['ambiguous']:
+            raise Conflict('Ask for the exact name before continuing.')
+        return result['matches'][0]
+    def _catalogue(self, kind):
+        if kind not in self.catalogues:
+            self.catalogues[kind] = self.store.catalogue(kind)
+        return self.catalogues[kind]
+    def _find(self, kind, entity_id):
+        row = self.store.read(kind, entity_id)
+        if not row:
+            raise Conflict('Unknown record; resolve by name first.')
         return row
-    def _search(self,kind,query):
-        q=query.strip().casefold()
-        if not q or len(q)>120:raise Conflict('Enter a short record name.')
-        rows=self._snapshot()[kind]
-        matches=[x for x in rows if q in x['name'].casefold()]
-        exact=[x for x in matches if x['name'].casefold()==q]
-        selected=exact or matches
+    def _search(self, kind, query, *, allow_semantic=True):
+        if not isinstance(query, str) or len(query) > 120 or not query.strip():
+            raise Conflict('Enter a short record name.')
+        q = query.strip().casefold()
+        indexed = self.store.find_exact_name(kind, q)
+        if indexed:
+            selected = [indexed]
+        else:
+            rows = self._catalogue(kind)
+            matches = [row for row in rows if q in row['name'].casefold()]
+            selected = [row for row in matches if row['name'].casefold() == q] or matches
         if len(selected)==1:self.context['last_'+('customer_id' if kind=='customers' else 'product_id')]=selected[0]['id']
         result={'matches':selected[:20],'count':len(selected),'ambiguous':len(selected)!=1}
-        if not selected and kind=='products' and not self.semantic_used and hasattr(self.store,'col'):
+        if not selected and kind=='products' and allow_semantic and not self.semantic_used and hasattr(self.store,'col'):
             from hisaab_agent.cloud_services import enabled
             if enabled('SEMANTIC'):
                 self.semantic_used=True
                 try:
                     from hisaab_agent.semantic import suggestions
                     self.store.consume_ai_quota('semantic',20)
-                    result['suggestions']=suggestions(self.store,query,rows)
+                    result['suggestions']=suggestions(self.store,query,self._catalogue(kind))
                     self.unconfirmed_suggestions.update(p['id'] for p in result['suggestions'])
                     result['requires_clarification']=True
                 except Exception:
@@ -121,33 +187,39 @@ class ToolRegistry:
             return self._replace_draft(d)
         def prepare_repayment(customer_id:str,amount_paise:int)->dict:
             """Create a reviewable credit repayment; amount is positive integer paise. No money is recorded until the owner approves."""
-            get_customer(customer_id)
-            return self._replace_draft(self.store.prepare_action('repayment',customer_id,integer(amount_paise,1)))
+            result = self.store.prepare_action('repayment', customer_id, integer(amount_paise, 1))
+            self.context['last_customer_id'] = customer_id
+            return self._replace_draft(result)
         def prepare_restock(product_id:str,quantity:int)->dict:
             """Create a reviewable received-stock operation in catalogue units, not a supplier order."""
-            get_product(product_id)
             if product_id in self.unconfirmed_suggestions:raise Conflict('Ask the owner to confirm the suggested product in a new request.')
-            return self._replace_draft(self.store.prepare_action('restock',product_id,integer(quantity,1)))
+            result = self.store.prepare_action('restock', product_id, integer(quantity, 1))
+            self.context['last_product_id'] = product_id
+            return self._replace_draft(result)
         def get_low_stock()->dict:
             """List actual products at or below the reorder threshold, maximum 50."""
-            p=self.store.summary()['low_stock'];return {'products':p[:50],'count':len(p)}
+            p=self.store.low_stock();return {'products':p[:50],'count':len(p)}
         def get_reorder_suggestions()->dict:
             """Derive review-only reorder quantities from current stock and configured threshold."""
             rows=get_low_stock()['products']
             return {'suggestions':[{'product_id':p['id'],'name':p['name'],'quantity':max(1,2*p['threshold']-p['stock']),'unit':p['unit'],'status':'review_only'} for p in rows]}
         def get_reorder_history()->dict:
             """Read recent recorded reorder-review events; does not place an order."""
-            return {'events':self._snapshot()['events'][:30]}
+            return {'events':self.store.recent('events',30)}
         def get_summary()->dict:
             """Read all-time recorded sales, cash, credit, repayments and outstanding balances in paise."""
-            s=self.store.summary();return {k:v for k,v in s.items() if k!='low_stock'}
+            return self.store.summary(include_low_stock=False)
         def get_recent_sales(limit:int=10)->dict:
             """Read recent committed sales, capped at 30."""
-            return {'sales':self._snapshot()['sales'][:min(integer(limit,1),30)]}
+            return {'sales':self.store.recent('sales',min(integer(limit,1),30))}
+        def customer_history(customer):
+            sales = [row['sale'] for row in self.store.recent('sales')
+                     if row['sale']['customer_id'] == customer['id']]
+            return {'customer': customer, 'sales': sales[:20], 'matching_recent_count': len(sales),
+                    'window': 'last 100 shop sales'}
         def get_customer_history(customer_id:str)->dict:
-            """Read customer's purchases among last 100 shop sales; not lifetime history."""
-            c=get_customer(customer_id);sales=[x['sale'] for x in self._snapshot()['sales'] if x['sale']['customer_id']==customer_id]
-            return {'customer':c,'sales':sales[:20],'matching_recent_count':len(sales),'window':'last 100 shop sales'}
+            """Read recent customer purchases among the last 100 shop sales."""
+            return customer_history(get_customer(customer_id))
         def get_usual_items(customer_id:str)->dict:
             """Find frequent products and typical quantities in recent committed purchases. A suggestion, not an instruction to sell."""
             h=get_customer_history(customer_id);counts=Counter();quantities=defaultdict(list)
@@ -157,7 +229,7 @@ class ToolRegistry:
             return {'customer_id':customer_id,'suggestions':[{'product_id':p,'purchase_count':n,'typical_quantity':sorted(quantities[p])[len(quantities[p])//2]} for p,n in counts.most_common(10)],'sample_sales':len(h['sales']),'window':'up to 20 matching recent sales; ask owner to confirm items'}
         def get_credit_exposure()->dict:
             """Report aggregate receivables and top outstanding customer balances."""
-            rows=sorted(self._snapshot()['customers'],key=lambda c:c['balance'],reverse=True)
+            rows=sorted(self._catalogue('customers'),key=lambda c:c['balance'],reverse=True)
             return {'outstanding':sum(x['balance'] for x in rows),'customers':[x for x in rows if x['balance']>0][:20]}
         def get_cash_position()->dict:
             """Report observed sales cash and repayments; not bank balance, profit or net cash flow."""
@@ -165,12 +237,12 @@ class ToolRegistry:
         def get_top_products()->dict:
             """Rank products by recorded revenue in the last 100 sales; not profit."""
             total=Counter();names={}
-            for x in self._snapshot()['sales']:
+            for x in self.store.recent('sales'):
                 for p in x['sale']['items']:total[p['product_id']]+=p['amount'];names[p['product_id']]=p['name']
             return {'products':[{'product_id':id,'name':names[id],'revenue_paise':v} for id,v in total.most_common(10)],'window':'last 100 sales'}
         def get_recent_movements()->dict:
             """Read recent restock and repayment records."""
-            return {'movements':self._snapshot()['movements'][:30]}
+            return {'movements':self.store.recent('movements',30)}
         def review_invoice_lines(lines:list[dict])->dict:
             """Match extracted invoice line descriptions to catalogue. Input lines have name, optional quantity/unit/amount; no inventory write."""
             if not 1<=len(lines)<=30:raise Conflict('Provide 1–30 invoice lines.')
@@ -178,33 +250,94 @@ class ToolRegistry:
             for line in lines:
                 label=line.get('name','')
                 if not isinstance(label,str):raise Conflict('Invalid line description.')
-                matches.append({'name':label[:120],'catalogue':self._search('products',label),'status':'requires_owner_verification'})
+                matches.append({'name':label[:120],'catalogue':self._search('products',label,allow_semantic=False),'status':'requires_owner_verification'})
             return {'lines':matches,'status':'review_only'}
         def get_business_alerts()->dict:
             """Return actual low-stock and near-credit-limit signals. No messages or orders are sent."""
-            low=get_low_stock();customers=self._snapshot()['customers']
+            low=get_low_stock();customers=self._catalogue('customers')
             exposure=[{'customer_id':c['id'],'name':c['name'],'balance':c['balance'],'credit_limit':c['credit_limit']} for c in customers if c['balance']>0 and c['credit_limit']>0 and 5*c['balance']>=4*c['credit_limit']]
             return {'low_stock':low,'near_credit_limit':exposure[:30],'near_credit_limit_count':len(exposure),'status':'review_only'}
         def get_context()->dict:
             """Read the last validated entity references for this authenticated user; resolve them again before any draft."""
             return {'remembered':self.memory,'current':self.context}
+        def prepare_sale_by_name(items: list[dict], customer_name: str = '', cash_rupees: str | None = None) -> dict:
+            """Prepare one sale. Each item needs name, quantity as decimal text, and unit (g/kg/ml/l/unit). Empty customer_name means walk-in. cash_rupees is decimal INR text, null for full cash, or '0' for explicit full credit. Do not calculate totals or convert units yourself."""
+            if not isinstance(items, list) or not 1 <= len(items) <= 20:
+                raise Conflict('Provide between 1 and 20 sale lines.')
+            cash = None if cash_rupees is None else scaled_integer(cash_rupees, 100)
+            cid = self._resolve('customers', customer_name)['id'] if customer_name != '' else ''
+            lines = []
+            for line in items:
+                if not isinstance(line, dict) or set(line) != {'name', 'quantity', 'unit'}:
+                    raise Conflict('Each item needs its name, quantity and unit.')
+                product = self._resolve('products', line['name'])
+                count = catalogue_quantity(product, line['quantity'], line['unit'])
+                lines.append({'product_id': product['id'], 'quantity': count})
+            return prepare_sale(cid, lines, cash)
+        def prepare_repayment_by_name(customer_name: str, amount_rupees: str) -> dict:
+            """Prepare one repayment. Use the real customer name and amount in decimal rupee text."""
+            amount = scaled_integer(amount_rupees, 100, minimum=1)
+            return prepare_repayment(self._resolve('customers', customer_name)['id'], amount)
+        def prepare_restock_by_name(product_name: str, quantity: str, unit: str) -> dict:
+            """Prepare received stock by name; quantity is decimal text and unit is g/kg/ml/l/unit."""
+            product = self._resolve('products', product_name)
+            return prepare_restock(product['id'], catalogue_quantity(product, quantity, unit))
+        def customer_purchase_history(customer_name: str) -> dict:
+            """Check recent recorded purchases by customer name; suitable for explaining usual items."""
+            return customer_history(self._resolve('customers', customer_name))
+        def business_report(kind: str) -> dict:
+            """Report one view: summary, low_stock, recent_sales, credit, cash, top_products, movements, reorder_history, or alerts."""
+            reports = {
+                'summary': get_summary, 'low_stock': get_low_stock, 'recent_sales': get_recent_sales,
+                'credit': get_credit_exposure, 'cash': get_cash_position, 'top_products': get_top_products,
+                'movements': get_recent_movements, 'reorder_history': get_reorder_history, 'alerts': get_business_alerts,
+            }
+            if kind not in reports:
+                raise Conflict('Choose a supported report.')
+            return reports[kind]()
         return {fn.__name__:(domain,fn) for domain,fn in [
             ('inventory',search_products),('customer',search_customers),('inventory',get_product),('customer',get_customer),
             ('inventory',check_stock),('credit',check_credit),('sales',prepare_sale),('credit',prepare_repayment),('inventory',prepare_restock),
             ('inventory',get_low_stock),('procurement',get_reorder_suggestions),('procurement',get_reorder_history),
             ('finance',get_summary),('sales',get_recent_sales),('customer',get_customer_history),('customer',get_usual_items),
             ('credit',get_credit_exposure),('finance',get_cash_position),('insights',get_top_products),('finance',get_recent_movements),
-            ('document',review_invoice_lines),('proactive',get_business_alerts),('customer',get_context)]}
-    def finish(self,status='completed'):
-        if self.context and not self.read_only:self.store.save_agent_context({**self.memory,**self.context})
-        record={'kind':'agent_workflow','workflow_id':self.workflow_id,'channel':self.channel,'status':status,'steps':list(self.trace),'model_calls':self.model_calls,'model_agents':list(self.agents),'draft_kind':self.draft.get('kind','sale') if self.draft else None,'draft_id':self.draft['draft_id'] if self.draft else None}
-        self.store.record_workflow(record)
+            ('document',review_invoice_lines),('proactive',get_business_alerts),('customer',get_context),
+            ('sales',prepare_sale_by_name),('credit',prepare_repayment_by_name),
+            ('inventory',prepare_restock_by_name),('customer',customer_purchase_history),
+            ('finance',business_report)]}
+    def finish(self, status='completed'):
+        with self.lock:
+            record = {
+                'kind': 'agent_workflow', 'workflow_id': self.workflow_id, 'channel': self.channel,
+                'status': status, 'steps': list(self.trace), 'model_calls': self.model_calls,
+                'model_agents': list(dict.fromkeys(self.agents)),
+                'draft_kind': self.draft.get('kind', 'sale') if self.draft else None,
+                'draft_id': self.draft['draft_id'] if self.draft else None,
+            }
+            try:
+                self.store.record_workflow(record)
+            except Exception:
+                emit('database', operation='record_workflow', channel=self.channel, status='error')
+            if status == 'completed' and self.context and not self.read_only:
+                try:
+                    self.store.save_agent_context({**self.memory, **self.context})
+                except Exception:
+                    emit('database', operation='save_agent_context', channel=self.channel, status='error')
         return record
+
     def discard_pending(self):
-        if not self.draft:return
-        d=self.draft
-        try:
-            if d.get('kind')=='movement':self.store.cancel_action(d['draft_id'],d['confirmation_token'])
-            else:self.store.cancel(d['draft_id'],d['confirmation_token'])
-        except Conflict:pass
-        self.draft=None
+        with self.lock:
+            self.abandoned = True
+            draft, self.draft = self.draft, None
+            if draft:
+                cancel_unpublished_draft(self.store, draft, self.channel)
+
+
+def cancel_unpublished_draft(store, draft, channel):
+    try:
+        cancel = store.cancel_action if draft.get('kind') == 'movement' else store.cancel
+        cancel(draft['draft_id'], draft['confirmation_token'])
+    except Conflict:
+        pass
+    except Exception:
+        emit('database', operation='cancel_unpublished_draft', channel=channel, status='error')

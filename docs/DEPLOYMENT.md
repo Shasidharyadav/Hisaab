@@ -26,3 +26,17 @@ Default Cloud Run uses the nine-specialist coordinator. For optional managed pla
 Follow [LOCALIZATION.md](LOCALIZATION.md) to discover, budget, generate and publish shared UI language packs with a dedicated publisher identity. Set HISAAB_TRANSLATION_PACKS=1 after publishing. No Translate API secrets are needed on devices; the read-only runtime endpoints never generate paid translations.
 ## Optional Google Cloud capabilities
 See [GOOGLE_CLOUD_CAPABILITIES.md](GOOGLE_CLOUD_CAPABILITIES.md) for per-service opt-in, provider prerequisites, cost controls, operator scripts, FCM native build configuration and isolated evaluation. All new providers are disabled by default.
+
+### AI model readiness
+
+Update retired model values in the staging configuration before testing.
+Google retired `gemini-2.5-flash` on October 20, 2026 and lists December 13,
+2026 for `gemini-live-2.5-flash-native-audio`. The sample uses
+`gemini-3.5-flash-lite` and `gemini-3.8-live` and their shared
+`asia-south1` model endpoint. Verify your project entitlement and each
+model's processing locations. The Cloud Run service region and the optional
+managed planner resource location remain deployment choices. Record the
+selected model IDs, region and response timings during staging. For rollback,
+keep the working supported model values when reverting application code.
+[Google lifecycle table](https://cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions) ·
+[Live API migration guide](https://cloud.google.com/gemini-enterprise-agent-platform/models/live-api/migrate-from-gemini-2-5-to-gemini-3-8-live)

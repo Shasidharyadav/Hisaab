@@ -19,3 +19,32 @@ def test_stream_error_redacted(monkeypatch):
     events=asyncio.run(collect())
     assert events[0]['type']=='error'
     assert 'sensitive' not in events[0]['message']
+
+
+def test_disconnected_stream_cancels_queued_draft(tmp_path, monkeypatch):
+    import pytest
+
+    from app.core import Conflict, Store
+
+    store = Store(tmp_path / 'disconnect.sqlite3')
+    product = store.add_product('QA item', 'unit', 500, 10, 0)
+    draft = store.prepare({'items': [{'product_id': product['id'], 'quantity': 1}]})
+
+    async def scenario():
+        ready = asyncio.Event()
+
+        async def fake(store, text, channel, progress):
+            progress({'tool': 'prepare_sale_by_name'})
+            ready.set()
+            return {'draft': draft, 'reply': 'A draft is ready.'}
+
+        monkeypatch.setattr(agent, 'run_command', fake)
+        events = workflow_events(store, 'test')
+        assert (await anext(events))['type'] == 'progress'
+        await ready.wait()
+        await asyncio.sleep(0)
+        await events.aclose()
+
+    asyncio.run(scenario())
+    with pytest.raises(Conflict, match='Invalid confirmation'):
+        store.commit(draft['draft_id'], True, draft['confirmation_token'])

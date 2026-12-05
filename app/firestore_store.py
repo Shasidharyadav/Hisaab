@@ -3,18 +3,18 @@ from app.observability import observed
 import datetime as dt, hashlib, hmac, json, secrets, time, uuid
 from google.api_core.exceptions import Aborted
 from google.cloud import firestore
-from app.core import Conflict, TransactionBusy, integer, name, preview, action_preview, record_id as uid, versioned_preview
+from app.core import Conflict, TransactionBusy, integer, name, sale_inputs, price_sale, action_preview, record_id as uid, versioned_preview
 
 ZERO={'sale_count':0,'total_sales':0,'cash_sales':0,'credit_sales':0,'repayments':0,'outstanding':0,'product_count':0,'customer_count':0}
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
 def now(): return dt.datetime.now(dt.timezone.utc)
 def get(ref,tx=None):
-    s=ref.get(transaction=tx)
+    s=ref.get(transaction=tx,timeout=8)
     return s.to_dict() if s.exists else None
 
 class FirestoreStore:
-    def __init__(self,db,shop_id,actor):
-        self.db=db; self.shop=db.collection('shops').document(uid(shop_id)); self.actor=actor
+    def __init__(self,db,shop_id,actor,*,role="owner"):
+        self.db=db; self.shop=db.collection('shops').document(uid(shop_id)); self.actor=actor;self.role=role
     def col(self,kind): return self.shop.collection(kind)
     def ref(self,kind,id): return self.col(kind).document(uid(id))
     def totals(self): return self.col('meta').document('totals')
@@ -31,10 +31,26 @@ class FirestoreStore:
     def read(self,kind,id,tx=None): return get(self.ref(kind,id),tx)
     def _preview(self, tx, calculate, *args):
         def read(kind, entity_id):
-            snapshot = self.ref(kind, entity_id).get(transaction=tx)
+            snapshot = self.ref(kind, entity_id).get(transaction=tx, timeout=8)
             return snapshot.to_dict(), snapshot.update_time
 
         return versioned_preview(read, calculate, *args)
+    def _sale_preview(self, tx, req):
+        customer_id, quantities = sale_inputs(req)
+        refs = [self.ref('products', product_id) for product_id in quantities]
+        if customer_id:
+            refs.append(self.ref('customers', customer_id))
+        # Use one transactional batch for authoritative versions and prices.
+        snapshots = {snapshot.reference.path: snapshot for snapshot in tx.get_all(refs, timeout=8)}
+
+        def read(kind, entity_id):
+            snapshot = snapshots.get(self.ref(kind, entity_id).path)
+            if snapshot is None or not snapshot.exists:
+                return None, None
+            return snapshot.to_dict(), snapshot.update_time
+
+        return versioned_preview(read, price_sale, req, customer_id, quantities)
+
     def add_product(self,n,unit,price,stock,threshold):
         n=name(n)
         if unit not in ('g','ml','unit'): raise Conflict('Invalid stock unit.')
@@ -55,21 +71,40 @@ class FirestoreStore:
             tx.create(unique,{'id':p['id']});tx.create(ref,p);tx.set(self.totals(),totals)
             return p
         return self.tx(work)
+    def catalogue(self, kind):
+        return [snap.to_dict() for snap in self.col(kind).order_by('name').limit(1000).stream(timeout=8)]
+
+    def find_exact_name(self, kind, folded_name):
+        entry = get(self.col('names').document(digest(kind + ':' + folded_name)))
+        if entry:
+            row = self.read(kind, entry['id'])
+            if row and row['name'].casefold() == folded_name:
+                return row
+        return None
+
+    def recent(self, kind, limit=100):
+        collection = {'sales': 'sales', 'events': 'outbox', 'movements': 'movements'}[kind]
+        query = self.col(collection).order_by('created', direction=firestore.Query.DESCENDING)
+        return [snap.to_dict()['payload'] for snap in query.limit(min(integer(limit, 1), 100)).stream(timeout=8)]
+
+    def low_stock(self):
+        return [product for product in self.catalogue('products') if product['stock'] <= product['threshold']]
+
     @observed('database','snapshot')
     def snapshot(self):
-        def list_data(kind): return [s.to_dict() for s in self.col(kind).order_by('name').limit(1000).stream()]
-        def recent(kind): return [s.to_dict()['payload'] for s in self.col(kind).order_by('created',direction=firestore.Query.DESCENDING).limit(100).stream()]
-        return {'products':list_data('products'),'customers':list_data('customers'),'sales':recent('sales'),'events':recent('outbox'),'movements':recent('movements')}
+        return {**{kind: self.catalogue(kind) for kind in ('products', 'customers')},
+                **{kind: self.recent(kind) for kind in ('sales', 'events', 'movements')}}
+
     @observed('database','summary')
-    def summary(self):
-        totals=get(self.totals()) or ZERO.copy()
-        products=[s.to_dict() for s in self.col('products').limit(1000).stream()]
-        return {**totals,'low_stock':[p for p in products if p['stock']<=p['threshold']]}
+    def summary(self, *, include_low_stock=True):
+        totals = get(self.totals()) or ZERO.copy()
+        return {**totals, 'low_stock': self.low_stock()} if include_low_stock else totals
+
     @observed('database','prepare')
     def prepare(self,req):
         did=str(uuid.uuid4());token=secrets.token_urlsafe(32);start=time.perf_counter()
         def work(tx):
-            p, versions = self._preview(tx, preview, req)
+            p, versions = self._sale_preview(tx, req)
             tx.create(self.ref('drafts',did),{'request':req,'preview':p,'versions':versions,'actor':self.actor,'token_hash':digest(token),'expires':now()+dt.timedelta(minutes=10),'delete_at':now()+dt.timedelta(days=1),'status':'pending'})
             return p
         p=self.tx(work)
@@ -87,7 +122,7 @@ class FirestoreStore:
                 return old_sale['payload']
             self._authorized(d,token)
             if d['status']!='pending' or d['expires']<now(): raise Conflict('Draft expired or discarded.')
-            p, versions = self._preview(tx, preview, d['request'])
+            p, versions = self._sale_preview(tx, d['request'])
             if versions != d.get('versions') or p!=d['preview']: raise Conflict('Business state changed; prepare again.')
             if p['issues']: raise Conflict('; '.join(p['issues']))
             totals=get(self.totals(),tx) or ZERO.copy()

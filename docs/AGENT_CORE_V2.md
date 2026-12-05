@@ -1,5 +1,7 @@
 # Hisaab Agent Core V2
 
+This document describes the historical V2 baseline at `6dcd514`. See [V3 architecture](V3_ARCHITECTURE.md) for the interactive execution path and limits.
+
 ## Architecture
 Gemini Live is a native audio interface whose business function `run_business_workflow` calls the same coordinator used by text. The default coordinator is a genuine Google ADK Agent with nine AgentTool specialists: Sales, Inventory, Credit, Finance, Procurement, Customer, Document, Insights and Proactive. The coordinator chooses direct tools for simple requests and delegates complex tasks selectively. A shared request-scoped registry owns 23 business tools, one pending draft, a 24-tool budget, a shared 12-model-call budget and a trace. This is not nine independent calls for every instruction.
 

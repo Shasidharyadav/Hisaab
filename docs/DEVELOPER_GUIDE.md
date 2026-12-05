@@ -58,7 +58,12 @@ Cloud-enabled local mode uses SQLite for business records; only AI calls go to V
 | FIREBASE_WEB_API_KEY | Firebase sign-in project configuration |
 | HISAAB_AI_TEXT_DAILY / HISAAB_AI_LIVE_DAILY | Per-shop daily quota (defaults 100/30) |
 
-Model strings in .env.example are candidates, not verified entitlement. ADC should use gcloud locally or runtime identity on Cloud Run. Never share keys in chat or Git.
+The sample uses Gemini 3.5 Flash-Lite for typed commands, extraction and
+recorded-audio fallback, and Gemini 3.8 Live for streaming audio. Google lists
+`asia-south1` as a model endpoint for both. Verify model access, processing
+location and quotas for your project. The configuration does not change
+settings on any existing deployment. Use gcloud ADC locally and a runtime
+service identity on Cloud Run. See [model availability and lifecycle](https://cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions).
 
 ## Test commands
 

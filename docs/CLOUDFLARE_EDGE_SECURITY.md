@@ -82,3 +82,15 @@ in Hisaab once the connection is established.
 Adjust or revert only the affected staging rule if it breaks acceptance. Preserve
 the origin restrictions during rollback. Repeat the corresponding test after the
 change. Live verification remains pending.
+
+## Interactive workflow checks
+
+In staging, run a read-only shortcut, a streamed typed command and a live voice
+request through the effective WAF policy. Capture time to the first NDJSON
+progress event, first audio frame and draft separately. Confirm that the
+`/api/agent/command/stream` response retains `Cache-Control: no-store` and delivers
+events incrementally. Interrupt a voice request while its business tool is
+running, then check that the client received no approval token for that turn.
+Repeat after a browser sign-out with a second session. Use a redacted request ID
+or Cloudflare Ray ID to correlate events. Live and typed admission controls stay
+in the gateway. [Cloudflare WAF skill](https://github.com/cloudflare/skills/tree/main/skills/cloudflare/references/waf)
