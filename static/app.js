@@ -107,16 +107,16 @@ function renderIntelligence(){const count=(alerts?.low_stock?.count||0)+(alerts?
 const rows=[];for(const p of alerts?.low_stock?.products||[])rows.push([p.name+' · low stock',p.stock+' '+p.unit]);for(const c of alerts?.near_credit_limit||[])rows.push([c.name+' · near credit limit',money(c.balance)]);showRows('businessAlerts',rows,loaded?'No stock or credit risk signals.':'Connect to load signals.')}
 async function refreshLedger(){
     const epoch=sessionEpoch;
-    const [nextState,nextSummary,nextAlerts]=await Promise.all([api('state'),api('summary'),api('agent/alerts')]);
+    const [nextState,nextSummary,nextAlerts]=await Promise.all([api('state'),api('summary?include_low_stock=false'),api('agent/alerts')]);
     if(epoch!==sessionEpoch)return;
-    state=nextState;summary=nextSummary;alerts=nextAlerts;render();renderIntelligence();
+    state=nextState;summary={...nextSummary,low_stock:nextState.products.filter(p=>p.stock<=p.threshold)};alerts=nextAlerts;render();renderIntelligence();
 }
 function rememberWorkflow(workflow){
     if(!workflow)return;
     workflows=[workflow,...workflows.filter(w=>w.workflow_id!==workflow.workflow_id)].slice(0,30);
     showWorkflow(workflow);renderIntelligence();
 }
-async function refresh(){const epoch=sessionEpoch;const [s,k,t,w,a,b]=await Promise.all([api('state'),api('summary'),api('telemetry'),api('agent/workflows'),api('agent/alerts'),api('agent/briefing')]);if(epoch!==sessionEpoch)return;if(b){$('briefingResult').textContent=b.reply;showObservations($('briefingResult'),b.observations);}state=s;summary=k;telemetry=t;workflows=w;alerts=a;loaded=true;render();renderIntelligence()}
+async function refresh(){const epoch=sessionEpoch;const [s,k,t,w,a,b]=await Promise.all([api('state'),api('summary?include_low_stock=false'),api('telemetry'),api('agent/workflows'),api('agent/alerts'),api('agent/briefing')]);if(epoch!==sessionEpoch)return;if(b){$('briefingResult').textContent=b.reply;showObservations($('briefingResult'),b.observations);}state=s;summary={...k,low_stock:s.products.filter(p=>p.stock<=p.threshold)};telemetry=t;workflows=w;alerts=a;loaded=true;render();renderIntelligence()}
 $('productSearch').oninput=renderProducts;$('customerSearch').oninput=renderCustomers;$('historySearch').oninput=renderHistory;$('refreshActivity').onclick=()=>refresh().then(()=>note('Refreshed.')).catch(e=>note(e.message,true));
 $('product').elements.unit.onchange=e=>$('unitHint').textContent=e.target.value==='g'?'Price per kg; enter stock in grams.':e.target.value==='ml'?'Price per litre; enter stock in millilitres.':'Enter stock in pieces.';
 function form(id,fn){$(id).addEventListener('submit',async e=>{e.preventDefault();const el=e.target,b=el.querySelector('button[type=submit],button:not([type])');if(el.dataset.busy)return;el.dataset.busy='1';const errBox=el.querySelector('.form-error')||document.createElement('p');errBox.className='form-error';errBox.setAttribute('role','alert');errBox.textContent='';if(!errBox.parentNode)el.append(errBox);if(b){b.disabled=true;b.setAttribute('aria-busy','true')}try{const result=await fn(new FormData(el),el);if(['product','customer','restock','repay'].includes(id)&&result!==false)closeSheet(id);if(['product','customer'].includes(id))await refreshLedger()}catch(err){errBox.textContent=err.message;note(err.message,true)}finally{delete el.dataset.busy;if(b){b.disabled=false;b.removeAttribute('aria-busy')}}})}
