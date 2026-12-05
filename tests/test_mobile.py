@@ -254,8 +254,11 @@ def test_voice_shows_bill_before_releasing_approval(server):
             Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
                 configurable: true,
                 value: async () => {
-                    const destination = ctx.createMediaStreamDestination();
-                    const tone = ctx.createOscillator();
+                    // app.js is an ES module; its private ctx is not a global.
+                    const audio = new AudioContext();
+                    await audio.resume();
+                    const destination = audio.createMediaStreamDestination();
+                    const tone = audio.createOscillator();
                     tone.frequency.value = 440;
                     tone.connect(destination);
                     tone.start();
@@ -284,7 +287,10 @@ def test_voice_shows_bill_before_releasing_approval(server):
             socket.send(json.dumps({'type': 'ready'}))
 
             def receive(data):
+                first_pcm = isinstance(data, bytes) and not any(isinstance(m, bytes) for m in messages)
                 messages.append(data)
+                if first_pcm:
+                    socket.send(json.dumps({'type': 'workflow_progress', 'data': {'tool': 'pcm_received'}}))
                 if isinstance(data, str):
                     control = json.loads(data)
                     if control['type'] == 'end_audio':
@@ -301,8 +307,16 @@ def test_voice_shows_bill_before_releasing_approval(server):
         expect(page.locator('#metrics')).to_contain_text('₹0')
         page.locator('[data-nav=voice]').click()
         page.locator('#mic').click()
-        expect(page.locator('#liveLabel')).to_have_text('LISTENING')
-        page.wait_for_function('chunks.length > 0')
+        try:
+            expect(page.locator('#liveLabel')).to_have_text('LISTENING')
+            # Observe actual PCM sent through the intercepted WebSocket, not
+            # private module variables or a fixed sleep.
+            expect(page.locator('#liveProgress')).to_have_text('pcm received')
+        except AssertionError as exc:
+            raise AssertionError(
+                f'{exc}\nVoice status: {page.locator("#voiceStatus").inner_text()}; '
+                f'notice: {page.locator("#notice").inner_text()}'
+            ) from exc
         page.locator('#stop').click()
         expect(page.locator('#voicePreview')).to_contain_text('QA cup')
         expect(page.locator('#voicePreview')).to_contain_text('₹10.00')
