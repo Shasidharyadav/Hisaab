@@ -221,7 +221,9 @@ def test_read_only_shortcut_does_not_reload_dashboard(server):
                 if request.url.removeprefix(server + '/api/') in read_paths else None)
         page.locator('[data-prompt]').first.click()
         page.locator('#command button').click()
-        expect(page.locator('#reply')).to_have_text('No products are low on stock.')
+        # Typed answers are shown once, as a conversation bubble (the reply panel keeps the latest for read-aloud).
+        expect(page.locator('#transcript .message.agent').last).to_contain_text('No products are low on stock.')
+        expect(page.locator('#reply')).to_have_attribute('data-latest', 'No products are low on stock.')
         assert additional_reads == []
 
 

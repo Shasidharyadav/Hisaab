@@ -273,6 +273,9 @@ def speak_page(pw, server, wav=None, cloud=True):
     page = context.new_page()
     page.add_init_script(FAKE_SR)
     if cloud: page.route('**/api/config', lambda route: route.fulfill(json=CLOUD_CONFIG))
+    # A scripted, healthy Live socket: the local test server has no cloud settings, so its real /ws/live
+    # closes with an error at a load-dependent moment and flips LISTENING to DISCONNECTED mid-test.
+    if cloud: page.route_web_socket('**/ws/live', lambda ws: ws.send('{"type": "ready"}'))
     page.goto(server)
     page.locator('[data-nav=voice]').click()
     return browser, page
