@@ -3,7 +3,33 @@ const $=id=>document.getElementById(id), money=n=>new Intl.NumberFormat('en-IN',
 let providerCaps={},speechFallback=false,ttsNode=null,ttsEpoch=0,speechEpoch=0;
 let state={products:[],customers:[],sales:[],events:[],movements:[]},summary=null,telemetry=[],loaded=false,draft=null,cloud=false,ws=null,ctx=null,stream=null,processor=null,source=null,chunks=[],recording=false,playAt=0,playing=[],replaying=null,connecting=false;
 let authRequired=false,sessionKey='local',sessionEpoch=0;let localSync=false,stateVersion=null,refreshGeneration=0,productLimit=100,customerLimit=100;let toastTimer;const note=(s,error=false)=>{$('notice').textContent=s;$('notice').className=error?'error':'success';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('notice').textContent='',6000)};
-async function api(path,body,headers={}){const epoch=sessionEpoch;const r=await fetch('/api/'+path,body===undefined?{headers}:{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});const j=await r.json();if(epoch!==sessionEpoch)throw Error('Session changed.');if(r.status===401&&authRequired&&path!=='login'){lock();throw Error('Session expired. Sign in again.')}if(r.status===503&&path.startsWith('agent/'))throw Error('Assistant is not connected yet. You can still use your shop records.');if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:JSON.stringify(j.detail));return j}
+const safeReadPaths=new Set(['state','summary','telemetry','agent/workflows','agent/alerts','agent/briefing']);
+async function api(path,body,headers={}){
+    const epoch=sessionEpoch,read=body===undefined;
+    const options=read?{headers}:{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)};
+    let r=await fetch('/api/'+path,options);
+    // Retry only explicitly allowlisted read-only calls on overload, once, with a
+    // short jitter. Never automatically resubmit an approval or any POST.
+    if(epoch!==sessionEpoch)throw Error('Session changed.');
+    if(read&&safeReadPaths.has(path.split('?')[0])&&(r.status===429||r.status===503)){
+        await r.body?.cancel().catch(()=>{});
+        await new Promise(resolve=>setTimeout(resolve,200+Math.random()*100));
+        if(epoch!==sessionEpoch)throw Error('Session changed.');
+        r=await fetch('/api/'+path,options);
+    }
+    if(epoch!==sessionEpoch)throw Error('Session changed.');
+    if(r.status===401&&authRequired&&path!=='login'){lock();throw Error('Session expired. Sign in again.')}
+    if(r.status===503&&path.startsWith('agent/'))throw Error('Assistant is not connected yet. You can still use your shop records.');
+    let j;
+    try{j=await r.json()}catch{
+        if(epoch!==sessionEpoch)throw Error('Session changed.');
+        if(r.status===429||r.status===503)throw Error(read?'Records are busy. Please refresh.':'Records are busy. Check the outcome before retrying.');
+        throw Error('Unexpected server response.');
+    }
+    if(epoch!==sessionEpoch)throw Error('Session changed.');
+    if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:JSON.stringify(j.detail)||'Request failed.');
+    return j;
+}
 let activeSheet=null,previousFocus=null;
 function closeSheet(id){const d=$('sheet-'+id);if(activeSheet===id){activeSheet=null;previousFocus=null}if(d?.open)d.close()}
 function openSheet(id){const d=$('sheet-'+id);if(!d||d.open||id==='review'&&!draft||$('main').hidden&&id!=='settings')return;if(activeSheet){if(activeSheet==='review'&&committing)return;closeSheet(activeSheet)}previousFocus=document.activeElement;activeSheet=id;d.showModal();d.scrollTop=0;if(id==='sale')updateEstimate()}
@@ -15,7 +41,16 @@ document.querySelectorAll('[data-nav],[data-go]').forEach(b=>b.onclick=()=>navig
 $('date').textContent=new Intl.DateTimeFormat('en-IN',{weekday:'short',day:'numeric',month:'short'}).format(new Date());
 function cardMetric(h,label,value,sub){const d=document.createElement('div');for(const [tag,cls,val] of [['div','metric-label',label],['strong','',value],['small','',sub]]){const n=document.createElement(tag);n.className=cls;n.textContent=tag==='strong'?val:tr(val);d.append(n)}h.append(d)}
 function showRows(id,rows,empty){const el=$(id);el.replaceChildren();if(!rows.length){const box=document.createElement('div');box.className='empty';const icon=document.createElement('span');icon.className='empty-icon';icon.textContent='✦';const text=document.createElement('strong');text.textContent=tr(empty);box.append(icon,text);el.append(box);return}for(const [a,b] of rows){const div=document.createElement('div');div.className='row';const left=document.createElement('span'),right=document.createElement('strong');left.textContent=a;right.textContent=b;left.className='row-title';right.className='row-value';div.append(left,right);el.append(div)}}
-function fill(select,items,placeholder){const old=select.value;select.replaceChildren(new Option(placeholder,''),...items.map(x=>new Option(x.name,x.id)));if(items.some(x=>x.id===old))select.value=old}
+function fill(select,items,placeholder){
+    // Refreshes commonly change only stock/balance, not option identity or label.
+    // Avoid rebuilding every option in every open or hidden form in that case.
+    const options=select.options;
+    if(options.length===items.length+1&&options[0].value===''&&options[0].text===placeholder&&
+       items.every((item,i)=>options[i+1].value===item.id&&options[i+1].text===item.name))return;
+    const old=select.value;
+    select.replaceChildren(new Option(placeholder,''),...items.map(x=>new Option(x.name,x.id)));
+    if(items.some(x=>x.id===old))select.value=old;
+}
 function showQuantityUnit(productId, field){
     const unit=state.products.find(product=>product.id===productId)?.unit;
     const unitLabel=unit==='unit'?tr('Piece'):unit||'';
@@ -75,9 +110,18 @@ function recordRow(host,{name,detail,value,sub,initial,low=false,ratio=null,onCl
     end.append(amount,hint);
     row.append(avatar,body,end);row.onclick=onClick;host.append(row)
 }
-function appendMore(host,remaining,callback){if(remaining<=0)return;const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=tr('Show more')+' ('+remaining+')';button.onclick=callback;host.append(button)}
-function renderProducts(){const f=$('productSearch').value.toLowerCase().trim(),h=$('products');const rows=state.products.filter(p=>p.name.toLowerCase().includes(f)&&(stockFilter==='all'||p.stock<=p.threshold));h.replaceChildren();if(!rows.length){showRows('products',[],loaded?'No matching products':'Connect to load your catalogue.');return}for(const p of rows.slice(0,productLimit)){const low=p.stock<=p.threshold;recordRow(h,{name:p.name,detail:money(p.price)+' / '+(p.unit==='g'?'kg':p.unit==='ml'?'L':'unit'),value:p.stock+' '+p.unit,sub:low?'Low stock':'Receive stock',arrow:!low,initial:p.name.trim().slice(0,1).toUpperCase(),low,action:'Receive stock for',onClick:()=>{openSheet('restock');selectRestockProduct(p.id)}})}appendMore(h,rows.length-productLimit,()=>{productLimit+=100;renderProducts()})}
-function renderCustomers(){const f=$('customerSearch').value.toLowerCase().trim(),h=$('customers');const rows=state.customers.filter(c=>c.name.toLowerCase().includes(f)&&(creditFilter==='all'||c.balance>0));h.replaceChildren();if(!rows.length){showRows('customers',[],loaded?'No customers found':'Connect to load customers.');return}for(const c of rows.slice(0,customerLimit)){const ratio=c.credit_limit?Math.min(1,c.balance/c.credit_limit):0;recordRow(h,{name:c.name,detail:tr('Limit')+' '+money(c.credit_limit),value:money(c.balance),sub:c.balance>0?'Collect credit':'Settled',arrow:c.balance>0,initial:c.name.trim().split(/\s+/).slice(0,2).map(n=>n[0]).join('').toUpperCase(),low:ratio>=.8,ratio,action:'View repayment for',onClick:()=>{openSheet('repay');$('repayCustomer').value=c.id}})}appendMore(h,rows.length-customerLimit,()=>{customerLimit+=100;renderCustomers()})}
+function appendPageControls(host,total,end,go){
+    if(total<=100)return;
+    const nav=document.createElement('div');nav.className='catalogue-pagination';
+    const button=(label,callback)=>{const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.onclick=callback;nav.append(b)};
+    if(end>100)button(tr('Previous'),()=>go(end-100));
+    const count=document.createElement('span');count.textContent=(end-99)+'–'+Math.min(end,total)+' / '+total;nav.append(count);
+    if(total>end)button(tr('Show more')+' ('+(total-end)+')',()=>go(end+100));
+    host.append(nav);
+}
+function pageEnd(end,total){return Math.max(100,Math.min(end,Math.ceil(total/100)*100))}
+function renderProducts(){const f=$('productSearch').value.toLowerCase().trim(),h=$('products');const rows=state.products.filter(p=>p.name.toLowerCase().includes(f)&&(stockFilter==='all'||p.stock<=p.threshold));h.replaceChildren();if(!rows.length){showRows('products',[],loaded?'No matching products':'Connect to load your catalogue.');return}productLimit=pageEnd(productLimit,rows.length);for(const p of rows.slice(productLimit-100,productLimit)){const low=p.stock<=p.threshold;recordRow(h,{name:p.name,detail:money(p.price)+' / '+(p.unit==='g'?'kg':p.unit==='ml'?'L':'unit'),value:p.stock+' '+p.unit,sub:low?'Low stock':'Receive stock',arrow:!low,initial:p.name.trim().slice(0,1).toUpperCase(),low,action:'Receive stock for',onClick:()=>{openSheet('restock');selectRestockProduct(p.id)}})}appendPageControls(h,rows.length,productLimit,end=>{productLimit=end;renderProducts()})}
+function renderCustomers(){const f=$('customerSearch').value.toLowerCase().trim(),h=$('customers');const rows=state.customers.filter(c=>c.name.toLowerCase().includes(f)&&(creditFilter==='all'||c.balance>0));h.replaceChildren();if(!rows.length){showRows('customers',[],loaded?'No customers found':'Connect to load customers.');return}customerLimit=pageEnd(customerLimit,rows.length);for(const c of rows.slice(customerLimit-100,customerLimit)){const ratio=c.credit_limit?Math.min(1,c.balance/c.credit_limit):0;recordRow(h,{name:c.name,detail:tr('Limit')+' '+money(c.credit_limit),value:money(c.balance),sub:c.balance>0?'Collect credit':'Settled',arrow:c.balance>0,initial:c.name.trim().split(/\s+/).slice(0,2).map(n=>n[0]).join('').toUpperCase(),low:ratio>=.8,ratio,action:'View repayment for',onClick:()=>{openSheet('repay');$('repayCustomer').value=c.id}})}appendPageControls(h,rows.length,customerLimit,end=>{customerLimit=end;renderCustomers()})}
 document.querySelectorAll('[data-stock-filter]').forEach(b=>b.onclick=()=>{stockFilter=b.dataset.stockFilter;productLimit=100;document.querySelectorAll('[data-stock-filter]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b))});renderProducts()});
 document.querySelectorAll('[data-credit-filter]').forEach(b=>b.onclick=()=>{creditFilter=b.dataset.creditFilter;customerLimit=100;document.querySelectorAll('[data-credit-filter]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b))});renderCustomers()});
 function renderHistory(){const f=$('historySearch').value.toLowerCase().trim();const names=new Map([...state.products,...state.customers].map(x=>[x.id,x.name]));const data=[...state.sales.map(x=>[x.sale.customer+' · '+x.sale.items.map(i=>i.name).join(', ')+' · Sale',money(x.sale.total)]),...state.movements.map(x=>[(names.get(x.entity_id)||'Record')+' · '+x.kind,x.kind==='repayment'?money(x.amount):'+'+x.amount])];showRows('history',data.filter(x=>x.join(' ').toLowerCase().includes(f)),loaded?'No matching transactions':'Connect to view history.')}
