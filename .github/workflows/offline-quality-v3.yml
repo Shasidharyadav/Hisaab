@@ -3,6 +3,9 @@ on:
   pull_request:
     branches: [develop, main]
     paths: ['scripts/backup_sqlite.py', 'tests/test_offline_*', 'tests/test_randomized_ledger.py', 'evals/offline_tool_contracts.json', 'hisaab_agent/quick_reports.py', '.github/workflows/offline-quality-v3.yml']
+concurrency:
+  group: offline-quality-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 permissions:
   contents: read
 env:
