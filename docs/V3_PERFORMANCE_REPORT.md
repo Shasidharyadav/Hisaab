@@ -22,6 +22,28 @@ python scripts/benchmark_interactive.py --source /tmp/hisaab-v3-baseline > /tmp/
 python scripts/benchmark_interactive.py > /tmp/hisaab-v3.json
 ```
 
+### Four-worker component comparison
+
+The same database size and 60 samples per workload were used with four worker
+threads. The workload runs each tool separately with at most four concurrent
+invocations. Values are from this environment and include contention between
+threads, local storage and the Python interpreter.
+
+| Workload | Baseline P50 / P95 / P99 ms | V3 P50 / P95 / P99 ms |
+|---|---:|---:|
+| Product by ID | 69.442 / 132.364 / 153.506 | 0.958 / 2.801 / 3.317 |
+| Search product name | 72.122 / 133.796 / 159.406 | 23.735 / 57.273 / 65.981 |
+| Search customer name | 77.335 / 132.546 / 150.295 | 10.390 / 38.689 / 52.573 |
+| Customer purchase history | 157.796 / 245.828 / 276.793 | 12.248 / 25.031 / 34.107 |
+| Recorded sales summary | 11.680 / 36.785 / 50.783 | 17.257 / 40.988 / 44.798 |
+| Match eight invoice lines | 562.722 / 769.859 / 840.767 | 23.244 / 92.506 / 129.109 |
+| Prepare a sale with resolved IDs | 4.737 / 86.866 / 651.328 | 4.326 / 11.483 / 738.334 |
+
+Run both benchmark commands with `--workers 4` to reproduce. The concurrent
+summary P95 increased in this run, and the sale preparation P99 still exceeded
+700 ms. The data support targeting read amplification. They do not establish a
+stable write-latency improvement.
+
 ## Execution counts from source
 
 These are operation counts or limits inferred from code. They exclude HTTP auth, quota, context, workflow and telemetry operations, provider retries, Firestore minimum query charges and index billing. Rows are variable with workload. A typical tool-using ADK interaction can require one call to choose the tool and one to form the reply. That is an expected protocol shape, with actual calls per request still unmeasured.

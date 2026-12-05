@@ -196,3 +196,21 @@ def test_operator_has_sale_and_read_tools_but_cannot_prepare_owner_movements(sho
     for tool in ('prepare_repayment', 'prepare_repayment_by_name', 'prepare_restock', 'prepare_restock_by_name'):
         assert registry.invoke(tool, {}) == {'error': 'Unknown tool'}
     assert registry.draft is None
+
+
+def test_model_and_tool_budgets_stop_excess_execution(shop):
+    from hisaab_agent.agent import MAX_MODEL_CALLS, MAX_TOOL_CALLS
+
+    store, rice, _, _ = shop
+    registry = ToolRegistry(store, max_model_calls=MAX_MODEL_CALLS, max_calls=MAX_TOOL_CALLS)
+    for _ in range(MAX_MODEL_CALLS):
+        registry.reserve_model_call('hisaab_orchestrator')
+    with pytest.raises(Conflict, match='budget exhausted'):
+        registry.reserve_model_call('hisaab_orchestrator')
+    for _ in range(MAX_TOOL_CALLS):
+        assert registry.invoke('get_product', {'product_id': rice['id']}) == rice
+    assert 'budget exhausted' in registry.invoke('get_product', {'product_id': rice['id']})['error']
+    record = registry.finish()
+    assert record['model_calls'] == MAX_MODEL_CALLS
+    assert record['model_agents'] == ['hisaab_orchestrator']
+    assert len(record['steps']) == MAX_TOOL_CALLS

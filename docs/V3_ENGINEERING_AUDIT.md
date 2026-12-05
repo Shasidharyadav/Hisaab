@@ -17,6 +17,8 @@ Reviewed the `develop` baseline at `6dcd514aab5ce671bae252ed832bf1a95a32cf84`, r
 | V3-09 | Medium | Invoice review and native transcription created request-scoped async Gemini clients without closing them, and invoice name matching could call optional semantic embeddings after extraction. | Scoped async SDK clients close on return/error. Invoice matching stays lexical, and extraction bounds each uncertainty string. The provider path still needs live validation. |
 | V3-10 | Low | PWA Activity combined typed request latency and voice-to-draft latency into the same percentile. | Activity shows separate P95 values and sample counts. Provider evaluation separates input, workload, language and noise. |
 
+| V3-11 | Medium | The NDJSON producer could queue the final result ahead of pending progress callbacks. A disconnected response could leave a prepared draft active before the result was delivered. | The final event queues after progress. Closing the generator cancels an unpublished draft. An isolated regression closes after the first progress event and verifies approval is rejected. |
+
 ## Trust boundaries and open risks
 
 | Surface | Existing controls preserved | Further evidence needed |
@@ -27,4 +29,4 @@ Reviewed the `develop` baseline at `6dcd514aab5ce671bae252ed832bf1a95a32cf84`, r
 | Offline/reconnect and operations | Public-shell-only service-worker cache, authenticated app paths, user-controlled offline audio, existing monitoring. | Data-retention review on real devices, automatic voice reconnect behaviour, first-response traces across the edge. |
 | Supply chain and deployment | Pinned actions and base digests, separate image scans and SBOMs, non-root runtime. | Fresh artifacts for every deployed digest, review any unresolved advisories, IAM and release sign-off. |
 
-The repository-level evidence shows ten confirmed findings addressed in this PR. It does not establish fleet latency, a vulnerability-free image or production readiness. [Performance report](V3_PERFORMANCE_REPORT.md) · [Remaining work](V3_REMAINING_WORK.md)
+The repository-level evidence shows eleven confirmed findings addressed in this PR. It does not establish fleet latency, a vulnerability-free image or production readiness. [Performance report](V3_PERFORMANCE_REPORT.md) · [Remaining work](V3_REMAINING_WORK.md)

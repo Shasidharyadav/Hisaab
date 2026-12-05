@@ -346,8 +346,11 @@ async def stream_command(req: Command, store=Depends(store_for)):
     from hisaab_agent.progress import workflow_events
 
     async def body():
-        async for event in workflow_events(store, req.text):
-            yield json.dumps(event, ensure_ascii=False) + '\n'
+        from contextlib import aclosing
+
+        async with aclosing(workflow_events(store, req.text)) as events:
+            async for event in events:
+                yield json.dumps(event, ensure_ascii=False) + '\n'
 
     return StreamingResponse(body(), media_type='application/x-ndjson',
                              headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})

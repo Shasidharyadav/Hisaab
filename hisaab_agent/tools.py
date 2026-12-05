@@ -54,7 +54,7 @@ class ToolRegistry:
                  max_model_calls=12, single_draft=False):
         self.progress=progress;self.store=store; self.channel=channel;self.memory=memory or {};self.max_calls=max_calls;self.read_only=read_only
         self.max_model_calls=max_model_calls;self.single_draft=single_draft
-        self.trace=[];self.draft=None;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
+        self.trace=[];self.draft=None;self.abandoned=False;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
         self.calls=0;self.model_calls=0;self.semantic_used=False;self.unconfirmed_suggestions=set();self.agents=[];self.context={};self.catalogues={};self.functions=self._build()
         if getattr(store, 'role', 'owner') != 'owner':
             self.functions = {key: entry for key, entry in self.functions.items()
@@ -69,6 +69,7 @@ class ToolRegistry:
             self.model_calls+=1;self.agents.append(str(agent));self.emit({'agent':str(agent),'status':'running'})
     def invoke(self,key,args):
         with self.lock:
+            if self.abandoned:return {'error':'Workflow cancelled.'}
             if key not in self.functions:return {'error':'Unknown tool'}
             if self.calls>=self.max_calls:return {'error':'Tool budget exhausted. Ask for a narrower request.'}
             self.calls+=1
@@ -326,13 +327,17 @@ class ToolRegistry:
 
     def discard_pending(self):
         with self.lock:
+            self.abandoned = True
             draft, self.draft = self.draft, None
-            if not draft:
-                return
-            try:
-                cancel = self.store.cancel_action if draft.get('kind') == 'movement' else self.store.cancel
-                cancel(draft['draft_id'], draft['confirmation_token'])
-            except Conflict:
-                pass
-            except Exception:
-                emit('database', operation='cancel_unpublished_draft', channel=self.channel, status='error')
+            if draft:
+                cancel_unpublished_draft(self.store, draft, self.channel)
+
+
+def cancel_unpublished_draft(store, draft, channel):
+    try:
+        cancel = store.cancel_action if draft.get('kind') == 'movement' else store.cancel
+        cancel(draft['draft_id'], draft['confirmation_token'])
+    except Conflict:
+        pass
+    except Exception:
+        emit('database', operation='cancel_unpublished_draft', channel=channel, status='error')

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare deterministic SQLite tool latency at two source revisions, without model calls."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
 import logging
@@ -10,43 +11,44 @@ import platform
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 
 
-def benchmark(source, size, repeats):
+def benchmark(source, size, repeats, workers):
     sys.path.insert(0, str(source))
     from app.core import Store
     from hisaab_agent.tools import ToolRegistry
 
     logging.getLogger('hisaab.telemetry').setLevel(logging.WARNING)
 
-    class MeasuredStore(Store):
-        measuring = False
-        reads = 0
+    samples_for_thread = threading.local()
 
+    class MeasuredStore(Store):
         def connect(self):
             connection = super().connect()
-            if self.measuring:
+            if getattr(samples_for_thread, 'measuring', False):
                 connection.set_trace_callback(self.statement)
             return connection
 
-        def statement(self, sql):
+        @staticmethod
+        def statement(sql):
             if sql.lstrip().upper().startswith('SELECT'):
-                self.reads += 1
+                samples_for_thread.reads += 1
 
     def sample(store, tool, arguments):
         registry = ToolRegistry(store, channel='benchmark')
-        store.reads = 0
-        store.measuring = True
+        samples_for_thread.reads = 0
+        samples_for_thread.measuring = True
         start = time.perf_counter_ns()
         try:
             result = registry.invoke(tool, arguments)
             elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
             if result.get('error'):
                 raise RuntimeError(f'{tool} failed: {result["error"]}')
-            return elapsed_ms, store.reads
+            return elapsed_ms, samples_for_thread.reads
         finally:
-            store.measuring = False
+            samples_for_thread.measuring = False
             registry.discard_pending()
 
     def percentile(samples, quantile):
@@ -80,20 +82,21 @@ def benchmark(source, size, repeats):
             ('prepare_sale', sale),
         ]
         report = {}
-        for tool, arguments in workloads:
-            for _ in range(5):
-                sample(store, tool, arguments)
-            samples = [sample(store, tool, arguments) for _ in range(repeats)]
-            timings, reads = zip(*samples)
-            report[tool] = {
-                'p50_ms': percentile(timings, .50), 'p95_ms': percentile(timings, .95),
-                'p99_ms': percentile(timings, .99), 'selects_per_call': sorted(set(reads)),
-            }
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for tool, arguments in workloads:
+                for _ in range(5):
+                    sample(store, tool, arguments)
+                samples = list(pool.map(lambda _: sample(store, tool, arguments), range(repeats)))
+                timings, reads = zip(*samples)
+                report[tool] = {
+                    'p50_ms': percentile(timings, .50), 'p95_ms': percentile(timings, .95),
+                    'p99_ms': percentile(timings, .99), 'selects_per_call': sorted(set(reads)),
+                }
     return {
         'environment': {'python': platform.python_version(), 'sqlite': sqlite3.sqlite_version,
                         'platform': platform.system(), 'machine': platform.machine()},
         'products': size, 'customers': size, 'sales': 150, 'samples_per_workload': repeats,
-        'concurrency': 1, 'model_calls': 0, 'workloads': report,
+        'concurrency': workers, 'model_calls': 0, 'workloads': report,
     }
 
 
@@ -103,10 +106,13 @@ def main():
                         help='Checkout from which to import Hisaab')
     parser.add_argument('--size', type=int, default=800)
     parser.add_argument('--repeats', type=int, default=60)
+    parser.add_argument('--workers', type=int, default=1)
     args = parser.parse_args()
     if not 8 <= args.size <= 1000 or not 10 <= args.repeats <= 200:
         parser.error('Use 8–1,000 records per catalogue and 10–200 samples per workload.')
-    print(json.dumps(benchmark(args.source.resolve(), args.size, args.repeats), indent=2))
+    if not 1 <= args.workers <= 8:
+        parser.error('Use 1–8 workers.')
+    print(json.dumps(benchmark(args.source.resolve(), args.size, args.repeats, args.workers), indent=2))
 
 
 if __name__ == '__main__':

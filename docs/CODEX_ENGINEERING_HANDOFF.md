@@ -1,5 +1,39 @@
 # Hisaab engineering handoff
 
+## Current review · V3 interactive workflows
+
+[Draft PR #21](https://github.com/Shasidharyadav/Hisaab/pull/21) targets
+`develop` from `refactor/interactive-workflows`. Its baseline is
+`6dcd514aab5ce671bae252ed832bf1a95a32cf84`, which includes the merged Alpine
+runtime in #18, financial safeguards in #19 and unit/UI changes in #20. The
+core V3 refactor is `8811f04ae22e5024f4a5253cbffde47e2b3ebc76`, the web/native
+refresh change is `b1d24f59dbf9252d6d9270f48c94fe9bd075acbf`, and the first
+complete audit and backend follow-up commit is
+`93af9d63d9b14dfd511b199521e9a6d171bf29f2`. Use the PR head for the subsequent
+stream cleanup and verification changes.
+
+- **IMPLEMENTED.** Direct Live business functions, typed ADK limits, scoped
+  reads, transactional Firestore batch reads, role-aware tools, approval and
+  stream cleanup, and selective client refreshes. [V3 architecture](V3_ARCHITECTURE.md)
+- **TESTED.** Local Python, Chromium, serial and concurrent SQLite benchmark
+  runs, and the text evaluation manifest preflight. The combined local suite
+  finished with 79 passed and 7 skipped. [Performance](V3_PERFORMANCE_REPORT.md)
+- **VERIFIED.** CI on `93af9d6` passed tests, Firestore emulator, real SDK
+  construction, Compose smoke, security checks and release scan jobs. The
+  earlier `b1d24f5` scan artifacts reported zero OSV matches in the three image
+  variants. Check the latest image-specific reports for the final head.
+  [CI](https://github.com/Shasidharyadav/Hisaab/actions/runs/47497051616) ·
+  [Security](https://github.com/Shasidharyadav/Hisaab/actions/runs/47497051657) ·
+  [Release audit](https://github.com/Shasidharyadav/Hisaab/actions/runs/47497051615)
+- **DEPLOYED.** No deployment was performed.
+- **BLOCKED.** Live Vertex and Firebase staging verification, consented audio
+  trials, reconciled cloud billing and Cloudflare zone verification require
+  staging access. [Remaining work](V3_REMAINING_WORK.md)
+- **NOT IMPLEMENTED.** New infrastructure and any change to the ordinary sale
+  role policy. Production acceptance is pending staging verification. [Audit findings](V3_ENGINEERING_AUDIT.md)
+
+## Previous assessment
+
 Assessment snapshot: 2026-12-04 UTC. Repository: https://github.com/Shasidharyadav/Hisaab.
 The integration baseline is `develop` at `c609cf266bc7ac710060637bd1ee97226be9b1ef`.
 Historical Codex assessment follows. Status update: PR #19 was merged into develop and PR #20 subsequently merged quantity and UI changes. PR #18 is being completed on top of develop at `9ebcb9259474a1717f80ce52e220f9cd9ba140aa`; #16 and #17 remain superseded. The former Debian findings are historical. See the current release audit, not these historical counts, for final candidate acceptance.
