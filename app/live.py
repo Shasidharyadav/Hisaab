@@ -239,9 +239,13 @@ async def bridge(ws, store):
             'input_audio_transcription': {},
             'output_audio_transcription': {},
             'system_instruction': POLICY + (
-                ' Call the business functions directly. For routine work choose one high-level function. '
+                ' Call the business functions directly. For a clear actionable sale, received stock or customer repayment, call the matching preparation tool before speaking a result. '
+                'If a customer paid or repaid money, use prepare_repayment_by_name with the spoken customer name and rupee amount; do not merely acknowledge payment. '
+                'For a multi-item bill with a cash/credit split use prepare_sale_by_name once with all items, the spoken customer name and cash amount. '
+                'These high-level functions resolve names and validate the ledger themselves: do not search first if the supplied details are sufficient. '
+                'Preparing a draft is review only, not approval. If details are genuinely unclear or the tool reports a problem, ask a focused question instead of guessing. '
                 'Keep the original quantity, unit and amount when preparing a draft. '
-                'After preparing a sale draft, briefly ask the merchant to review the displayed bill. '
+                'After any successful draft, say only a brief review instruction (one short sentence in the merchant language). Do not repeat all line items or totals unless asked. '
                 'Speak any issue that blocks approval. Ask before guessing an ambiguous identity. '
                 'When a search finds no exact record, explain the result and ask for clarification. '
                 'Do not repeat searches with slight variations or retry draft preparation silently.'

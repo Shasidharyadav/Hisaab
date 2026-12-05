@@ -107,10 +107,13 @@ class MerchantSocket(SyntheticSocket):
         super().__init__(pcm)
         self.workflow = None
         self.output_text = ''
+        self.input_text = ''
 
     async def send_json(self, value):
         if value.get('type') == 'workflow':
             self.workflow = value.get('data')
+        if value.get('type') == 'input_transcription':
+            self.input_text += value.get('text', '')
         if value.get('type') == 'output_transcription':
             self.output_text += value.get('text', '')
         await super().send_json(value)
@@ -134,6 +137,9 @@ async def voice_request(store, root, case, row):
         row['voice_stages_ms'] = ws.marks
         row['input_duration_ms'] = round(len(pcm)/32)
         row['audio_bytes'] = ws.audio_bytes
+        # Only generated QA utterances, never production/customer recordings.
+        row['synthetic_input_transcript'] = ws.input_text.replace(os.environ.get('GOOGLE_API_KEY') or '\\0', '[redacted]')[:400]
+        row['output_transcript_chars'] = len(ws.output_text)
     require(ws.ready.is_set(), 'voice_handshake')
     require(not ws.error and ws.turn_complete and ws.audio_bytes > 0, 'voice_incomplete')
     return {'draft': ws.draft, 'workflow': ws.workflow or {}, 'reply': ws.output_text}
@@ -218,7 +224,21 @@ async def run_case(client, store, root, case, row):
     if case['channel'] == 'voice':
         result = await voice_request(store, root, case, row)
     elif case['op'] == 'invoice_review':
-        result = await post(client, '/api/agent/document', invoice_payload(), row)
+        payload = invoice_payload()
+        # Isolate failures behind the gateway without logging provider messages or bodies.
+        try:
+            result = await post(client, '/api/agent/document', payload, row)
+        except Failed:
+            from hisaab_agent.documents import decode_image, review_document
+            try:
+                await asyncio.wait_for(review_document(store, decode_image(payload['data'], payload['mime']), payload['mime']), timeout=30)
+                row['direct_document_probe'] = 'passed'
+            except Exception as exc:
+                row['direct_document_probe'] = type(exc).__name__
+                code = getattr(exc, 'code', None)
+                if isinstance(code, int) and 400 <= code <= 599:
+                    row['document_provider_status'] = code
+            raise
     elif case['op'] == 'owner_briefing':
         result = await post(client, '/api/agent/briefing', {}, row)
     else:
@@ -262,6 +282,9 @@ async def main():
         os.environ['HISAAB_LOCAL_ORIGIN'] = 'http://localhost:8080'
         from app import main as gateway
         plan = cases()
+        if os.getenv('HISAAB_BENCHMARK_TARGETED') == '1':
+            plan = [case for case in plan if case['id'] in ('voice-repay', 'voice-mixed', 'invoice')]
+            # Capture original failing cases with the same seed and prompts.
         emit('BENCHMARK_PLAN', {'seed': SEED, 'cases': len(plan), 'concurrency': 1, 'mode': 'synthetic-local-developer'})
         rows = []
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway.app),
