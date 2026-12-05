@@ -2,6 +2,7 @@ name: Matched performance candidate audit
 on:
   push:
     branches: ['feature/measured-performance-fixes']
+    paths-ignore: ['docs/**']
 permissions:
   contents: read
 env:
@@ -41,7 +42,13 @@ jobs:
           for script in performance_http_audit performance_write_audit; do
             git show "$harness:scripts/$script.py" > "$RUNNER_TEMP/harness/$script.py"
           done
-          for label in baseline candidate; do
+          # Repeat write measurements with balanced execution order; fresh DB per invocation.
+          trials=1; if [ "$WORKLOAD" = write ]; then trials=4; fi
+          for trial in $(seq 1 "$trials"); do
+            order='baseline candidate'
+            if [ $((trial % 2)) = 0 ]; then order='candidate baseline'; fi
+            echo "TRIAL $trial $order"
+            for label in $order; do
             if [ "$label" = baseline ]; then source="$RUNNER_TEMP/base"; else source="$GITHUB_WORKSPACE"; fi
             cd "$source"
             echo "REVISION $label $(git rev-parse HEAD)"
@@ -52,8 +59,10 @@ jobs:
             else
               PYTHONPATH="$source" python "$RUNNER_TEMP/harness/performance_${WORKLOAD}_audit.py"
               filename="$WORKLOAD"; if [ "$WORKLOAD" = write ]; then filename=writes; fi
-              cp "performance-results/$filename.json" "$GITHUB_WORKSPACE/performance-comparison/$label-$WORKLOAD.json"
+              suffix=""; if [ "$WORKLOAD" = write ]; then suffix="-$trial"; fi
+              cp "performance-results/$filename.json" "$GITHUB_WORKSPACE/performance-comparison/$label-$WORKLOAD$suffix.json"
             fi
+            done
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
