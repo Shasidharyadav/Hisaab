@@ -402,3 +402,28 @@ def test_audio_worklet_flushes_final_samples_before_acknowledgement(server):
             return messages;
         }""")
         assert packets == [[1600, 8191], [1, -24576], 'flushed']
+
+
+def test_incremental_refresh_and_render_more(server):
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        page=browser.new_page(service_workers='block')
+        for i in range(105):
+            result=page.request.post(server+'/api/products',headers={'Origin':server},data={
+                'name':f'Page item {i:03d}','unit':'unit','price':100,'stock':10,'threshold':0})
+            assert result.ok
+        page.goto(server)
+        expect(page.locator('#metrics')).to_contain_text('₹0')
+        page.locator('[data-nav=stock]').click()
+        expect(page.locator('#products')).to_contain_text('Page item 099')
+        expect(page.locator('#products')).not_to_contain_text('Page item 104')
+        page.get_by_role('button',name='Show more (5)').click()
+        expect(page.locator('#products')).to_contain_text('Page item 104')
+        page.locator('#productSearch').fill('104')
+        expect(page.locator('#products')).to_contain_text('Page item 104')
+        expect(page.locator('#products')).not_to_contain_text('Page item 099')
+        page.locator('[data-nav=activity]').click()
+        with page.expect_response(lambda r:r.url==server+'/api/state') as response:
+            page.locator('#refreshActivity').click()
+        assert response.value.json()['changed']=={}
+        browser.close()

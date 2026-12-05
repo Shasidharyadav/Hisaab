@@ -294,9 +294,9 @@ def _state_response(store, version=None, compress=False):
     if compress and len(response.body) >= 1024:
         return Response(gzip.compress(response.body, compresslevel=1, mtime=0),
                         media_type='application/json',
-                        headers={'Content-Encoding':'gzip', 'Vary':'Accept-Encoding'})
+                        headers={'Content-Encoding':'gzip', 'Vary':'Accept-Encoding, X-Hisaab-State-Version'})
     if isinstance(store, Store):
-        response.headers['Vary'] = 'Accept-Encoding'
+        response.headers['Vary'] = 'Accept-Encoding, X-Hisaab-State-Version'
     return response
 
 
