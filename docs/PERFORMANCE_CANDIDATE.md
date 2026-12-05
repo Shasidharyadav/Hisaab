@@ -61,3 +61,25 @@ Units: ms. No write-latency improvement is established. The 5-client commit and 
 - Repeat write measurements; quantify median and spread of paired P95 values and investigate reproducible regressions.
 - Profile state retrieval and serialization under contention; test bounded read concurrency or smaller opt-in responses without stale records, tenant leakage or breaking the existing response schema.
 - Keep cloud/Firestore deployment latency and live multilingual voice evaluation separate. No paid-provider calls were made by these audits.
+
+
+## Repeated matched financial benchmarks
+
+[Run 47535440471](https://github.com/Shasidharyadav/Hisaab/actions/runs/47535440471), four alternating-order pairs, fresh databases, 4,032 unique approved sales across eight trials. All financial invariants passed. Median of four P95 measurements (ms), not pooled P95:
+
+| Clients | Prepare baseline | Prepare candidate | Commit baseline | Commit candidate | Replay baseline | Replay candidate |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3.668 | 3.481 | 4.037 | 3.976 | 2.238 | 2.226 |
+| 5 | 71.125 | 108.605 | 83.725 | 37.922 | 22.454 | 46.645 |
+| 10 | 241.594 | 262.664 | 96.546 | 50.817 | 47.223 | 58.803 |
+| 25 | 1556.898 | 1650.365 | 133.121 | 110.618 | 81.903 | 71.187 |
+| 50 | 1524.209 | 1523.038 | 268.441 | 242.112 | 155.083 | 167.784 |
+
+The initial commit regression did not persist in the repeated median, but preparation at 5 clients and replay at 5/10 clients remain worse; variation is substantial. Do not claim all write timings improved.
+
+## Follow-up local contention candidate (pending validation)
+
+- Limit local full-dashboard reads to two concurrent worker operations per async runtime; queued requests wait asynchronously. No response caching, schema or auth changes; Firestore stays on the standard worker pool.
+- Fetch the five dashboard collections within one SQLite read transaction, then decode outside the database connection. This avoids mixed-transaction snapshots while minimizing Python work during the read lock.
+- Return authenticated, already-committed immutable sale receipts via a read-only query, while still re-reading and checking tokens, expiration, entity versions and policy under the writer transaction for all pending drafts. Generate draft identifiers/tokens and encode the request before reserving the writer.
+- Existing schema migration, financial policy, approval, tenant boundaries and cloud behavior remain unchanged. No speed improvement is asserted until the new candidate completes the matched audit and CI; the limiter of two is an experimental choice, not a production tuning result.

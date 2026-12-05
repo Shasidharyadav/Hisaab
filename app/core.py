@@ -91,8 +91,18 @@ class Store:
         return p
     @observed('database','snapshot')
     def snapshot(self):
+        # Read a coherent snapshot, then release the database before Python decoding.
+        # No cached records: every request observes its own database transaction.
         with closing(self.connect()) as c:
-            return {'products':[dict(x) for x in c.execute('SELECT * FROM product ORDER BY name')],'customers':[dict(x) for x in c.execute('SELECT * FROM customer ORDER BY name')],'sales':[json.loads(x['payload']) for x in c.execute('SELECT * FROM sale ORDER BY created DESC LIMIT 100')],'events':[json.loads(x['payload']) for x in c.execute('SELECT * FROM outbox ORDER BY rowid DESC LIMIT 100')],'movements':[json.loads(x['payload']) for x in c.execute('SELECT * FROM movement ORDER BY created DESC LIMIT 100')]}
+            c.execute('BEGIN')
+            products = c.execute('SELECT * FROM product ORDER BY name').fetchall()
+            customers = c.execute('SELECT * FROM customer ORDER BY name').fetchall()
+            sales = c.execute('SELECT payload FROM sale ORDER BY created DESC LIMIT 100').fetchall()
+            events = c.execute('SELECT payload FROM outbox ORDER BY rowid DESC LIMIT 100').fetchall()
+            movements = c.execute('SELECT payload FROM movement ORDER BY created DESC LIMIT 100').fetchall()
+        return {'products': [dict(x) for x in products], 'customers': [dict(x) for x in customers],
+                'sales': [json.loads(x[0]) for x in sales], 'events': [json.loads(x[0]) for x in events],
+                'movements': [json.loads(x[0]) for x in movements]}
     def read(self, kind, entity_id):
         table = {'products': 'product', 'customers': 'customer'}[kind]
         with closing(self.connect()) as conn:
@@ -152,12 +162,13 @@ class Store:
     @observed('database','prepare')
     def prepare(self,req):
         start=time.perf_counter()
+        did=str(uuid.uuid4()); token=secrets.token_urlsafe(32)
+        request=json.dumps(req)
         with closing(self.connect()) as c,c:
             c.execute('BEGIN IMMEDIATE')
             proposed, versions = self._preview(c, preview, req)
-            did=str(uuid.uuid4()); token=secrets.token_urlsafe(32)
             c.execute('INSERT INTO draft VALUES(?,?,?,NULL,?,?)',
-                      (did,json.dumps(req),json.dumps(proposed),token,time.time()+600))
+                      (did,request,json.dumps(proposed),token,time.time()+600))
             c.execute('INSERT INTO draft_versions VALUES(?,?)', (did, json.dumps(versions)))
         return {'draft_id':did,'confirmation_token':token,'preview':proposed,'prepare_ms':round((time.perf_counter()-start)*1000,2)}
     @observed('approval','commit')
@@ -165,6 +176,12 @@ class Store:
         if approved is not True: raise Conflict('Explicit confirmation required.')
         start=time.perf_counter()
         with closing(self.connect()) as c,c:
+            # An immutable committed receipt needs no writer reservation. Authenticate
+            # before returning it, and re-read/authenticate under BEGIN IMMEDIATE for
+            # every pending draft so concurrent commits and cancellation remain safe.
+            d=c.execute('SELECT token,result FROM draft WHERE id=?',(draft_id,)).fetchone()
+            if not d or not isinstance(token,str) or not hmac.compare_digest(token.encode(),d['token'].encode()): raise Conflict('Invalid confirmation.')
+            if d['result']: return json.loads(d['result'])
             c.execute('BEGIN IMMEDIATE')
             d=c.execute('SELECT * FROM draft WHERE id=?',(draft_id,)).fetchone()
             if not d or not isinstance(token,str) or not hmac.compare_digest(token.encode(),d['token'].encode()): raise Conflict('Invalid confirmation.')
