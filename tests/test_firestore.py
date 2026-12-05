@@ -1,11 +1,13 @@
 """Integration tests run against an isolated Firestore emulator, never production."""
-import os, uuid, concurrent.futures
+import os, re, uuid, concurrent.futures
 import pytest
 if not os.getenv('FIRESTORE_EMULATOR_HOST'):
     pytest.skip('Firestore emulator not configured',allow_module_level=True)
 from google.cloud import firestore
 from app.firestore_store import FirestoreStore
 from app.core import Conflict
+
+UNDO_REFUSAL = "Can't undo: this would make the customer's balance negative (payments already recorded)."
 
 @pytest.fixture
 def shop():
@@ -305,7 +307,7 @@ def test_void_walk_in_and_negative_balance_guard(shop):
     credit = commit(shop, shop.prepare({'customer_id': c['id'], 'cash_paise': 0,
                                         'items': [{'product_id': p['id'], 'quantity': 1000}]}))
     shop.movement('repayment', c['id'], 6000, str(uuid.uuid4()), True)
-    with pytest.raises(Conflict, match='already paid'):
+    with pytest.raises(Conflict, match=re.escape(UNDO_REFUSAL)):
         shop.void_sale(credit['transaction_id'], 'Mistake', 'w2')
     assert shop.summary(include_low_stock=False)['sale_count'] == 1
 

@@ -1,6 +1,7 @@
 """Soft credit limits, credit-limit edits, customer ledgers, sale undo and record-creating tools."""
 import inspect
 import json
+import re
 import sqlite3
 import uuid
 from contextlib import closing
@@ -14,6 +15,7 @@ from app.core import Conflict, Store
 from hisaab_agent.tools import INTERACTIVE_TOOLS, ToolRegistry
 
 ROOT = Path(__file__).resolve().parents[1]
+UNDO_REFUSAL = "Can't undo: this would make the customer's balance negative (payments already recorded)."
 
 
 @pytest.fixture
@@ -214,7 +216,7 @@ def test_void_refuses_to_make_balance_negative(shop):
     store, rice, *_, ravi = shop
     receipt = sell(store, [(rice, 1000)], ravi, cash=0)
     store.movement('repayment', ravi['id'], 6000, str(uuid.uuid4()), True)
-    with pytest.raises(Conflict, match='already paid'):
+    with pytest.raises(Conflict, match=re.escape(UNDO_REFUSAL)):
         store.void_sale(receipt['transaction_id'], 'Mistake', 'r1')
     assert store.read('products', rice['id'])['stock'] == 9000
     assert store.summary(include_low_stock=False)['sale_count'] == 1
