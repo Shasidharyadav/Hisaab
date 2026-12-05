@@ -537,6 +537,21 @@ def test_http_ledger_and_void(http):
     assert client.get('/api/summary').json()['sale_count'] == 0
 
 
+def test_http_ledger_missing_index_is_a_clear_503(http, monkeypatch, caplog):
+    from google.api_core.exceptions import FailedPrecondition
+    client, _, (store, *_, ravi) = http
+
+    def missing_index(customer_id, limit=100):
+        raise FailedPrecondition('The query requires an index.')
+    monkeypatch.setattr(store, 'customer_ledger', missing_index)
+    with caplog.at_level('WARNING', logger='hisaab'):
+        response = client.get(f"/api/customers/{ravi['id']}/ledger")
+    assert response.status_code == 503
+    assert response.json()['detail'] == 'Customer history is being prepared. Try again in a few minutes.'
+    warnings = [r for r in caplog.records if r.levelname == 'WARNING' and r.name == 'hisaab']
+    assert any('FailedPrecondition' in r.getMessage() for r in warnings)
+
+
 def test_http_over_limit_sale_commits(http):
     client, _, (store, rice, *_ ) = http
     small = store.add_customer('Small', 100)
