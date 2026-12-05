@@ -184,6 +184,14 @@ async def main():
                 'median_ms': statistics.median(values) if values else None,
                 'max_ms': max(values) if values else None,
             }), flush=True)
+        if os.getenv('HISAAB_VOICE_RECHECK') == '1':
+            read_diag = {}
+            live_ok = await execute('Gemini Live stock query manual endpointing', lambda: voice(shop('voice.sqlite3'), root, diagnostics=read_diag), diagnostics=read_diag)
+            if not live_ok:
+                return 1
+            sale_diag = {}
+            sale_ok = await execute('Gemini Live sale draft manual endpointing', lambda: voice(shop('voice-sale.sqlite3'), root, sale=True, diagnostics=sale_diag), diagnostics=sale_diag)
+            return 0 if sale_ok else 1
         text_times = []
         if not await execute('Gemini text API #1', basic, text_times):
             summary('text_api', text_times, 1)

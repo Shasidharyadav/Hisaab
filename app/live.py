@@ -10,6 +10,7 @@ from app.observability import emit, model_usage, number, observed, record_teleme
 from hisaab_agent.adk_tools import function_tool
 from hisaab_agent.agent import MAX_TOOL_CALLS, POLICY
 from hisaab_agent.tools import ToolRegistry
+from hisaab_agent.live_input import AudioTurnInput, manual_endpointing
 
 MAX_SESSION_TOOL_CALLS = 32
 MAX_TOOL_RESULT_BYTES = 16_000
@@ -228,10 +229,11 @@ async def bridge(ws, store):
     workflows = None
     try:
         from google.genai import types
-        from hisaab_agent.provider import create_client, live_model
+        from hisaab_agent.provider import create_client, live_model, provider
 
         client = create_client()
         model = live_model()
+        manual = manual_endpointing(provider(), model)
         config = {
             'response_modalities': ['AUDIO'],
             'input_audio_transcription': {},
@@ -246,7 +248,10 @@ async def bridge(ws, store):
             ),
             'tools': [types.Tool(function_declarations=live_declarations(ToolRegistry(store), model))],
         }
+        if manual:
+            config['realtime_input_config'] = {'automatic_activity_detection': {'disabled': True}}
         async with client.aio.live.connect(model=model, config=config) as session:
+            audio_input = AudioTurnInput(session, types, manual=manual)
             async def send_responses(responses):
                 await session.send_tool_response(function_responses=[
                     types.FunctionResponse(id=call_id, name=name, response=result)
@@ -268,16 +273,15 @@ async def bridge(ws, store):
                         sent_bytes += len(data)
                         if len(data) % 2 or len(data) > 65536 or sent_bytes > 32000 * 300:
                             raise ValueError('Audio session limit')
-                        await session.send_realtime_input(
-                            audio=types.Blob(data=data, mime_type='audio/pcm;rate=16000'),
-                        )
+                        await audio_input.send(data)
                     elif message.get('text'):
                         control = json.loads(message['text'])
                         if not isinstance(control, dict):
                             continue
                         if control.get('type') == 'end_audio':
-                            workflows.turn.end_at = time.perf_counter()
-                            await session.send_realtime_input(audio_stream_end=True)
+                            if audio_input.active:
+                                workflows.turn.end_at = time.perf_counter()
+                            await audio_input.end()
                         elif control.get('type') == 'client_timing':
                             workflows.report_client_timing(control)
 

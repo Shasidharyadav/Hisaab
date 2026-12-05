@@ -27,6 +27,7 @@ jobs:
         env:
           GOOGLE_API_KEY: ${{ secrets.GEMINI_TEST_API_KEY }}
           HISAAB_MODE: local
+          HISAAB_VOICE_RECHECK: '1'
           GOOGLE_CLOUD_PROJECT: ''
           HISAAB_RUNTIME_RESOURCE: ''
           GOOGLE_GENAI_USE_VERTEXAI: 'false'
