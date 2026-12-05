@@ -2,16 +2,16 @@
 
 PS 02: Voice-Driven Agentic Workflow Automation
 
-Release candidate: `a9d286e12721933267e0b423fdab5ab8b99817b7` (integrated PR #12, all six CI jobs passed). The submission itself has not yet been filed.
+V3 architecture reference: merged PR #21, commit `64c8cec3ccc71f0fbb24f8064228e78fc63c2d14`; post-merge CI, native mobile, release and security workflows passed. This is the merged code architecture, not a claim of live deployment. The submission itself has not been filed. The existing team name above is retained until the official dashboard entry can be confirmed.
 
 | Deliverable | File or status |
 |---|---|
 | Prototype brief | [PROTOTYPE_BRIEF.md](PROTOTYPE_BRIEF.md) |
 | Build journey | [BUILD_JOURNEY.md](BUILD_JOURNEY.md) |
-| Demo storyboard and narration | [DEMO_SCRIPT.md](DEMO_SCRIPT.md) |
-| Presentation source | [DECK_CONTENT.md](DECK_CONTENT.md) |
-| Prototype PDF and editable PowerPoint | Original deck files must be uploaded to this folder; they are not committed yet. |
+| 90-second demo storyboard and narration | [DEMO_SCRIPT.md](DEMO_SCRIPT.md) |
+| Exact slide replacement copy and current architecture diagram | [DECK_CONTENT.md](DECK_CONTENT.md) |
+| Prototype PDF and editable PowerPoint | Original designed files are not committed; refresh from the text outline. |
 | Evaluation evidence | [EVALUATION_RESULTS.md](EVALUATION_RESULTS.md) |
 | Prototype, repository and video URLs | [SUBMISSION_LINKS.md](SUBMISSION_LINKS.md) |
 
-Team members: [CONTRIBUTORS.md](../CONTRIBUTORS.md). Do not publish personal email addresses, private data, credentials, or unverified performance figures.
+See [V3 architecture](../docs/V3_ARCHITECTURE.md) for the default execution paths and optional managed mode. Team members: [CONTRIBUTORS.md](../CONTRIBUTORS.md). Do not publish personal email addresses, private data, credentials or unverified performance figures.

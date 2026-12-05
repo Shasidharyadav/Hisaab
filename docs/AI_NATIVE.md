@@ -23,7 +23,7 @@ Gemini Live handles audio and calls scoped business functions directly. Typed co
 
 ## Current tool catalogue
 
-See [Agent Core V2](AGENT_CORE_V2.md) for all 23 tools, the coordinator, movement draft approval, document review and persistent context. Model tools prepare but never commit. Returns, expense tracking, reminders and external payment or supplier integrations remain out of scope.
+See [V3 architecture](V3_ARCHITECTURE.md) and the [current tool registry](../hisaab_agent/tools.py) for scoped business functions, movement draft approval, document review and persisted context. [Agent Core V2](AGENT_CORE_V2.md) documents the historical nine-specialist design only. Model tools prepare but never commit. Returns, expense tracking, reminders and external payment or supplier integrations remain out of scope.
 
 ## Representative demo (illustrative instructions, not preloaded data)
 
