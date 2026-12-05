@@ -54,6 +54,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS draft_versions(id TEXT PRIMARY KEY, versions TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS product_folded_name ON product(hisaab_casefold(name));
             CREATE INDEX IF NOT EXISTS customer_folded_name ON customer(hisaab_casefold(name));
+            CREATE INDEX IF NOT EXISTS sale_created ON sale(created DESC);
+            CREATE INDEX IF NOT EXISTS movement_created ON movement(created DESC);
             CREATE TRIGGER IF NOT EXISTS product_stock_revision AFTER UPDATE OF stock ON product WHEN NEW.stock != OLD.stock
             BEGIN
                 INSERT INTO entity_revision VALUES('products', NEW.id, 1)
@@ -139,9 +141,26 @@ class Store:
     @observed('database','summary')
     def summary(self, *, include_low_stock=True):
         with closing(self.connect()) as c:
-            sales=[json.loads(x[0])['sale'] for x in c.execute('SELECT payload FROM sale')]
-            paid=sum(json.loads(x[0])['amount'] for x in c.execute("SELECT payload FROM movement WHERE kind='repayment'"))
-            summary = {'sale_count':len(sales),'total_sales':sum(x['total'] for x in sales),'cash_sales':sum(x['cash'] for x in sales),'credit_sales':sum(x['credit'] for x in sales),'repayments':paid,'outstanding':c.execute('SELECT COALESCE(SUM(balance),0) FROM customer').fetchone()[0]}
+            # Keep the summary coherent with its stock/balance reads. SQLite extracts
+            # only the required scalars; Python integer accumulation avoids SUM overflow
+            # and floating-point conversion even for very large historical totals.
+            c.execute('BEGIN')
+            count = total = cash = credit = 0
+            for row in c.execute("""SELECT json_extract(payload,'$.sale.total'),
+                json_extract(payload,'$.sale.cash'), json_extract(payload,'$.sale.credit') FROM sale"""):
+                if any(type(value) is not int for value in row):
+                    raise ValueError('Invalid stored sale amounts.')
+                count += 1
+                total += row[0]
+                cash += row[1]
+                credit += row[2]
+            paid = 0
+            for row in c.execute("SELECT json_extract(payload,'$.amount') FROM movement WHERE kind='repayment'"):
+                if type(row[0]) is not int:
+                    raise ValueError('Invalid stored repayment amount.')
+                paid += row[0]
+            summary = {'sale_count':count,'total_sales':total,'cash_sales':cash,'credit_sales':credit,
+                       'repayments':paid,'outstanding':sum(row[0] for row in c.execute('SELECT balance FROM customer'))}
             if include_low_stock:
                 summary['low_stock'] = [dict(row) for row in c.execute('SELECT * FROM product WHERE stock<=threshold')]
             return summary
