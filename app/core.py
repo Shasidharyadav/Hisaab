@@ -3,7 +3,7 @@ from app.observability import observed
 import json, sqlite3, uuid, time, secrets, hmac, hashlib
 from contextlib import closing
 from threading import BoundedSemaphore
-from app import local_totals
+from app import local_totals, local_sync
 
 class Conflict(ValueError): pass
 
@@ -73,6 +73,7 @@ class Store:
             with c:
                 c.execute('BEGIN IMMEDIATE')
                 local_totals.initialize(c)
+                local_sync.initialize(c)
     def connect(self):
         c=sqlite3.connect(self.path,timeout=10)
         c.row_factory=sqlite3.Row
@@ -114,6 +115,32 @@ class Store:
             return {'products': [dict(x) for x in products], 'customers': [dict(x) for x in customers],
                     'sales': [json.loads(x[0]) for x in sales], 'events': [json.loads(x[0]) for x in events],
                     'movements': [json.loads(x[0]) for x in movements]}
+    def snapshot_changes(self, since=None):
+        # Read markers and rows under one transaction; a rollback cannot advance a marker.
+        with self._snapshot_slots:
+            with closing(self.connect()) as c:
+                c.execute('BEGIN')
+                version, changed = local_sync.read(c, since)
+            rows = {kind: [dict(row) if kind in ('products','customers') else json.loads(row[0])
+                           for row in values] for kind, values in changed.items()}
+        return {'version': version, 'changed': rows}
+
+    def catalogue_page(self, kind, limit=100, after=None):
+        table = {'products': 'product', 'customers': 'customer'}[kind]
+        limit = min(integer(limit, 1), 100)
+        with closing(self.connect()) as c:
+            c.execute('BEGIN')
+            if after is None:
+                rows = c.execute(f'SELECT * FROM {table} ORDER BY name LIMIT ?', (limit+1,)).fetchall()
+            else:
+                anchor = c.execute(f'SELECT name FROM {table} WHERE id=?', (record_id(after),)).fetchone()
+                if anchor is None:
+                    raise Conflict('Invalid catalogue cursor. Refresh the list.')
+                rows = c.execute(f'SELECT * FROM {table} WHERE name>? ORDER BY name LIMIT ?',
+                                 (anchor[0], limit+1)).fetchall()
+        return {'items': [dict(row) for row in rows[:limit]],
+                'next_cursor': rows[limit-1]['id'] if len(rows)>limit else None}
+
     def read(self, kind, entity_id):
         table = {'products': 'product', 'customers': 'customer'}[kind]
         with closing(self.connect()) as conn:

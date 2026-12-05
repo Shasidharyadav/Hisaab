@@ -1,9 +1,9 @@
 """HTTP and websocket boundary; production is authenticated and fails closed."""
 from typing import Literal
-import asyncio, json, logging, os, uuid
+import asyncio, gzip, json, logging, os, uuid
 from pathlib import Path
-from fastapi import FastAPI, HTTPException, WebSocket, Request, Depends
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, WebSocket, Request, Depends, Query
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictInt, StrictBool, Field, ConfigDict
@@ -265,19 +265,61 @@ def logout(request:Request):
 # RunVar gives each async runtime its own limiter (including test event loops).
 _local_state_limiter = RunVar('local_state_limiter')
 
-def _state_response(store):
-    return JSONResponse(store.snapshot())
+def _accepts_gzip(header):
+    # Respect explicit q=0, even if a wildcard allows other codings.
+    explicit = wildcard = None
+    for part in header.split(','):
+        pieces = [x.strip() for x in part.split(';')]
+        if pieces[0].lower() not in ('gzip', '*'):
+            continue
+        q = 1.0
+        for parameter in pieces[1:]:
+            if parameter.startswith('q='):
+                try:
+                    q = float(parameter[2:])
+                except ValueError:
+                    q = 0
+        allowed = 0 < q <= 1
+        if pieces[0].lower() == 'gzip':
+            explicit = allowed
+        else:
+            wildcard = allowed
+    return bool(explicit if explicit is not None else wildcard)
+
+
+def _state_response(store, version=None, compress=False):
+    data = store.snapshot_changes(version) if version is not None else store.snapshot()
+    response = JSONResponse(data)
+    # Only the loopback demo, only bounded read responses, never auth/draft/agent/SSE.
+    if compress and len(response.body) >= 1024:
+        return Response(gzip.compress(response.body, compresslevel=1, mtime=0),
+                        media_type='application/json',
+                        headers={'Content-Encoding':'gzip', 'Vary':'Accept-Encoding'})
+    if isinstance(store, Store):
+        response.headers['Vary'] = 'Accept-Encoding'
+    return response
+
 
 @app.get('/api/state')
-async def state(store=Depends(store_for)):
+async def state(store=Depends(store_for), request: Request=None):
     if isinstance(store, Store):
         limiter = _local_state_limiter.get(None)
         if limiter is None:
             limiter = CapacityLimiter(2)
             _local_state_limiter.set(limiter)
-        return await to_thread.run_sync(_state_response, store, limiter=limiter)
+        version = request.headers.get('x-hisaab-state-version') if request and not security.production else None
+        if version is not None and len(version)>164:
+            raise HTTPException(400,'Invalid state version.')
+        compress = bool(request and not security.production and _accepts_gzip(request.headers.get('accept-encoding','')))
+        return await to_thread.run_sync(_state_response, store, version, compress, limiter=limiter)
     # Firestore is unchanged: use the usual worker pool with no local SQLite limit.
     return await run_in_threadpool(_state_response, store)
+
+
+@app.get('/api/catalogue/{kind}')
+def catalogue_page(kind: Literal['products','customers'], limit: int=Query(100,ge=1,le=100),
+                   after: str|None=Query(None,max_length=64), store=Depends(store_for)):
+    return call(store.catalogue_page, kind, limit, after)
 @app.get('/api/summary')
 def summary(store=Depends(store_for), include_low_stock: bool=True):
     return store.summary(include_low_stock=include_low_stock)
