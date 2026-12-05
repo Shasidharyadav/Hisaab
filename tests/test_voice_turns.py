@@ -56,6 +56,50 @@ def test_processing_resets_when_no_answer_arrives(server):
         browser.close()
 
 
+QUEUE_ONE_RECORDING = """() => new Promise((resolve, reject) => {
+  const req = indexedDB.open('hisaab-audio-local-local', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('queue', {keyPath: 'id'});
+  req.onsuccess = () => {
+    const tx = req.result.transaction('queue', 'readwrite');
+    tx.objectStore('queue').put({id: 'q1', created: Date.now(), pcm: new Blob([new Uint8Array(6400)])});
+    tx.oncomplete = () => { req.result.close(); resolve(); };
+    tx.onerror = () => reject(tx.error);
+  };
+  req.onerror = () => reject(req.error);
+})"""
+
+
+END_AUDIO = '{"type":"end_audio"}'
+
+
+def test_queued_replay_resets_when_no_answer_arrives(server):
+    seen = []
+    def on_socket(ws):
+        ws.send(json.dumps({'type': 'ready'}))
+        ws.on_message(lambda message: seen.append(message))  # never answers
+    with sync_playwright() as pw:
+        browser, page = open_voice(pw, server, on_socket)
+        page.clock.install()
+        page.goto(server)
+        page.evaluate(QUEUE_ONE_RECORDING)
+        page.reload()
+        page.locator('[data-nav=voice]').click()
+        page.locator('[data-sheet=offline]').first.click()
+        process = page.locator('#queue button.primary')
+        expect(process).to_be_enabled()
+        process.click()
+        for _ in range(50):
+            if END_AUDIO in seen: break
+            page.clock.run_for(200)
+        assert END_AUDIO in seen
+        page.locator('[data-close=offline]').click()
+        page.clock.fast_forward(31_000)
+        expect(page.locator('#voiceStatus')).to_contain_text('No answer')
+        page.locator('#mic').click()  # the replay no longer blocks a new request
+        expect(page.locator('#liveLabel')).to_have_text('LISTENING')
+        browser.close()
+
+
 def test_each_typed_request_gets_its_own_bubbles(server):
     replies = iter(['First answer.', 'Second answer.'])
     def stream(route):
