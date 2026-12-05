@@ -227,14 +227,11 @@ async def bridge(ws, store):
     client = None
     workflows = None
     try:
-        from google import genai
         from google.genai import types
+        from hisaab_agent.provider import create_client, live_model
 
-        client = genai.Client(
-            vertexai=True, project=os.environ['GOOGLE_CLOUD_PROJECT'],
-            location=os.getenv('GOOGLE_CLOUD_LOCATION', 'us-central1'),
-        )
-        model = os.environ['GEMINI_LIVE_MODEL']
+        client = create_client()
+        model = live_model()
         config = {
             'response_modalities': ['AUDIO'],
             'input_audio_transcription': {},
@@ -339,7 +336,7 @@ async def bridge(ws, store):
     except Exception:
         emit('provider', operation='gemini_live_failure', status='error', channel='voice')
         try:
-            await ws.send_json({'type': 'error', 'text': 'Live connection failed. Check Cloud project, model entitlement and ADC.'})
+            await ws.send_json({'type': 'error', 'text': 'Live connection failed. Check configured credentials, model access and quota.'})
             await ws.close(code=1011)
         except Exception:
             pass

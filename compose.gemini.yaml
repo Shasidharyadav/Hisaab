@@ -1,0 +1,11 @@
+# Optional local AI image; default manual Compose remains lightweight.
+services:
+  app:
+    build:
+      args:
+        LOCAL_ONLY: "0"
+    environment:
+      GOOGLE_API_KEY: "${GOOGLE_API_KEY:-}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_PLANNER_MODEL: "${GEMINI_PLANNER_MODEL:-gemini-3.5-flash-lite}"
+      GEMINI_LIVE_MODEL: "${GEMINI_LIVE_MODEL:-gemini-3.8-live}"
