@@ -24,7 +24,7 @@ jobs:
       - name: Scan resolved Dart packages
         run: |
           docker run --rm -v "$PWD/mobile:/src:ro" ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde scan source --lockfile=/src/pubspec.lock
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: flutter-resolved-dependencies
@@ -84,7 +84,7 @@ jobs:
           docker run --rm -v "$RUNNER_TEMP/hisaab-image.tar:/image.tar:ro" "$SCANNER" \
             scan image --archive --all-vulns --all-packages --format json /image.tar > "$RUNNER_TEMP/image-audit.json" 2> "$RUNNER_TEMP/image-audit.log"
           jq -e '([.results[] | select(.source.type == "os") | .packages[]] | length > 0) and ([.results[] | .packages[] | select(.package.ecosystem == "PyPI")] | length > 0)' "$RUNNER_TEMP/image-audit.json" >/dev/null
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: container-security-report-${{ matrix.variant }}
