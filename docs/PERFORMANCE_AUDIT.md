@@ -25,4 +25,42 @@ Matched comparison used the already-optimized V3 commit 64c8cec3, not pre-V3; no
 - Run Firestore emulator invariant suite separately; no cloud billing or credentials. Distinguish emulator from production.
 - Correct shell pipeline failure handling. Keep provider calls and production data out of audit.
 
-Raw artifacts and logs are retained by GitHub Actions. Revised results pending; do not treat planned sample counts as passed. Paid model latency, physical microphone/network, Firebase identity, sustained multi-instance load and real Firestore cost/latency still require authorized staging. No production fixes proposed until repeated evidence supports them.
+Raw artifacts and logs are retained by GitHub Actions. Revised results verified below. Paid model latency, physical microphone/network, Firebase identity, sustained multi-instance load and real Firestore cost/latency still require authorized staging. No production fixes proposed until repeated evidence supports them.
+
+## Verified revised run
+
+[Run 47531776651](https://github.com/Shasidharyadav/Hisaab/actions/runs/47531776651), audit commit `382186bf950d22394f5ea042656f7e833ab4648d`, all five jobs passed. Runtime release `13f4a49eb418907eb006df8f9a04a5de1266e098` unchanged. 4,500/4,500 read requests passed content checks; no financial state changes. 300 samples per endpoint/concurrency, three seeded rounds.
+
+| Clients | Summary P50/P95/P99 ms | Stock report P50/P95/P99 ms | State P50/P95/P99 ms |
+|---:|---:|---:|---:|
+| 1 | 2.991/3.263/3.701 | 4.195/5.185/8.948 | 30.416/33.105/46.432 |
+| 5 | 26.437/36.204/55.905 | 10.160/39.822/69.114 | 382.243/409.274/424.974 |
+| 10 | 59.649/78.589/92.392 | 22.505/90.750/193.839 | 1196.493/1263.641/1283.265 |
+| 25 | 139.912/218.820/325.721 | 76.086/231.321/290.528 | 3285.560/3480.897/3608.949 |
+| 50 | 272.248/412.923/479.940 | 125.503/331.227/421.950 | 5510.616/9569.054/9987.976 |
+
+State P95 by round at 50 clients: 9236.766, 9778.091, 9534.671 ms. State body 294258 bytes. Serial phase P95 snapshot 4.788 ms, JSON encode 2.228 ms, decode 2.227 ms; not additive or sufficient to explain concurrent bottleneck. No improvement claim versus initial run (different data and runner).
+
+| Tool, 1000 products/customers | P95 1 worker ms | P95 4 workers ms | P95 8 workers ms | P99 8 workers ms |
+|---|---:|---:|---:|---:|
+| get product | 0.216 | 1.423 | 3.185 | 4.157 |
+| search products | 2.214 | 85.451 | 387.686 | 401.791 |
+| search customers | 1.614 | 60.014 | 267.006 | 269.505 |
+| customer history | 1.284 | 12.915 | 27.718 | 30.991 |
+| summary | 1.337 | 16.662 | 44.856 | 48.608 |
+| invoice match | 3.629 | 88.903 | 405.310 | 417.359 |
+| prepare sale | 4.094 | 2.313 | 129.681 | 180.151 |
+
+Storage 100 timed samples/cell. Revised matched 800-record V3 comparison baseline/current P95 ID 0.260/0.228, search products 2.646/1.862, summary 1.302/1.357, prepare 1.480/1.177 ms. No general speedup claim.
+
+| ASGI write concurrency | Prepare P95 ms | Commit P95 ms | Replay P95 ms |
+|---:|---:|---:|---:|
+| 1 | 10.822 | 7.623 | 1.723 |
+| 5 | 108.036 | 83.418 | 11.361 |
+| 10 | 332.119 | 133.347 | 36.208 |
+| 25 | 1550.311 | 37.646 | 82.055 |
+| 50 | 2469.191 | 159.206 | 111.618 |
+
+500 independent sales and 4 competing-stock winners: 504 unique commits, 590 valid receipt replays (500+90), 86 expected conflicts (4+9+24+49), 8 invalid approvals rejected plus cancelled and expired drafts rejected. Final sale count 504 and total 100296 paise. All asserted invariants passed. Per-step n=100; ASGI timings exclude network and model. Safety job 59 passed, 5 emulator-dependent skipped; emulator job 21 passed, including the previously skipped variants, with some overlapping test cases. Not 80 distinct tests.
+
+Priority: profile full-state query, row materialization and serialization under load, evaluate bounded pagination/incremental retrieval, preserve tenant isolation and fresh stock/balance. Investigate catalogue scans and SQLite write-lock contention. Repeat with matched candidate/base, same data, runner class and test schedule. Do not extrapolate SQLite or loopback results to real Firestore or Gemini. Real provider history remains in [submission evidence](../submission/EVALUATION_RESULTS.md); original speech challenge 1/3, natural 20/20. Production Vertex, actual device, paid concurrent traffic and sustained tests pending.
