@@ -27,7 +27,7 @@ def initialize(c):
         seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL,
         prior_version TEXT NOT NULL, version TEXT NOT NULL, old_id TEXT, new_id TEXT)''')
     c.execute(f'CREATE UNIQUE INDEX IF NOT EXISTS local_record_prior_v1 ON {RECORDS}(kind,prior_version)')
-    c.execute(f'CREATE INDEX IF NOT EXISTS local_record_kind_seq_v1 ON {RECORDS}(kind,seq)')
+    # A primary-key range over at most 2,048 rows avoids a second index on each write.
     for kind, (table, _) in COLLECTIONS.items():
         c.execute(f"INSERT OR IGNORE INTO {TABLE} VALUES(?,lower(hex(randomblob(16))))", (kind,))
         for event in ('INSERT','UPDATE','DELETE'):
@@ -47,7 +47,7 @@ def initialize(c):
                         INSERT INTO {RECORDS}(kind,prior_version,version,old_id,new_id)
                         SELECT kind,version,lower(hex(randomblob(16))),{old_id},{new_id} FROM {TABLE} WHERE kind='{kind}';
                         UPDATE {TABLE} SET version=(SELECT version FROM {RECORDS} ORDER BY seq DESC LIMIT 1) WHERE kind='{kind}';
-                        DELETE FROM {RECORDS} WHERE seq <= (SELECT MAX(seq) FROM {RECORDS})-{RETAIN};
+                        DELETE FROM {RECORDS} WHERE seq <= (SELECT CASE WHEN MAX(seq)%64=0 THEN MAX(seq)-({RETAIN}-64) ELSE 0 END FROM {RECORDS});
                     END""")
                 continue
             # If an older backup lacks a trigger, invalidate that collection before rebuilding.
