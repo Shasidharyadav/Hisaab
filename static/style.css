@@ -50,7 +50,26 @@ h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(34px,9.4vw,58px);
 .setup-hint{margin:0;font-size:13px}
 .setup-actions{display:flex;gap:10px;flex-wrap:wrap}
 .setup-actions button{flex:1 1 140px}
-@media (min-width:760px){.setup-row{grid-template-columns:2fr 1fr 1fr 1fr 1fr 36px;align-items:end}.setup-row label:first-child{grid-column:auto;padding-right:0}.setup-remove{position:static}}
+@media (min-width:760px){.setup-row{grid-template-columns:2fr 1fr 1fr 1fr 1fr 1fr 36px;align-items:end}.setup-row label:first-child{grid-column:auto;padding-right:0}.setup-remove{position:static}}
+/* Stock page rows, Edit product sheet and low-stock alerts (static/stock.js) */
+.product-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:6px;border-bottom:1px solid var(--line)}
+.product-item:last-child{border-bottom:0}
+.product-item .record-row{border-bottom:0}
+.product-edit{min-width:44px;justify-content:center;padding:4px 8px;border-radius:10px}
+.product-edit:hover{background:#eef3e8}
+.product-name .pack-size{font-weight:600;color:var(--muted)}
+.product-name .badge{vertical-align:2px}
+.product-detail{display:flex;flex-wrap:wrap;gap:2px 8px}
+.badge-low{background:#f3e6d0;color:#865319}
+.nav-item>span{position:relative}
+.nav-badge{position:absolute;top:-5px;right:-6px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#b4581b;color:#fff;font-size:10px;font-weight:800;line-height:18px;text-align:center;box-shadow:0 0 0 2px #fff}
+.home-low-stock .section-head h2{gap:8px}
+.home-low-stock .row-value{font-size:13px;text-align:right}
+.home-low-more{margin:8px 2px 0;font-size:12px}
+.stock-toasts{position:fixed;inset:auto 14px calc(var(--nav, 70px) + 70px + env(safe-area-inset-bottom)) 14px;margin:0;padding:0;border:0;background:transparent;overflow:visible;display:flex;flex-direction:column;gap:8px;max-width:560px;margin-inline:auto}
+.stock-toasts:not(:popover-open):empty{display:none}
+.stock-toast{display:block;width:100%;min-height:44px;padding:11px 14px;border-radius:13px;background:#8a541c;color:#fff;font-size:13px;font-weight:650;text-align:left;box-shadow:0 6px 20px #0003;overflow-wrap:anywhere}
+@media (max-width:360px){.product-item .record-row{grid-template-columns:30px minmax(0,1fr) minmax(54px,auto);gap:6px}.product-item .record-avatar{width:30px;height:30px;font-size:16px}.product-edit{padding:4px 4px;font-size:11px}}
 /* Credit page, customer sheet, undo sale and header sign-out (static/credit.js) */
 .credit-stats{flex-wrap:wrap;row-gap:4px}
 .credit-stats #creditDueCount{flex-basis:100%;color:#fff;font-weight:700;font-size:13px}

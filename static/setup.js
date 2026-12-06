@@ -3,11 +3,15 @@
 // owner-only rules and both stores (SQLite, Firestore) apply unchanged.
 // See docs/superpowers/specs/2026-12-05-stock-setup-design.md.
 
-const UNITS = {
-  kg: { unit: "g", factor: 1000, decimals: 3, label: "kg" },
-  litre: { unit: "ml", factor: 1000, decimals: 3, label: "litre" },
-  piece: { unit: "unit", factor: 1, decimals: 0, label: "piece" },
-};
+import { UNITS as DISPLAY } from "./stock.js";
+
+// Row unit choice -> display unit (static/stock.js mirrors app/units.py). The keys "litre" and
+// "piece" are kept from the first version of this page.
+const CHOICES = { kg: "kg", g: "g", litre: "l", ml: "ml", piece: "pcs", packet: "packet", box: "box" };
+const UNITS = Object.fromEntries(Object.entries(CHOICES).map(([key, display]) => {
+  const d = DISPLAY[display];
+  return [key, { unit: d.base, display, factor: d.factor, decimals: d.decimals, label: d.label, suffix: d.suffix }];
+}));
 const START_ROWS = 3;
 
 function number(value, decimals, label, optional = false) {
@@ -26,16 +30,20 @@ function number(value, decimals, label, optional = false) {
 // Converts one table row to the API's units, null for an untouched row; throws on bad input.
 export function setupRow(row) {
   const name = String(row.name ?? "").trim();
-  const touched = [row.price, row.stock, row.threshold].some((v) => String(v ?? "").trim());
+  const touched = [row.price, row.stock, row.threshold, row.pack_size].some((v) => String(v ?? "").trim());
   if (!name && !touched) return null;
   if (!name) throw Error("Product name is required");
   const u = UNITS[row.unit];
   if (!u) throw Error("Choose a unit");
   const price = Math.round(number(row.price, 2, "Price") * 100);
   if (price <= 0) throw Error("Price must be more than ₹0");
+  const packSize = String(row.pack_size ?? "").trim();
+  if (packSize.length > 20) throw Error("Pack size: up to 20 characters, for example 100 g");
   return {
     name,
     unit: u.unit,
+    display_unit: u.display,
+    pack_size: packSize,
     price,
     stock: Math.round(number(row.stock, u.decimals, "Stock") * u.factor),
     threshold: Math.round(number(row.threshold, u.decimals, "Low-stock alert", true) * u.factor),
@@ -63,6 +71,9 @@ function createRow() {
   const unit = document.createElement("select");
   unit.name = "unit";
   for (const [value, u] of Object.entries(UNITS)) unit.append(new Option(u.label, value));
+  unit.value = "kg";
+  const price = input("price", { type: "number", min: "0.01", step: "0.01", inputMode: "decimal", placeholder: UNITS.kg.suffix });
+  unit.onchange = () => { price.placeholder = UNITS[unit.value]?.suffix || ""; };
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "icon-btn setup-remove";
@@ -75,7 +86,8 @@ function createRow() {
   row.append(
     field("Product", input("name", { maxLength: 120, placeholder: "e.g. Rice", autocomplete: "off" })),
     field("Unit", unit),
-    field("Price ₹", input("price", { type: "number", min: "0.01", step: "0.01", inputMode: "decimal", placeholder: "per unit" })),
+    field("Pack size", input("pack_size", { maxLength: 20, placeholder: "optional, e.g. 100 g", autocomplete: "off" })),
+    field("Price ₹", price),
     field("Stock", input("stock", { type: "number", min: "0", step: "any", inputMode: "decimal", placeholder: "0" })),
     field("Low-stock alert", input("threshold", { type: "number", min: "0", step: "any", inputMode: "decimal", placeholder: "0" })),
     remove,
@@ -86,7 +98,7 @@ function createRow() {
 
 function readRow(row) {
   const value = (name) => row.querySelector(`[name=${name}]`).value;
-  return { name: value("name"), unit: value("unit"), price: value("price"), stock: value("stock"), threshold: value("threshold") };
+  return { name: value("name"), unit: value("unit"), pack_size: value("pack_size"), price: value("price"), stock: value("stock"), threshold: value("threshold") };
 }
 
 export function initSetup({ api, onDone, onSkip }) {

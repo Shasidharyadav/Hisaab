@@ -44,11 +44,30 @@ def test_setup_row_conversions(browser, server):
         attempt({name: 'Dal', unit: 'kg', price: '-5', stock: '1', threshold: '1'}),
       ];
     }""")
+    # Rows also send the display unit (old rows: kg / l / pcs) and an optional pack size.
+    shown = lambda display: {'display_unit': display, 'pack_size': ''}
     assert got == [
-        {'name': 'Rice', 'unit': 'g', 'price': 6000, 'stock': 50000, 'threshold': 5000},
-        {'name': 'Milk', 'unit': 'ml', 'price': 5650, 'stock': 12250, 'threshold': 2000},
-        {'name': 'Soap', 'unit': 'unit', 'price': 4000, 'stock': 50, 'threshold': 0},
+        {'name': 'Rice', 'unit': 'g', 'price': 6000, 'stock': 50000, 'threshold': 5000, **shown('kg')},
+        {'name': 'Milk', 'unit': 'ml', 'price': 5650, 'stock': 12250, 'threshold': 2000, **shown('l')},
+        {'name': 'Soap', 'unit': 'unit', 'price': 4000, 'stock': 50, 'threshold': 0, **shown('pcs')},
         None, 'ERROR', 'ERROR', 'ERROR', 'ERROR',
+    ]
+    more = page.evaluate("""async () => {
+      const {setupRow} = await import('/assets/setup.js');
+      const attempt = (r) => { try { return setupRow(r); } catch (e) { return 'ERROR'; } };
+      return [
+        attempt({name: 'Paste', unit: 'packet', pack_size: ' 100 g ', price: '55', stock: '20', threshold: '5'}),
+        attempt({name: 'Jeera', unit: 'g', price: '400', stock: '750', threshold: '100'}),
+        attempt({name: 'Jeera', unit: 'g', price: '400', stock: '7.5', threshold: '1'}),
+        attempt({name: 'Oil', unit: 'box', price: '1500', stock: '2', threshold: '', pack_size: 'x'.repeat(21)}),
+      ];
+    }""")
+    assert more == [
+        {'name': 'Paste', 'unit': 'unit', 'display_unit': 'packet', 'pack_size': '100 g', 'price': 5500, 'stock': 20,
+         'threshold': 5},
+        {'name': 'Jeera', 'unit': 'g', 'display_unit': 'g', 'pack_size': '', 'price': 40000, 'stock': 750,
+         'threshold': 100},
+        'ERROR', 'ERROR',
     ]
 
 
