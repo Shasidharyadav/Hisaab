@@ -164,7 +164,7 @@ class LiveWorkflows:
                     steps_before = len(self.registry.trace)
                     started = time.perf_counter()
                     try:
-                        result = await self.registry.invoke_async(call.name, dict(call.args or {}))
+                        result = await self.registry.invoke_for_model_async(call.name, dict(call.args or {}))
                         if len(json.dumps(result, ensure_ascii=False).encode()) > MAX_TOOL_RESULT_BYTES:
                             result = {'error': 'Result exceeds the voice limit. Ask a narrower question.'}
                     except Exception:

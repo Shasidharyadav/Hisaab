@@ -8,6 +8,7 @@ from decimal import Decimal
 import asyncio, re, threading, time, uuid
 from app.core import Conflict, Store, integer, quantity_label
 from app.observability import emit,span
+from hisaab_agent.model_view import model_view
 
 DOMAINS={
  'sales':('Sales','Prepare bills and analyze recent sales. No discounts or returns without supported policy.'),
@@ -122,6 +123,11 @@ class ToolRegistry:
             except Exception:
                 pass
             raise
+    def invoke_for_model(self, key, args):
+        """What a model may read: money as rupee text, never raw paise. self.draft stays in paise."""
+        return model_view(self.invoke(key, args))
+    async def invoke_for_model_async(self, key, args):
+        return model_view(await self.invoke_async(key, args))
     def interactive_tools(self):
         return {key: self.functions[key][1] for key in INTERACTIVE_TOOLS
                 if key in self.functions and (not self.read_only or not key.startswith(WRITE_PREFIXES))}
@@ -276,7 +282,7 @@ class ToolRegistry:
             """Read recent recorded reorder-review events; does not place an order."""
             return {'events':self.store.recent('events',30)}
         def get_summary()->dict:
-            """Read all-time recorded sales, cash, credit, repayments and outstanding balances in paise."""
+            """Read all-time recorded sales, cash, credit, repayments and outstanding balances."""
             return self.store.summary(include_low_stock=False)
         def get_recent_sales(limit:int=10)->dict:
             """Read recent committed sales, capped at 30. Undone (voided) sales are excluded."""
