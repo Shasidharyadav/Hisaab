@@ -224,3 +224,147 @@ def test_policy_describes_rupee_text_not_paise():
     from hisaab_agent.agent import POLICY
     assert 'integer paise' not in POLICY
     assert '₹40.00' in POLICY and 'exactly' in POLICY
+
+
+# ---------- A2: remembered references carry names and survive a discarded draft ----------
+
+MIRA_SALE = {'items': [{'name': 'QA Juniper Rice', 'quantity': '1', 'unit': 'unit'}],
+             'customer_name': 'QA Juniper Mira', 'cash_rupees': '0'}
+
+
+def mira_then_discard(store):
+    """Shashi #2, first request: create Mira, prepare her all-credit sale; the owner discards it."""
+    registry = ToolRegistry(store, single_draft=True)
+    assert registry.invoke('add_customer_by_name', {'name': 'QA Juniper Mira'})['status'] == 'created'
+    assert 'draft_id' in registry.invoke('prepare_sale_by_name', dict(MIRA_SALE))
+    registry.finish()
+    draft = registry.draft
+    store.cancel(draft['draft_id'], draft['confirmation_token'])  # the review card's Discard
+    return draft
+
+
+def test_follow_up_after_discard_resolves_same_customer_and_product_by_name(shashi):
+    from hisaab_agent.tools import references_note, remembered_references
+    store, rice, _ = shashi
+    mira_then_discard(store)
+    memory = store.load_agent_context()
+    refs = remembered_references(store, memory)
+    assert refs['customer']['name'] == 'QA Juniper Mira'
+    assert [(p['id'], p['name'], p['unit']) for p in refs['products']] == [(rice['id'], 'QA Juniper Rice', 'unit')]
+    note = references_note(refs)
+    assert 'Last customer: "QA Juniper Mira"' in note and '"QA Juniper Rice" (piece)' in note
+    assert 'same customer' in note and 'usi customer' in note and 'అదే' in note
+    # Follow-up: "another all-credit sale of 2 pieces of the same product for the same customer".
+    follow = ToolRegistry(store, memory=memory, single_draft=True)
+    context = follow.invoke('get_context', {})
+    assert context['remembered']['customer']['name'] == 'QA Juniper Mira'
+    result = follow.invoke('prepare_sale_by_name', {
+        'items': [{'name': refs['products'][0]['name'], 'quantity': '2', 'unit': 'unit'}],
+        'customer_name': refs['customer']['name'], 'cash_rupees': '0'})
+    assert result['preview']['customer'] == 'QA Juniper Mira' and result['preview']['total'] == 2000
+    assert follow.draft['confirmation_token'] and store.snapshot()['sales'] == []  # still needs approval
+
+
+def test_explicit_customer_switch_updates_customer_and_keeps_product(shashi):
+    from hisaab_agent.tools import remembered_references
+    store, rice, anu = shashi
+    mira_then_discard(store)
+    switch = ToolRegistry(store, memory=store.load_agent_context(), single_draft=True)
+    assert switch.invoke('search_customers', {'query': 'QA Juniper Anu East'})['count'] == 1
+    switch.finish()
+    refs = remembered_references(store, store.load_agent_context())
+    assert refs['customer'] == {'id': anu['id'], 'name': 'QA Juniper Anu East'}
+    assert [p['name'] for p in refs['products']] == ['QA Juniper Rice']
+
+
+def test_cancelled_workflow_discards_approval_but_keeps_references(shashi):
+    from hisaab_agent.tools import remembered_references
+    store, _, _ = shashi
+    registry = ToolRegistry(store, single_draft=True)
+    registry.invoke('prepare_sale_by_name', dict(SHASHI_SALE))
+    draft = registry.draft
+    registry.discard_pending()
+    registry.finish('cancelled')  # e.g. the owner interrupted the voice turn
+    with pytest.raises(Exception):
+        store.commit(draft['draft_id'], True, draft['confirmation_token'])
+    refs = remembered_references(store, store.load_agent_context())
+    assert refs['customer']['name'] == 'QA Juniper Anu East'
+    assert [p['name'] for p in refs['products']] == ['QA Juniper Rice']
+
+
+def test_old_id_only_memory_and_deleted_records_are_handled(shashi):
+    from hisaab_agent.tools import references_note, remembered_references
+    store, rice, anu = shashi
+    old = {'last_customer_id': anu['id'], 'last_product_ids': [rice['id'], 'missing-product'],
+           'last_product_id': rice['id']}
+    refs = remembered_references(store, old)
+    assert refs['customer']['name'] == 'QA Juniper Anu East'
+    assert [p['name'] for p in refs['products']] == ['QA Juniper Rice']
+    gone = {'last_customer': {'id': '00000000-0000-4000-8000-000000000000', 'name': 'Ghost'},
+            'last_products': [{'id': 'not-an-id', 'name': 'Ghost Rice', 'unit': 'g'}]}
+    assert remembered_references(store, gone) == {'customer': None, 'products': []}
+    assert remembered_references(store, None) == {'customer': None, 'products': []}
+    assert 'Ghost' not in references_note(remembered_references(store, gone))
+
+
+def test_adk_prompt_carries_remembered_names_after_discard(shashi, monkeypatch):
+    store, _, _ = shashi
+    mira_then_discard(store)
+    text = 'Prepare another all-credit sale of 2 pieces of the same product for the same customer'
+    follow_up = {'items': [{'name': 'QA Juniper Rice', 'quantity': '2', 'unit': 'unit'}],
+                 'customer_name': 'QA Juniper Mira', 'cash_rupees': '0'}
+    result, model = run_scripted(monkeypatch, store, text, [('prepare_sale_by_name', follow_up), 'Review it.'])
+    prompt = request_text(model.requests[0])
+    assert 'Last customer: "QA Juniper Mira"' in prompt and '"QA Juniper Rice" (piece)' in prompt
+    assert '"last_customer_id"' not in prompt
+    assert result['draft']['preview']['customer'] == 'QA Juniper Mira'
+    assert result['draft']['preview']['total'] == 2000 and store.snapshot()['sales'] == []
+
+
+def test_managed_planner_prompt_carries_remembered_names(shashi, monkeypatch):
+    from hisaab_agent import managed
+    from hisaab_agent.planner import Plan
+    store, _, _ = shashi
+    mira_then_discard(store)
+    prompts = []
+
+    async def plan(resource, prompt):
+        prompts.append(prompt)
+        return Plan(steps=[], clarification='Which size?')
+
+    monkeypatch.setenv('HISAAB_RUNTIME_RESOURCE', 'projects/p/locations/l/reasoningEngines/r')
+    monkeypatch.setattr(managed, 'remote_plan', plan)
+    asyncio.run(managed.run_managed(store, 'same customer, same product, 2 pieces', 'text'))
+    assert 'Last customer: "QA Juniper Mira"' in prompts[0] and '"QA Juniper Rice" (piece)' in prompts[0]
+    assert '"last_customer_id"' not in prompts[0]
+
+
+def test_voice_get_context_returns_remembered_names(shashi):
+    from types import SimpleNamespace
+    from app.live import LiveWorkflows
+
+    class Socket:
+        async def send_json(self, data):
+            pass
+
+    async def scenario():
+        store, _, _ = shashi
+        mira_then_discard(store)
+        delivered = []
+
+        async def respond(results):
+            delivered.extend(results)
+
+        workflow = LiveWorkflows(Socket(), store, respond)
+        await workflow.start([SimpleNamespace(id='ctx-1', name='get_context', args={})])
+        await workflow.pending
+        remembered = delivered[0][2]['remembered']
+        assert remembered['customer']['name'] == 'QA Juniper Mira'
+        assert [p['name'] for p in remembered['products']] == ['QA Juniper Rice']
+
+    asyncio.run(scenario())
+
+
+def test_policy_says_same_customer_means_remembered_names():
+    from hisaab_agent.agent import POLICY
+    assert 'same customer' in POLICY and 'get_context' in POLICY and 'అదే' in POLICY

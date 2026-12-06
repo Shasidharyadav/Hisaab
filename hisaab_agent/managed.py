@@ -4,10 +4,10 @@ from app.observability import observed,record_telemetry_safely
 Only an instruction and bounded remembered references are sent. All business
 tools, data access and approval tokens stay in the authenticated API.
 """
-import asyncio,json,os,re,time,uuid
+import asyncio,os,re,time,uuid
 from app.core import Conflict
 from hisaab_agent.planner import parse_plan,execute_plan,planner_instruction
-from hisaab_agent.tools import ToolRegistry
+from hisaab_agent.tools import ToolRegistry, references_note, remembered_references
 
 RESOURCE=re.compile(r'^projects/[^/]+/locations/([^/]+)/reasoningEngines/[^/]+$')
 async def remote_plan(resource,prompt):
@@ -34,11 +34,12 @@ async def remote_plan(resource,prompt):
 @observed('provider','managed_agent')
 async def run_managed(store,text,channel,read_only=False,progress=None):
     memory=await asyncio.to_thread(store.load_agent_context)
+    refs=await asyncio.to_thread(remembered_references,store,memory)
     registry=ToolRegistry(store,channel,memory,read_only=read_only,progress=progress)
     start=time.perf_counter()
     try:
         registry.reserve_model_call('hisaab_managed_planner')
-        prompt=planner_instruction(registry)+'\nRemembered references (revalidate): '+json.dumps(memory)+'\nOwner request: '+text
+        prompt=planner_instruction(registry)+'\n'+references_note(refs)+'\nOwner request: '+text
         plan=await asyncio.wait_for(remote_plan(os.environ['HISAAB_RUNTIME_RESOURCE'],prompt),timeout=40)
         outcome=await asyncio.to_thread(execute_plan,registry,plan)
         record=await asyncio.to_thread(registry.finish)
