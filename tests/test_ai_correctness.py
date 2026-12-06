@@ -584,3 +584,22 @@ def test_counted_unit_words_must_match_how_the_product_is_counted(tmp_path):
     restock = ToolRegistry(store).invoke('prepare_restock_by_name',
                                          {'product_name': 'Matches', 'quantity': '1', 'unit': 'packet'})
     assert 'error' in restock
+
+
+def test_after_a_unit_mismatch_the_model_cannot_retry_with_a_generic_unit(tmp_path):
+    """Real Gemini, 2026-12-06: after the '2 box' refusal it retried with unit 'unit' and billed 2 pieces."""
+    from app.core import Store
+    store = Store(str(tmp_path / 'retry.sqlite3'))
+    store.add_product('Matches', 'unit', 200, 50, 5)
+    registry = ToolRegistry(store)
+    item = lambda unit: {'items': [{'name': 'Matches', 'quantity': '2', 'unit': unit}], 'customer_name': ''}
+    assert 'error' in registry.invoke('prepare_sale_by_name', item('box'))
+    retry = registry.invoke('prepare_sale_by_name', item('unit'))
+    assert 'error' in retry and 'ask the owner' in retry['error'].lower()
+    assert registry.draft is None
+    assert 'error' not in ToolRegistry(store).invoke('prepare_sale_by_name', item('unit'))  # next request is fine
+
+
+def test_policy_keeps_the_owners_unit_word():
+    from hisaab_agent.agent import POLICY
+    assert "never change box or packet into pieces" in POLICY

@@ -99,7 +99,7 @@ class ToolRegistry:
         self.progress=progress;self.store=store; self.channel=channel;self.memory=memory or {};self.max_calls=max_calls;self.read_only=read_only
         self.max_model_calls=max_model_calls;self.single_draft=single_draft
         self.trace=[];self.draft=None;self.abandoned=False;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
-        self.calls=0;self.model_calls=0;self.semantic_used=False;self.unconfirmed_suggestions=set();self.agents=[];self.context={};self.catalogues={};self.functions=self._build()
+        self.unit_questions=set();self.calls=0;self.model_calls=0;self.semantic_used=False;self.unconfirmed_suggestions=set();self.agents=[];self.context={};self.catalogues={};self.functions=self._build()
         self.exact_names = {}
         self.undo_candidate = None  # a sale the owner may undo in the app; the AI never voids
         self.catalogue_index_lookups = self.catalogue_cache_hits = 0
@@ -249,6 +249,17 @@ class ToolRegistry:
             raise
         self._remember_created(kind, row)
         return row
+    def _quantity(self, product, quantity, unit):
+        """catalogue_quantity, but a unit question stays open for the rest of this request: the model
+        may not retry with a generic unit after being told to ask the owner."""
+        if product['id'] in self.unit_questions:
+            raise Conflict(f"Ask the owner how many {product['name']} they mean before preparing it.")
+        try:
+            return catalogue_quantity(product, quantity, unit)
+        except Conflict as exc:
+            if 'ask the owner' in str(exc):
+                self.unit_questions.add(product['id'])
+            raise
     def _replace_draft(self,d):
         if self.draft:
             try:
@@ -391,7 +402,7 @@ class ToolRegistry:
                 if not isinstance(line, dict) or set(line) != {'name', 'quantity', 'unit'}:
                     raise Conflict('Each item needs its name, quantity and unit.')
                 product = self._resolve('products', line['name'])
-                count = catalogue_quantity(product, line['quantity'], line['unit'])
+                count = self._quantity(product, line['quantity'], line['unit'])
                 lines.append({'product_id': product['id'], 'quantity': count})
             return prepare_sale(cid, lines, cash)
         def prepare_repayment_by_name(customer_name: str, amount_rupees: str) -> dict:
@@ -401,7 +412,7 @@ class ToolRegistry:
         def prepare_restock_by_name(product_name: str, quantity: str, unit: str) -> dict:
             """Prepare received stock by name; quantity is decimal text and unit is g/kg/ml/l/unit."""
             product = self._resolve('products', product_name)
-            return prepare_restock(product['id'], catalogue_quantity(product, quantity, unit))
+            return prepare_restock(product['id'], self._quantity(product, quantity, unit))
         def customer_purchase_history(customer_name: str) -> dict:
             """Check recent recorded purchases by customer name; suitable for explaining usual items."""
             return customer_history(self._find('customers', self._resolve('customers', customer_name)['id']))
