@@ -39,15 +39,21 @@ One line per request from Preetham, in his words where possible. Status is evide
 
 | # | Requirement | Status | Owner / evidence |
 |---|---|---|---|
-| T1 | Chat shows paise as rupees (₹40 → ₹4,000; Shashi: ₹10 → ₹1,000) | in progress | Agent A — root cause: raw paise in tool results |
-| T2 | Assistant forgets "same customer / product" after discard or switch (Shashi) | in progress | Agent A — root cause: memory stores IDs only |
-| T3 | Similar-name check before creating a customer (form + assistant) | in progress | app/names.py done; Agent A (assistant), Agent C (form) |
-| T4 | Undo a sale by asking the assistant (owner still confirms) | in progress | Agent A |
-| T5 | Units dropdown: kg, g, L, ml, pcs, packet, box + pack size (design A for sizes) | in progress | app/units.py done; Agent B |
-| T6 | Edit product incl. low-stock threshold | in progress | Agent B |
-| T7 | Low-stock notifications (toast, Stock badge, Home card) | in progress | Agent B |
-| T8 | Stock page usable (rows show unit, price, threshold, Edit) | in progress | Agent B |
-| T9 | Edit / delete customer | in progress | Agent C |
-| T10 | Admin: reset a user's password | in progress | Agent C |
-| T11 | Mobile back button closes the app | in progress | Agent C — root cause: replaceState only |
+| T1 | Chat shows paise as rupees (₹40 → ₹4,000; Shashi: ₹10 → ₹1,000) | done | model_view: model sees rupee text only; tests/test_ai_correctness.py; real Gemini flash-lite: ₹10/₹8/over by ₹2 |
+| T2 | Assistant forgets "same customer / product" after discard or switch (Shashi) | done | memory by name; real Gemini: discard + follow-up and Telugu switch OK; remembered names used only when referred to (3/3) |
+| T3 | Similar-name check before creating a customer (form + assistant) | done | app/names.py; assistant asks 'Is this Ramesh or a new customer?' (real Gemini); form 409 'Add anyway?'. Enforced in prompt only for the assistant (review minor) |
+| T4 | Undo a sale by asking the assistant (owner still confirms) | done | find_last_sale → Undo dialog; real Gemini OK; AI never voids |
+| T5 | Units dropdown: kg, g, L, ml, pcs, packet, box + pack size (design A for sizes) | done | static/stock.js, setup.js; AI sells by packet/box/piece; '2 toothpaste' asks which size. Known limit: flash-lite may turn 'box' into pieces (~1/3); review card shows it |
+| T6 | Edit product incl. low-stock threshold | done | PATCH /api/products/{id}, edit sheet; tests/test_products*.py, test_stock_ui.py |
+| T7 | Low-stock notifications (toast, Stock badge, Home card) | done | tests/test_stock_ui.py |
+| T8 | Stock page usable (rows show unit, price, threshold, Edit) | done | tests/test_stock_ui.py (320px) |
+| T9 | Edit / delete customer | done | PATCH/DELETE /api/customers/{id}; delete only at ₹0; tests/test_customers.py, test_credit.py, test_firestore.py |
+| T10 | Admin: reset a user's password | done | POST /api/admin/users/{uid}/password, revokes sessions; tests with fakes only — verify live |
+| T11 | Mobile back button closes the app | done, verify on phone | static/nav.js; tests/test_nav.py |
 | T12 | Product variants as one product (design B) | roadmap | deferred, agreed 2026-12-06 |
+
+Verification 2026-12-06 16:45: full suite with Firestore emulator 488 passed, 0 failed (branch feature/product-v2,
+f4e0196). Fresh whole-branch review: no Critical; Important (box/packet treated as pieces) fixed.
+Deferred minors from review: assistant similar-name check is prompt-only; SQLite product rename casefold for
+accented names; typical_quantity/reorder quantities reach the model without a unit; deleted customer's payments
+show as 'Record' in Activity.
