@@ -404,7 +404,7 @@ def test_add_product_requires_a_price(shop):
 
 @pytest.mark.parametrize('args', [
     {'name': 'Rice', 'unit': 'kg', 'price_rupees': '60', 'opening_stock': '1'},
-    {'name': 'Dal', 'unit': 'box', 'price_rupees': '60', 'opening_stock': '1'},
+    {'name': 'Dal', 'unit': 'tonne', 'price_rupees': '60', 'opening_stock': '1'},  # box is a unit now
     {'name': 'Dal', 'unit': 'piece', 'price_rupees': '60', 'opening_stock': '1.5'},
     {'name': 'Dal', 'unit': 'kg', 'price_rupees': '0', 'opening_stock': '1'},
     {'name': 'Dal', 'unit': 'kg', 'price_rupees': '60.001', 'opening_stock': '1'},

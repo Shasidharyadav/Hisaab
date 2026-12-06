@@ -25,7 +25,7 @@ def test_multilingual_exact_report(tmp_path, monkeypatch, text, expected):
     assert result['workflow']['model_calls'] == 0
     assert [x['tool'] for x in result['workflow']['steps']] == ['business_report']
     if expected[0] == 'low_stock':
-        assert 'Rice (1 unit)' in result['reply']
+        assert 'Rice (1 pc)' in result['reply']  # display-unit label (app/units.py)
     elif expected[0] == 'stock_summary':
         assert 'Rice 1 pc' in result['reply']
     elif expected[0] == 'credit':

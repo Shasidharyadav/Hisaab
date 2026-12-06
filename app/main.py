@@ -84,6 +84,15 @@ class Product(Input):
     price:StrictInt
     stock:StrictInt
     threshold:StrictInt
+    display_unit:str|None=Field(default=None,max_length=8)  # kg, g, l, ml, pcs, packet, box; None = default
+    pack_size:str=Field(default='',max_length=20)
+class ProductEdit(Input):
+    # Only the fields sent are changed. Stock moves only through Receive stock.
+    name:str|None=Field(default=None,min_length=1,max_length=120)
+    price:StrictInt|None=None
+    threshold:StrictInt|None=None
+    display_unit:str|None=Field(default=None,max_length=8)
+    pack_size:str|None=Field(default=None,max_length=20)
 class Customer(Input):
     name:str=Field(min_length=1,max_length=120)
     credit_limit:StrictInt=0  # 0 means no credit limit.
@@ -341,7 +350,9 @@ def diagnostics(p=Depends(principal)):
 @app.get('/api/telemetry')
 def telemetry(store=Depends(store_for)): return store.telemetry()
 @app.post('/api/products')
-def product(req:Product,store=Depends(owner_store)): return call(store.add_product,req.name,req.unit,req.price,req.stock,req.threshold)
+def product(req:Product,store=Depends(owner_store)): return call(store.add_product,req.name,req.unit,req.price,req.stock,req.threshold,req.display_unit,req.pack_size)
+@app.patch('/api/products/{product_id}')
+def edit_product(product_id:str,req:ProductEdit,store=Depends(owner_store)): return call(store.update_product,product_id,req.model_dump(exclude_none=True))
 @app.post('/api/customers')
 def customer(req:Customer,store=Depends(owner_store)): return call(store.add_customer,req.name,req.credit_limit)
 @app.post('/api/customers/{customer_id}/limit')

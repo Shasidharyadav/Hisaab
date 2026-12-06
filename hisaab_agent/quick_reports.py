@@ -4,6 +4,7 @@ import asyncio
 import time
 
 from app.core import Conflict
+from app.units import quantity_label
 from hisaab_agent.tools import ToolRegistry
 
 _QUICK_REPORTS = {
@@ -133,13 +134,19 @@ def stock_summary_reply(result, locale):
 def localized_reply(kind, result, locale):
     low, empty, outstanding, sales, cash, paid = _LABELS[locale]
     if kind == 'low_stock':
-        products = ', '.join(f"{p['name']} ({p['stock']} {p['unit']})" for p in result['products'][:5])
+        products = _low_products(result)
         return f"{low}: {result['count']}. {products}" if products else empty
     if kind == 'credit':
         customers = ', '.join(f"{c['name']} ({_rupees(c['balance'])})" for c in result['customers'][:5])
         return f"{outstanding}: {_rupees(result['outstanding'])}." + (f" {customers}" if customers else '')
     return (f"{sales}: {_rupees(result['total_sales'])}. "
             f"{cash}: {_rupees(result['cash_sales'])}. {paid}: {_rupees(result['repayments'])}.")
+
+
+def _low_products(result):
+    # The product's display unit decides the label: "Toothpaste (2 packets)", "Rice (1.5 kg)".
+    return ', '.join(f"{p['name']} ({quantity_label(p['stock'], p['unit'], p.get('display_unit'))})"
+                     for p in result['products'][:5])
 
 
 def _rupees(paise: int) -> str:
@@ -157,7 +164,7 @@ async def run_quick_report(store, kind, channel='text', progress=None, *, locale
     elif locale in _LABELS:
         reply = localized_reply(kind, result, locale)
     elif kind == 'low_stock':
-        products = ', '.join(f"{p['name']} ({p['stock']} {p['unit']})" for p in result['products'][:5])
+        products = _low_products(result)
         count = result['count']
         label = 'product' if count == 1 else 'products'
         reply = f'{count} low-stock {label}. {products}' if products else 'No products are low on stock.'
