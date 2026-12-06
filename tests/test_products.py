@@ -232,3 +232,26 @@ def test_api_operator_cannot_edit_products(api):
     assert r.status_code == 403
     main.security.role = 'owner'
     assert call(api, 'GET', '/api/state', None).json()['products'] == [product]
+
+
+# Server-side quantity labels use the display unit ------------------------------------------
+
+def test_sale_summary_uses_a_display_unit_when_the_line_has_one():
+    from app.core import sale_summary
+    assert sale_summary([{'name': 'Paste', 'quantity': 2, 'unit': 'unit', 'display_unit': 'packet'},
+                         {'name': 'Rice', 'quantity': 1500, 'unit': 'g'}]) == 'Paste 2 packets, Rice 1.5 kg'
+
+
+def test_quick_stock_reports_label_quantities_with_the_display_unit(store, monkeypatch):
+    import asyncio
+    from hisaab_agent.agent import run_command
+    monkeypatch.delenv('HISAAB_RUNTIME_RESOURCE', raising=False)
+    store.add_product('Toothpaste', 'unit', 5500, 2, 5, 'packet', '100 g')
+    store.add_product('Rice', 'g', 6000, 1500, 2000)
+    store.add_product('Soap', 'unit', 2500, 30, 2, 'box')
+    low = asyncio.run(run_command(store, 'low stock'))['reply']
+    assert 'Toothpaste (2 packets)' in low and 'Rice (1.5 kg)' in low
+    localized = asyncio.run(run_command(store, 'low stock items dikhao.'))['reply']
+    assert 'Toothpaste (2 packets)' in localized
+    lines = asyncio.run(run_command(store, 'stock status'))['reply'].splitlines()
+    assert 'Toothpaste 2 packets (low)' in lines and 'Soap 30 boxes' in lines and 'Rice 1.5 kg (low)' in lines

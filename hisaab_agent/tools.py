@@ -264,7 +264,7 @@ class ToolRegistry:
         def get_stock_summary()->dict:
             """List every product's current stock in human units (kg, L, pcs), low items first, maximum 100."""
             rows=[{'id':p['id'],'name':p['name'],'unit':p['unit'],'stock':p['stock'],'threshold':p['threshold'],
-                   'quantity':quantity_label(p['stock'],p['unit']),'low':p['stock']<=p['threshold']}
+                   'quantity':quantity_label(p['stock'],p['unit'],p.get('display_unit')),'low':p['stock']<=p['threshold']}
                   for p in self._catalogue('products')]
             rows.sort(key=lambda p:(not p['low'],p['name'].casefold()))
             return {'products':rows[:100],'count':len(rows),'low_count':sum(p['low'] for p in rows)}
