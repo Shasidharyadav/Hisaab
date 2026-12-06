@@ -2,10 +2,10 @@ from app.observability import observed
 """Persistent, single-shop transaction engine. Money is integer paise; quantity is integer grams/ml/units."""
 import json, sqlite3, uuid, time, secrets, hmac, hashlib
 import datetime as dt
-from decimal import Decimal
 from contextlib import closing
 from threading import BoundedSemaphore
 from app import local_totals, local_sync
+from app import units
 
 class Conflict(ValueError): pass
 
@@ -44,7 +44,7 @@ class Store:
         self.path=str(path)
         self._snapshot_slots=BoundedSemaphore(2)
         with closing(self.connect()) as c:
-            c.executescript('''CREATE TABLE IF NOT EXISTS product(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, unit TEXT NOT NULL, price INTEGER NOT NULL, stock INTEGER NOT NULL, threshold INTEGER NOT NULL, basis INTEGER NOT NULL);
+            c.executescript('''CREATE TABLE IF NOT EXISTS product(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, unit TEXT NOT NULL, price INTEGER NOT NULL, stock INTEGER NOT NULL, threshold INTEGER NOT NULL, basis INTEGER NOT NULL, display_unit TEXT NOT NULL DEFAULT '', pack_size TEXT NOT NULL DEFAULT '');
             CREATE TABLE IF NOT EXISTS customer(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, balance INTEGER NOT NULL, credit_limit INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS draft(id TEXT PRIMARY KEY, request TEXT NOT NULL, preview TEXT NOT NULL, result TEXT, token TEXT NOT NULL, expires REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS sale(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);
@@ -76,6 +76,11 @@ class Store:
             c.commit()
             with c:
                 c.execute('BEGIN IMMEDIATE')
+                # Older databases predate display units: add the columns; '' means the default unit.
+                columns={row[1] for row in c.execute('PRAGMA table_info(product)')}
+                for column in ('display_unit','pack_size'):
+                    if column not in columns:
+                        c.execute(f"ALTER TABLE product ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
                 local_totals.initialize(c)
                 local_sync.initialize(c)
     def connect(self):
@@ -85,17 +90,26 @@ class Store:
         c.create_function('hisaab_casefold', 1, str.casefold, deterministic=True)
         c.create_function('hisaab_add_int', 3, local_totals.add_int, deterministic=True)
         return c
-    def add_product(self,n,unit,price,stock,threshold):
-        n=name(n)
-        if unit not in ('g','ml','unit'): raise Conflict('Unit must be g, ml or unit.')
-        for x in (price,stock,threshold): integer(x)
-        if price==0: raise Conflict('Price must be positive.')
-        p={'id':str(uuid.uuid4()),'name':n,'unit':unit,'price':price,'stock':stock,'threshold':threshold,'basis':1 if unit=='unit' else 1000}
+    def add_product(self,n,unit,price,stock,threshold,display_unit=None,pack_size=''):
+        p=new_product(n,unit,price,stock,threshold,display_unit,pack_size)
         try:
             with closing(self.connect()) as c,c:
-                c.execute('INSERT INTO product VALUES(:id,:name,:unit,:price,:stock,:threshold,:basis)',p)
+                c.execute('INSERT INTO product(id,name,unit,price,stock,threshold,basis,display_unit,pack_size) '
+                          'VALUES(:id,:name,:unit,:price,:stock,:threshold,:basis,:display_unit,:pack_size)',p)
         except sqlite3.IntegrityError as e: raise Conflict('Product name already exists.') from e
         return p
+    def update_product(self,product_id,changes):
+        pid=record_id(product_id)
+        try:
+            with closing(self.connect()) as c,c:
+                c.execute('BEGIN IMMEDIATE')
+                row=c.execute('SELECT * FROM product WHERE id=?',(pid,)).fetchone()
+                if row is None: raise Conflict('Unknown product.')
+                edit=product_changes(dict(row),changes)
+                # Column names come from the PRODUCT_EDITS allow-list, never from the request.
+                c.execute(f"UPDATE product SET {','.join(f'{k}=:{k}' for k in edit)} WHERE id=:id",{**edit,'id':pid})
+                return dict(c.execute('SELECT * FROM product WHERE id=?',(pid,)).fetchone())
+        except sqlite3.IntegrityError as e: raise Conflict('Product name already exists.') from e
     def add_customer(self,n,limit=0):
         n=name(n); integer(limit)
         p={'id':str(uuid.uuid4()),'name':n,'balance':0,'credit_limit':limit}
@@ -403,6 +417,57 @@ class Store:
             row=c.execute("SELECT payload FROM briefing WHERE id='latest'").fetchone()
             return json.loads(row['payload']) if row else None
 
+PRODUCT_EDITS = ('name', 'price', 'threshold', 'display_unit', 'pack_size')
+_UNIT_FAMILY = ('That unit does not fit this product: weight uses kg or g, volume uses l or ml, '
+                'counted goods use pcs, packet or box.')
+
+
+def product_display(unit, display_unit, pack_size):
+    """Validated (display_unit, pack_size); the display unit must belong to the stored unit's family."""
+    if pack_size is not None and not isinstance(pack_size, str):
+        raise Conflict('Pack size is short text such as 100 g or 1 L (up to 20 characters).')
+    display = units.default_display(unit) if display_unit in (None, '') else display_unit
+    try:
+        if not isinstance(display, str) or units.base_unit(display) != unit:
+            raise Conflict(_UNIT_FAMILY)
+        return display, units.clean_pack_size(pack_size)
+    except Conflict:
+        raise
+    except ValueError as e:
+        raise Conflict(str(e)) from None
+
+
+def new_product(n, unit, price, stock, threshold, display_unit=None, pack_size=''):
+    """Shared add-product policy for both stores."""
+    n = name(n if isinstance(n, str) else '')
+    if unit not in ('g', 'ml', 'unit'): raise Conflict('Unit must be g, ml or unit.')
+    for x in (price, stock, threshold): integer(x)
+    if price == 0: raise Conflict('Price must be positive.')
+    display, pack = product_display(unit, display_unit, pack_size)
+    return {'id': str(uuid.uuid4()), 'name': n, 'unit': unit, 'price': price, 'stock': stock, 'threshold': threshold,
+            'basis': 1 if unit == 'unit' else 1000, 'display_unit': display, 'pack_size': pack}
+
+
+def product_changes(row, changes):
+    """Shared edit policy: a validated subset of name, price, threshold, display_unit and pack_size.
+    Stock and the stored unit never change here (stock moves only through Receive stock)."""
+    if not isinstance(changes, dict) or not changes or any(key not in PRODUCT_EDITS for key in changes):
+        raise Conflict('Edit only the name, price, unit, pack size or low-stock threshold.')
+    edit = {}
+    if 'name' in changes:
+        edit['name'] = name(changes['name'] if isinstance(changes['name'], str) else '')
+    if 'price' in changes:
+        edit['price'] = integer(changes['price'], 1)
+    if 'threshold' in changes:
+        edit['threshold'] = integer(changes['threshold'])
+    if 'display_unit' in changes or 'pack_size' in changes:
+        display, pack = product_display(row['unit'], changes.get('display_unit', units.display_of(row)),
+                                        changes.get('pack_size', row.get('pack_size') or ''))
+        if 'display_unit' in changes: edit['display_unit'] = display
+        if 'pack_size' in changes: edit['pack_size'] = pack
+    return edit
+
+
 def action_preview(read,kind,entity_id,amount):
     amount=integer(amount,1)
     if kind not in ('repayment','restock'):raise Conflict('Unsupported operation.')
@@ -465,17 +530,14 @@ def iso_time(seconds):
     return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat()
 
 
-def quantity_label(quantity, unit):
-    if unit == 'unit':
-        return f"{quantity} pc" if quantity == 1 else f"{quantity} pcs"
-    small, large = ('g', 'kg') if unit == 'g' else ('ml', 'L')
-    if quantity < 1000:
-        return f"{quantity} {small}"
-    return f"{(Decimal(quantity) / 1000).normalize():f} {large}"
+def quantity_label(quantity, unit, display=None):
+    """Human quantity; display is the product's display unit (old products: kg / L / pcs)."""
+    return units.quantity_label(quantity, unit, display)
 
 
 def sale_summary(items):
-    return ', '.join(f"{item['name']} {quantity_label(item['quantity'], item['unit'])}" for item in items)
+    return ', '.join(f"{item['name']} {quantity_label(item['quantity'], item['unit'], item.get('display_unit'))}"
+                     for item in items)
 
 
 def ledger_entries(sales, movements, limit=100):

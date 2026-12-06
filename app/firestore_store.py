@@ -6,7 +6,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 from app.core import (Conflict, TransactionBusy, integer, name, sale_inputs, price_sale, action_preview,
                       record_id as uid, versioned_preview, customer_public, ledger_entries, void_inputs,
-                      void_plan, void_record, void_marks, void_result, void_replay)
+                      void_plan, void_record, void_marks, void_result, void_replay, new_product, product_changes)
 
 ZERO={'sale_count':0,'total_sales':0,'cash_sales':0,'credit_sales':0,'repayments':0,'outstanding':0,'product_count':0,'customer_count':0}
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
@@ -59,13 +59,26 @@ class FirestoreStore:
 
         return versioned_preview(read, price_sale, req, customer_id, quantities)
 
-    def add_product(self,n,unit,price,stock,threshold):
-        n=name(n)
-        if unit not in ('g','ml','unit'): raise Conflict('Invalid stock unit.')
-        for x in (price,stock,threshold): integer(x)
-        if price==0: raise Conflict('Price must be positive.')
-        p={'id':str(uuid.uuid4()),'name':n,'unit':unit,'price':price,'stock':stock,'threshold':threshold,'basis':1 if unit=='unit' else 1000}
-        return self._add('products',p,'product_count')
+    def add_product(self,n,unit,price,stock,threshold,display_unit=None,pack_size=''):
+        return self._add('products',new_product(n,unit,price,stock,threshold,display_unit,pack_size),'product_count')
+    def update_product(self,product_id,changes):
+        ref=self.ref('products',product_id)
+        def work(tx):
+            row=get(ref,tx)
+            if not row: raise Conflict('Unknown product.')
+            edit=product_changes(row,changes)
+            old_name,new_name=row['name'].casefold(),edit.get('name',row['name']).casefold()
+            if new_name!=old_name:
+                # Move the uniqueness entry in the same transaction; all reads happen before writes.
+                old_ref=self.col('names').document(digest('products:'+old_name))
+                new_ref=self.col('names').document(digest('products:'+new_name))
+                old_entry,taken=get_pair(tx,old_ref,new_ref)
+                if taken: raise Conflict('Name already exists.')
+                if old_entry and old_entry.get('id')==row['id']: tx.delete(old_ref)
+                tx.create(new_ref,{'id':row['id']})
+            tx.update(ref,edit)
+            return {**row,**edit}
+        return self.tx(work)
     def add_customer(self,n,limit=0):
         p={'id':str(uuid.uuid4()),'name':name(n),'balance':0,'credit_limit':integer(limit)}
         return self._add('customers',p,'customer_count')
