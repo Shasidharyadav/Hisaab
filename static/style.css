@@ -135,3 +135,6 @@ h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(34px,9.4vw,58px);
 @media(max-width:360px){.detail-actions{grid-template-columns:1fr}.history-end{max-width:52%}}
 /* Non-blocking draft warnings, e.g. over credit limit. */
 .draft-warning{margin-top:8px;padding:9px 12px;border-radius:12px;background:#fff6dc;color:#7a5200;font-size:13px;font-weight:600}
+
+/* Reviewer guidance: public information only; never display login secrets. */
+.reviewer-access{margin-top:20px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--soft);color:var(--ink);font-size:13px;line-height:1.5;overflow-wrap:anywhere}.reviewer-access strong{display:block;margin-bottom:6px;font-size:14px}.reviewer-access p{margin:6px 0 0;color:var(--muted)}
