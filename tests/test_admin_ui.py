@@ -72,9 +72,28 @@ def test_admin_toggle_hidden_in_local_mode(browser, server):
     expect(page.locator('#main')).to_be_visible()
     expect(page.locator('#authMode')).to_have_count(1)
     expect(page.locator('#authMode')).to_be_hidden()
+    expect(page.locator('#reviewerAccess')).to_be_hidden()
     expect(page.locator('#page-admin')).to_have_count(1)
     expect(page.locator('#page-admin')).to_be_hidden()
     assert page.request.get(server + '/api/admin/session').status == 404
+
+
+def test_reviewer_notice_on_sign_in(browser, server):
+    page = browser.new_page(viewport={'width': 320, 'height': 740})
+    calls = []
+    production(page, calls)
+    page.goto(server)
+    notice = page.locator('#reviewerAccess')
+    expect(notice).to_be_visible()
+    expect(notice).to_contain_text('slide 15')
+    expect(notice).to_contain_text('Shop login')
+    expect(notice).to_contain_text('Admin access instructions')
+    expect(notice).to_contain_text('AI usage and session limits')
+    page.click('[data-auth-mode=admin]')
+    expect(notice).to_be_visible()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    assert not calls
+    page.close()
 
 
 def test_shop_mode_is_default_and_posts_shop_login(browser, server):
