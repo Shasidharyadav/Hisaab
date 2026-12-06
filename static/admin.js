@@ -49,6 +49,12 @@ body.admin-mode>:not(#page-admin):not(#notice){display:none!important}
 .admin-member span{display:block;overflow-wrap:anywhere}
 .admin-badge{display:inline-block!important;margin-top:3px;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--forest)}
 .admin-badge.off{background:#f6e3df;color:var(--danger)}
+.admin-member-actions{display:flex;flex-wrap:wrap;gap:8px}
+.admin-dialog{width:min(440px,calc(100vw - 24px));max-width:none;box-sizing:border-box;border:1px solid var(--line);border-radius:var(--radius);padding:18px;background:var(--white);color:var(--ink)}
+.admin-dialog::backdrop{background:rgba(0,0,0,.35)}
+.admin-dialog form{display:grid;gap:12px;margin-top:12px}
+.admin-dialog label{font-weight:620}
+.admin-actions{display:flex;flex-wrap:wrap;gap:8px}
 `;
 
 async function request(path, body) {
@@ -69,6 +75,19 @@ async function request(path, body) {
     throw error;
   }
   return data;
+}
+
+// Show/Hide button for a password input; returns show(bool). Starts hidden.
+function passwordToggle(input, toggle) {
+  const show = (visible) => {
+    input.type = visible ? "text" : "password";
+    toggle.textContent = visible ? "Hide" : "Show";
+    toggle.setAttribute("aria-pressed", String(visible));
+    toggle.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+  };
+  toggle.onclick = () => show(input.type === "password");
+  show(false);
+  return show;
 }
 
 function el(tag, className, text) {
@@ -101,6 +120,7 @@ export function initAdmin({ note }) {
   function ended() {
     // Session expired or revoked: return to the sign-in screen in admin mode.
     me = overview = null;
+    if ($("adminResetDialog").open) $("adminResetDialog").close();
     document.body.classList.remove("admin-mode");
     $("page-admin").hidden = true;
     $("authGate").hidden = false;
@@ -147,6 +167,11 @@ export function initAdmin({ note }) {
     info.append(el("span", "admin-badge" + (off ? " off" : ""), `${member.role === "operator" ? "Operator" : "Owner"} · ${off ? "Disabled" : "Active"}`));
     li.append(info);
     if (!me || member.email !== me.email) {
+      const actions = el("div", "admin-member-actions");
+      const reset = el("button", "secondary", "Reset password");
+      reset.type = "button";
+      reset.setAttribute("aria-label", `Reset password for ${member.email || member.uid}`);
+      reset.onclick = () => openReset(member);
       const button = el("button", "secondary", off ? "Enable" : "Disable");
       button.type = "button";
       button.setAttribute("aria-label", `${off ? "Enable" : "Disable"} ${member.email || member.uid}`);
@@ -158,10 +183,68 @@ export function initAdmin({ note }) {
           button.disabled = false;
         }
       };
-      li.append(button);
+      actions.append(reset, button);
+      li.append(actions);
     }
     return li;
   }
+
+  // -- Reset password dialog (the password is only sent to the server, never kept or shown) --
+  const resetDialog = $("adminResetDialog");
+  const resetField = $("adminResetPassword");
+  const resetResult = $("adminResetResult");
+  const showResetPassword = passwordToggle(resetField, $("adminResetToggle"));
+  let resetTarget = null;
+  let resetBusy = false;
+
+  function resetStatus(text, kind = "") {
+    resetResult.textContent = text;
+    resetResult.className = "admin-status" + (kind ? " " + kind : "");
+  }
+
+  function openReset(member) {
+    resetTarget = member;
+    $("adminResetWho").textContent = `For ${member.email || member.uid}`;
+    resetField.value = "";
+    showResetPassword(false);
+    resetStatus("");
+    if (!resetDialog.open) resetDialog.showModal();
+    resetField.focus();
+  }
+
+  resetDialog.addEventListener("close", () => {
+    resetField.value = "";
+    showResetPassword(false);
+    resetTarget = null;
+  });
+  $("adminResetCancel").onclick = () => resetDialog.close();
+  $("adminResetForm").onsubmit = async (event) => {
+    event.preventDefault();
+    if (resetBusy || !resetTarget) return;
+    const target = resetTarget;
+    const password = resetField.value;
+    if (password.length < 8 || password.length > 128) {
+      resetStatus("Use 8 to 128 characters.", "error");
+      resetField.focus();
+      return;
+    }
+    const submit = event.target.querySelector("button[type=submit]");
+    resetBusy = submit.disabled = true;
+    resetStatus("");
+    try {
+      await call(`users/${encodeURIComponent(target.uid)}/password`, { password });
+      resetField.value = "";
+      showResetPassword(false);
+      resetStatus(
+        `Password reset for ${target.email || target.uid}. They were signed out everywhere; share the new password with them privately.`,
+        "ok",
+      );
+    } catch (e) {
+      if (e.status !== 401) resetStatus(e.message, "error");
+    } finally {
+      resetBusy = submit.disabled = false;
+    }
+  };
 
   function shopItem(shop) {
     const li = el("li", "admin-shop");
@@ -242,16 +325,7 @@ export function initAdmin({ note }) {
     location.reload();
   };
 
-  const password = $("adminOwnerPassword");
-  const toggle = $("adminPasswordToggle");
-  const showPassword = (show) => {
-    password.type = show ? "text" : "password";
-    toggle.textContent = show ? "Hide" : "Show";
-    toggle.setAttribute("aria-pressed", String(show));
-    toggle.setAttribute("aria-label", show ? "Hide password" : "Show password");
-  };
-  toggle.onclick = () => showPassword(password.type === "password");
-  showPassword(false);
+  const showPassword = passwordToggle($("adminOwnerPassword"), $("adminPasswordToggle"));
 
   $("adminCreateForm").onsubmit = async (event) => {
     event.preventDefault();

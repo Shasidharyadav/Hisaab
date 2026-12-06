@@ -160,9 +160,13 @@ class FakeAuth:
         self.users.pop(uid)
         self.passwords.pop(uid)
 
-    def update_user(self, uid, *, disabled=None, app=None):
-        self.get_user(uid).disabled = bool(disabled)
-        return self.users[uid]
+    def update_user(self, uid, *, disabled=None, password=None, app=None):
+        user = self.get_user(uid)
+        if disabled is not None:
+            user.disabled = bool(disabled)
+        if password is not None:
+            self.passwords[uid] = password
+        return user
 
     def revoke_refresh_tokens(self, uid, app=None):
         self.revoked_at[uid] = next(self.clock)
@@ -466,6 +470,85 @@ def test_admin_cannot_disable_self_and_unknown_users_404(env):
     assert env.client.post(f'/api/admin/users/{env.owner.uid}/disable', json={}, headers={'Origin': 'https://evil.example'}).status_code == 403
 
 
+# ---- Reset password -------------------------------------------------------
+NEW_PASSWORD = 'fresh-Pass-4821'
+
+
+def test_reset_password_sets_password_ends_sessions_and_audits(env, caplog):
+    assert shop_login(env).status_code == 200
+    owner_cookie = env.client.cookies.get(COOKIE)
+    env.client.cookies.clear()
+    assert admin_login(env).status_code == 200
+    with caplog.at_level('DEBUG'):
+        r = env.client.post(f'/api/admin/users/{env.owner.uid}/password', json={'password': NEW_PASSWORD}, headers=ORIGIN)
+    assert r.status_code == 200, r.text
+    assert r.json() == {'uid': env.owner.uid, 'email': 'owner@example.com', 'role': 'owner', 'active': True, 'disabled': False}
+    assert NEW_PASSWORD not in r.text
+    assert env.auth.passwords[env.owner.uid] == NEW_PASSWORD
+    assert env.owner.uid in env.auth.revoked_at
+    # The owner's existing shop session ends; only the new password signs in.
+    shop = TestClient(main.app, base_url='https://hisaab.example')
+    shop.cookies.set(COOKIE, owner_cookie)
+    assert shop.get('/api/session').status_code == 401
+    assert ('admin', {'operation': 'reset_password', 'actor': env.boss.uid, 'subject': env.owner.uid}) in env.audit
+    assert NEW_PASSWORD not in json.dumps(env.audit) and 'owner@example.com' not in json.dumps(env.audit)
+    assert NEW_PASSWORD not in caplog.text
+    env.client.cookies.clear()
+    assert shop_login(env).status_code == 401
+    assert shop_login(env, password=NEW_PASSWORD).status_code == 200
+
+
+@pytest.mark.parametrize('body', [{'password': 'Qz7%k-1'}, {'password': 'x' * 129}, {},
+                                  {'password': NEW_PASSWORD, 'uid': 'other'}, {'password': 12345678}])
+def test_reset_password_validation_never_echoes(env, body):
+    assert admin_login(env).status_code == 200
+    r = env.client.post(f'/api/admin/users/{env.owner.uid}/password', json=body, headers=ORIGIN)
+    assert r.status_code == 422
+    if isinstance(body.get('password'), str):
+        assert body['password'] not in r.text
+    assert env.auth.passwords[env.owner.uid] == 'owner-pass-1'
+    assert env.owner.uid not in env.auth.revoked_at
+
+
+def test_reset_password_guards(env):
+    path = f'/api/admin/users/{env.owner.uid}/password'
+    body = {'password': NEW_PASSWORD}
+    # Shop sessions and other origins cannot reach it.
+    assert shop_login(env).status_code == 200
+    assert env.client.post(path, json=body, headers=ORIGIN).status_code == 401
+    env.client.cookies.clear()
+    assert admin_login(env).status_code == 200
+    assert env.client.post(path, json=body, headers={'Origin': 'https://evil.example'}).status_code == 403
+    assert env.client.post('/api/admin/users/nobody/password', json=body, headers=ORIGIN).status_code == 404
+    loner = env.auth.add('loner@example.com', 'password-1')
+    assert env.client.post(f'/api/admin/users/{loner.uid}/password', json=body, headers=ORIGIN).status_code == 404
+    # Platform admins (another admin, or yourself) are not reset from the panel.
+    other = env.auth.add('other-admin@example.com', 'other-admin-1')
+    env.db.collection('platform_admins').document(h(other.uid)).set({'active': True, 'email': other.email})
+    env.db.collection('memberships').document(h(other.uid)).set({'shop_id': env.shop_id, 'role': 'owner', 'active': True})
+    env.db.collection('memberships').document(h(env.boss.uid)).set({'shop_id': env.shop_id, 'role': 'owner', 'active': True})
+    for target in (other, env.boss):
+        r = env.client.post(f'/api/admin/users/{target.uid}/password', json=body, headers=ORIGIN)
+        assert r.status_code == 403 and NEW_PASSWORD not in r.text
+        assert target.uid not in env.auth.revoked_at
+    assert env.auth.passwords[other.uid] == 'other-admin-1' and env.auth.passwords[env.boss.uid] == 'admin-pass-1'
+    assert ('admin', {'operation': 'reset_password', 'actor': env.boss.uid, 'subject': other.uid, 'status': 'rejected'}) in env.audit
+    assert env.auth.passwords[env.owner.uid] == 'owner-pass-1'
+
+
+def test_reset_password_service_failure_is_503_without_password(env, monkeypatch):
+    assert admin_login(env).status_code == 200
+
+    def failing(uid, **kw):
+        raise RuntimeError('auth backend down ' + str(kw.get('password')))
+    monkeypatch.setattr(env.auth, 'update_user', failing)
+    r = env.client.post(f'/api/admin/users/{env.owner.uid}/password', json={'password': NEW_PASSWORD}, headers=ORIGIN)
+    assert r.status_code == 503 and NEW_PASSWORD not in r.text
+    assert env.owner.uid not in env.auth.revoked_at
+    assert ('admin', {'operation': 'reset_password', 'actor': env.boss.uid, 'subject': env.owner.uid, 'status': 'error'}) in env.audit
+    assert NEW_PASSWORD not in json.dumps(env.audit)
+
+
 def test_admin_audit_event_is_privacy_safe(monkeypatch):
     entries = []
     monkeypatch.setattr(observability.LOG, 'info', lambda s: entries.append(json.loads(s)))
@@ -489,4 +572,5 @@ def test_local_mode_admin_routes_404(monkeypatch, tmp_path):
     assert c.post('/api/admin/logout', json={}, headers=origin).status_code == 404
     assert c.post('/api/admin/shops', json={'shop_name': 'A', 'owner_email': 'a@example.com', 'owner_password': 'long-enough'}, headers=origin).status_code == 404
     assert c.post('/api/admin/users/abc/disable', json={}, headers=origin).status_code == 404
+    assert c.post('/api/admin/users/abc/password', json={'password': 'long-enough'}, headers=origin).status_code == 404
     assert c.get('/api/config').json()['authentication_required'] is False
