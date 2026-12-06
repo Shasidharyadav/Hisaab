@@ -554,3 +554,15 @@ def test_stock_summary_reaches_model_in_the_display_unit(tmp_path):
     store.add_product('Colgate 100g', 'unit', 5500, 20, 5, display_unit='packet', pack_size='100 g')
     row = ToolRegistry(store).invoke_for_model('business_report', {'kind': 'stock_summary'})['products'][0]
     assert row['stock'] == '20 packets' and row['quantity'] == '20 packets' and row['threshold'] == '5 packets'
+
+
+def test_remembered_names_are_used_only_when_the_owner_refers_to_them():
+    """Real Gemini, 2026-12-06: 'Sell 1 toothpaste' reused the remembered customer and size."""
+    from hisaab_agent.agent import POLICY
+    from hisaab_agent.tools import references_note
+    note = references_note({'customer': {'id': '1', 'name': 'Ramesh'},
+                            'products': [{'id': '2', 'name': 'Colgate', 'unit': 'unit'}]})
+    for text in (note, POLICY):
+        assert 'only when the owner refers to them' in text
+        assert 'names no customer is a walk-in sale' in text
+        assert 'matches several products' in text
