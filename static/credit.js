@@ -9,7 +9,9 @@ const PAGE = 100;
 let listLimit = PAGE, listKey = '';
 let detail = null;      // {customer, token} while the customer sheet shows a customer
 let undo = null;        // {saleId, requestId, returnTo} while the undo dialog is open
-let undoBusy = false, limitBusy = false;
+let undoBusy = false, editBusy = false, deleteBusy = false;
+let removal = null;     // {id, name} while the delete-customer dialog is open
+let similarConfirmed = null; // folded name the owner chose to add despite a similar existing name
 
 function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -24,8 +26,30 @@ const overLimit = c => c.credit_limit > 0 && c.balance > c.credit_limit;
 const limitText = c => c.credit_limit > 0 ? money(c.credit_limit) : t('No limit');
 const initials = name => name.trim().split(/\s+/).slice(0, 2).map(n => n[0] || '').join('').toUpperCase() || '?';
 const plural = (n, one, many) => n + ' ' + t(n === 1 ? one : many);
-// Undo sale and credit limits are owner-only on the server; staff (operators) do not see them.
+// Undo sale and customer edit/delete are owner-only on the server; staff (operators) do not see them.
 const isOwner = () => !ctx.isOwner || ctx.isOwner();
+const PHONE = /^[0-9+\- ]{0,20}$/;
+const squash = text => String(text ?? '').trim().replace(/\s+/g, ' ');
+
+// app.js's api() only POSTs and drops extra error fields; customer edit/delete need PATCH/DELETE
+// and the 409 "similar" list. A 401 is handed back to api() so it locks the app as usual.
+async function request(method, path, body) {
+    const options = {method, headers: {}};
+    if (body !== undefined) { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(body); }
+    const r = await fetch('/api/' + path, options);
+    let data = {};
+    try { data = await r.json(); } catch {}
+    if (r.status === 401) {
+        await ctx.api('session').catch(() => {});
+        throw Error(t('Session expired. Sign in again.'));
+    }
+    if (!r.ok) {
+        const error = Error(typeof data.detail === 'string' ? data.detail : t('Request failed.'));
+        error.status = r.status; error.data = data;
+        throw error;
+    }
+    return data;
+}
 
 function emptyState(host, title, hint) {
     const box = el('div', 'empty');
@@ -115,7 +139,7 @@ export function openCustomer(id) {
     const customer = customers().find(c => c.id === id);
     if (!customer) return;
     detail = {customer, token: 0};
-    hideLimitForm();
+    hideEditForm();
     renderDetailHead();
     ctx.openSheet('customerDetail');
     loadLedger();
@@ -128,8 +152,19 @@ function renderDetailHead() {
     $('detailBalance').classList.toggle('over', over);
     $('detailLimit').textContent = limitText(c);
     $('detailOver').hidden = !over;
-    $('editLimit').hidden = !isOwner();
-    if (!isOwner()) hideLimitForm();
+    const phone = $('detailPhone');
+    phone.hidden = !c.phone;
+    phone.textContent = c.phone || '';
+    phone.href = c.phone ? 'tel:' + c.phone.replace(/[\s-]/g, '') : '#';
+    if (c.phone) phone.setAttribute('aria-label', t('Call') + ' ' + c.name + ' ' + c.phone);
+    $('detailManage').hidden = !isOwner();
+    if (!isOwner()) hideEditForm();
+    // Only a customer who owes nothing can be deleted (the server enforces the same rule).
+    const owes = c.balance !== 0;
+    $('deleteCustomer').disabled = owes;
+    $('deleteCustomer').setAttribute('aria-label', t('Delete') + ' ' + c.name);
+    $('deleteHint').hidden = !owes;
+    $('deleteHint').textContent = owes ? t('Collect') + ' ' + money(c.balance) + ' ' + t('before deleting.') : '';
     $('detailStatus').textContent = c.balance > 0 ? (over ? t('Over the credit limit') : t('Owes you')) : t('No dues');
     $('detailRepay').setAttribute('aria-label', t('Record payment from') + ' ' + c.name);
     $('detailSale').setAttribute('aria-label', t('New credit sale for') + ' ' + c.name);
@@ -205,20 +240,23 @@ function ledgerEntry(e) {
     return item;
 }
 
-function showLimitForm() {
+/* ---------- Customer sheet: edit details (name, phone, credit limit) ---------- */
+
+function showEditForm() {
     const c = detail.customer;
-    $('limitForm').hidden = false;
-    $('editLimit').setAttribute('aria-expanded', 'true');
+    $('customerEditForm').hidden = false;
+    $('editCustomer').setAttribute('aria-expanded', 'true');
+    $('editName').value = c.name;
+    $('editPhone').value = c.phone || '';
     $('limitInput').value = c.credit_limit > 0 ? String(c.credit_limit / 100) : '';
-    $('limitError').textContent = '';
-    $('limitInput').focus();
-    $('limitInput').select?.();
+    $('editError').textContent = '';
+    $('editName').focus();
 }
 
-function hideLimitForm() {
-    $('limitForm').hidden = true;
-    $('editLimit').setAttribute('aria-expanded', 'false');
-    $('limitError').textContent = '';
+function hideEditForm() {
+    $('customerEditForm').hidden = true;
+    $('editCustomer').setAttribute('aria-expanded', 'false');
+    $('editError').textContent = '';
 }
 
 function parseRupees(input) {
@@ -231,27 +269,106 @@ function parseRupees(input) {
     return Number.isSafeInteger(paise) ? paise : null;
 }
 
-async function saveLimit(event) {
+function invalid(message, field) {
+    $('editError').textContent = t(message);
+    field.focus();
+}
+
+async function saveEdit(event) {
     event.preventDefault();
-    if (limitBusy || !detail || !isOwner()) return;
-    const paise = parseRupees($('limitInput')), error = $('limitError'), button = $('limitForm').querySelector('button[type=submit]');
-    error.textContent = '';
-    if (paise === null) { error.textContent = t('Enter a valid amount in rupees (0 or more), or leave it blank for no limit.'); $('limitInput').focus(); return; }
-    limitBusy = true; button.disabled = true; button.setAttribute('aria-busy', 'true');
-    const id = detail.customer.id;
+    if (editBusy || !detail || !isOwner()) return;
+    const c = detail.customer, button = $('customerEditForm').querySelector('button[type=submit]');
+    const nameValue = squash($('editName').value), phone = squash($('editPhone').value), paise = parseRupees($('limitInput'));
+    $('editError').textContent = '';
+    if (!nameValue || nameValue.length > 120) return invalid('Enter a name (up to 120 characters).', $('editName'));
+    if (!PHONE.test(phone) || (phone && !/\d/.test(phone))) return invalid('Phone may use digits, +, spaces and - (up to 20).', $('editPhone'));
+    if (paise === null) return invalid('Enter a valid amount in rupees (0 or more), or leave it blank for no limit.', $('limitInput'));
+    // Send only what changed, so a limit edit cannot race a rename made elsewhere.
+    const changes = {};
+    if (nameValue !== c.name) changes.name = nameValue;
+    if (phone !== (c.phone || '')) changes.phone = phone;
+    if (paise !== c.credit_limit) changes.credit_limit = paise;
+    if (!Object.keys(changes).length) { hideEditForm(); $('editCustomer').focus(); return; }
+    editBusy = true; button.disabled = true; button.setAttribute('aria-busy', 'true');
+    const id = c.id;
     try {
-        const updated = await ctx.api('customers/' + encodeURIComponent(id) + '/limit', {credit_limit: paise});
+        const updated = await request('PATCH', 'customers/' + encodeURIComponent(id), changes);
         if (detail?.customer.id === id) {
-            detail.customer = {...detail.customer, ...updated, credit_limit: updated?.credit_limit ?? paise};
-            renderDetailHead(); hideLimitForm(); $('editLimit').focus();
+            // The server omits an empty phone; keep the sheet in step with what was saved.
+            detail.customer = {...detail.customer, ...updated, phone: updated?.phone || ''};
+            renderDetailHead(); hideEditForm(); $('editCustomer').focus();
         }
-        ctx.note(paise ? t('Credit limit updated.') : t('Credit limit removed. No limit for this customer.'));
-        await ctx.refresh().catch(() => ctx.note(t('Credit limit updated. Refresh to see updated totals.')));
+        const limitOnly = Object.keys(changes).length === 1 && 'credit_limit' in changes;
+        ctx.note(!limitOnly ? t('Customer details saved.')
+            : paise ? t('Credit limit updated.') : t('Credit limit removed. No limit for this customer.'));
+        await ctx.refresh().catch(() => ctx.note(t('Saved. Refresh to see the updated list.')));
     } catch (err) {
-        error.textContent = err.message;
+        $('editError').textContent = err.message;
     } finally {
-        limitBusy = false; button.disabled = false; button.removeAttribute('aria-busy');
+        editBusy = false; button.disabled = false; button.removeAttribute('aria-busy');
     }
+}
+
+/* ---------- Delete customer (only at ₹0 balance) ---------- */
+
+function openDelete() {
+    if (!detail || !isOwner() || detail.customer.balance !== 0 || deleteBusy) return;
+    removal = {id: detail.customer.id, name: detail.customer.name};
+    $('deleteCustomerName').textContent = removal.name;
+    $('deleteCustomerError').textContent = '';
+    $('deleteCustomerConfirm').disabled = false;
+    ctx.openSheet('deleteCustomer');
+    $('deleteCustomerConfirm').focus();
+}
+
+async function confirmDelete() {
+    if (deleteBusy || !removal) return;
+    const current = removal, button = $('deleteCustomerConfirm');
+    deleteBusy = true; button.disabled = true; button.setAttribute('aria-busy', 'true');
+    $('deleteCustomerError').textContent = '';
+    try {
+        await request('DELETE', 'customers/' + encodeURIComponent(current.id));
+        removal = null;
+        if (detail?.customer.id === current.id) detail = null;
+        ctx.closeSheet('deleteCustomer');
+        ctx.note(current.name + ' ' + t('deleted. Past sales stay in Activity.'));
+        await ctx.refresh().catch(() => ctx.note(t('Customer deleted. Refresh to see the updated list.')));
+    } catch (err) {
+        $('deleteCustomerError').textContent = err.message;
+    } finally {
+        deleteBusy = false; button.disabled = false; button.removeAttribute('aria-busy');
+    }
+}
+
+/* ---------- Add customer: "Similar: Ravi Kumar. Add anyway?" ---------- */
+
+const folded = text => squash(text).toLocaleLowerCase();
+
+function hideSimilar() {
+    $('similarPrompt').hidden = true;
+    $('similarText').textContent = '';
+}
+
+// Called by app.js's form('customer', ...) wrapper; returning false keeps the sheet open.
+export async function addCustomer(f, form) {
+    const body = {name: f.get('name'), credit_limit: Math.round(Number(f.get('limit')) * 100)};
+    if (similarConfirmed !== null && similarConfirmed === folded(body.name)) body.confirm_similar = true;
+    try {
+        await request('POST', 'customers', body);
+    } catch (err) {
+        const similar = err.data?.similar;
+        if (err.status === 409 && Array.isArray(similar) && similar.length) {
+            $('similarText').textContent = t('Similar') + ': ' + similar.join(', ') + '. ' + t('Add anyway?');
+            $('similarPrompt').hidden = false;
+            $('similarAdd').focus();
+            return false;
+        }
+        throw err;
+    }
+    similarConfirmed = null;
+    hideSimilar();
+    form.reset();
+    ctx.note(t('Customer saved.'));
 }
 
 function startPayment() {
@@ -280,7 +397,8 @@ export function renderCreditHistory() {
     const names = new Map([...state.products, ...state.customers].map(x => [x.id, x.name]));
     const rows = [
         ...state.sales.map(record => ({sale: record, title: record.sale.customer + ' · ' + record.sale.items.map(i => i.name).join(', ') + ' · Sale', value: money(record.sale.total)})),
-        ...state.movements.map(x => ({title: (names.get(x.entity_id) || 'Record') + ' · ' + (x.kind === 'void' ? t('Sale undone') : x.kind),
+        // A deleted customer's movements fall back to the name stored on the record (undo has one).
+        ...state.movements.map(x => ({title: (names.get(x.entity_id) || x.customer || 'Record') +' · ' + (x.kind === 'void' ? t('Sale undone') : x.kind),
             value: x.kind === 'repayment' ? money(x.amount) : x.kind === 'void' ? '−' + money(x.amount) : '+' + x.amount})),
     ].filter(r => (r.title + ' ' + r.value + (r.sale && isVoided(r.sale) ? ' undone' : '')).toLowerCase().includes(query));
     host.replaceChildren();
@@ -372,9 +490,22 @@ function wireHeaderSignOut() {
 
 export function initCredit(options) {
     ctx = options;
-    $('editLimit').onclick = () => $('limitForm').hidden ? showLimitForm() : hideLimitForm();
-    $('cancelLimit').onclick = () => { hideLimitForm(); $('editLimit').focus(); };
-    $('limitForm').addEventListener('submit', saveLimit);
+    $('editCustomer').onclick = () => $('customerEditForm').hidden ? showEditForm() : hideEditForm();
+    $('cancelEdit').onclick = () => { hideEditForm(); $('editCustomer').focus(); };
+    $('customerEditForm').addEventListener('submit', saveEdit);
+    $('deleteCustomer').onclick = openDelete;
+    $('deleteCustomerConfirm').onclick = confirmDelete;
+    $('sheet-deleteCustomer').addEventListener('cancel', event => { if (deleteBusy) event.preventDefault(); });
+    // "Keep customer" / close goes back to that customer; a successful delete clears `removal` first.
+    $('sheet-deleteCustomer').addEventListener('close', () => {
+        if (!removal || deleteBusy) return;
+        const back = removal.id; removal = null;
+        openCustomer(back);
+    });
+    const nameField = $('customer').elements.name;
+    nameField.addEventListener('input', () => { similarConfirmed = null; hideSimilar(); });
+    $('similarAdd').onclick = () => { similarConfirmed = folded(nameField.value); $('customer').requestSubmit(); };
+    $('sheet-customer').addEventListener('close', () => { similarConfirmed = null; hideSimilar(); });
     $('detailRepay').onclick = startPayment;
     $('detailSale').onclick = startSale;
     $('undoSaleForm').addEventListener('submit', confirmUndo);

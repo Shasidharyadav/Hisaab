@@ -1,7 +1,7 @@
 import {tr,initLocalization} from './i18n.js';
 import {WakeWord} from './wake.js';
 import {initSetup} from './setup.js';
-import {initCredit,renderCreditCustomers,renderCreditHistory} from './credit.js';
+import {initCredit,renderCreditCustomers,renderCreditHistory,addCustomer} from './credit.js';
 import {initAdmin} from './admin.js';
 const $=id=>document.getElementById(id), money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(n/100);
 let providerCaps={},speechFallback=false,ttsNode=null,ttsEpoch=0,speechEpoch=0;
@@ -134,7 +134,7 @@ $('productSearch').oninput=()=>{productLimit=100;renderProducts()};$('customerSe
 $('product').elements.unit.onchange=e=>$('unitHint').textContent=e.target.value==='g'?'Price per kg; enter stock in grams.':e.target.value==='ml'?'Price per litre; enter stock in millilitres.':'Enter stock in pieces.';
 function form(id,fn){$(id).addEventListener('submit',async e=>{e.preventDefault();const el=e.target,b=el.querySelector('button[type=submit],button:not([type])');if(el.dataset.busy)return;el.dataset.busy='1';const errBox=el.querySelector('.form-error')||document.createElement('p');errBox.className='form-error';errBox.setAttribute('role','alert');errBox.textContent='';if(!errBox.parentNode)el.append(errBox);if(b){b.disabled=true;b.setAttribute('aria-busy','true')}try{const result=await fn(new FormData(el),el);if(['product','customer','restock','repay'].includes(id)&&result!==false)closeSheet(id);if(['product','customer'].includes(id))await refreshLedger()}catch(err){errBox.textContent=err.message;note(err.message,true)}finally{delete el.dataset.busy;if(b){b.disabled=false;b.removeAttribute('aria-busy')}}})}
 form('product',async(f,el)=>{await api('products',{name:f.get('name'),unit:f.get('unit'),price:Math.round(Number(f.get('price'))*100),stock:Number(f.get('stock')),threshold:Number(f.get('threshold'))});el.reset();note('Product saved.')});
-form('customer',async(f,el)=>{await api('customers',{name:f.get('name'),credit_limit:Math.round(Number(f.get('limit'))*100)});el.reset();note('Customer saved.')});
+form('customer',(f,el)=>addCustomer(f,el));
 $('addItem').onclick=itemRow;
 let committing=false;
 function renderSaleDetails(host,p){
