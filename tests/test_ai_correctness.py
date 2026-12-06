@@ -368,3 +368,42 @@ def test_voice_get_context_returns_remembered_names(shashi):
 def test_policy_says_same_customer_means_remembered_names():
     from hisaab_agent.agent import POLICY
     assert 'same customer' in POLICY and 'get_context' in POLICY and 'అదే' in POLICY
+
+
+# ---------- A3: never create a near-duplicate customer without asking ----------
+
+def test_similar_customer_name_asks_before_creating(shashi):
+    store, _, _ = shashi
+    store.add_customer('Ramesh', 0)
+    registry = ToolRegistry(store)
+    before = len(store.catalogue('customers'))
+    result = registry.invoke('add_customer_by_name', {'name': 'Rameshh'})
+    assert result['status'] == 'similar_found'
+    assert result['similar'] == ['Ramesh']
+    assert result['ask'] == 'Is this Ramesh or a new customer?'
+    assert len(store.catalogue('customers')) == before
+    assert store.find_exact_name('customers', 'rameshh') is None
+
+
+def test_similar_customer_created_only_after_owner_confirms_new(shashi):
+    store, _, _ = shashi
+    store.add_customer('Ramesh', 0)
+    registry = ToolRegistry(store)
+    created = registry.invoke('add_customer_by_name', {'name': 'Rameshh', 'credit_limit_rupees': '50',
+                                                       'confirmed_new': True})
+    assert created['status'] == 'created' and created['customer']['credit_limit'] == 5000
+    assert store.find_exact_name('customers', 'rameshh')['id'] == created['customer']['id']
+
+
+def test_distinct_customer_name_is_created_directly(shashi):
+    store, _, _ = shashi
+    store.add_customer('Ramesh', 0)
+    result = ToolRegistry(store).invoke('add_customer_by_name', {'name': 'Lakshmi'})
+    assert result['status'] == 'created' and result['customer']['name'] == 'Lakshmi'
+    exact = ToolRegistry(store).invoke('add_customer_by_name', {'name': 'Ramesh'})
+    assert 'already exists' in exact['error']
+
+
+def test_policy_asks_same_person_or_new():
+    from hisaab_agent.agent import POLICY
+    assert 'confirmed_new' in POLICY and 'same person or a new customer' in POLICY

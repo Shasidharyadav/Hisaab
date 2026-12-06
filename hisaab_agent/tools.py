@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 import asyncio, json, re, threading, time, uuid
 from app.core import Conflict, Store, integer, quantity_label
+from app.names import similar_names
 from app.units import display_of
 from app.observability import emit,span
 from hisaab_agent.model_view import model_view
@@ -381,10 +382,17 @@ class ToolRegistry:
         def customer_purchase_history(customer_name: str) -> dict:
             """Check recent recorded purchases by customer name; suitable for explaining usual items."""
             return customer_history(self._find('customers', self._resolve('customers', customer_name)['id']))
-        def add_customer_by_name(name: str, credit_limit_rupees: str = '') -> dict:
-            """Create a new customer record (no money moves). Use only when the owner clearly names a new customer who was not found. credit_limit_rupees is decimal INR text; blank means no limit."""
+        def add_customer_by_name(name: str, credit_limit_rupees: str = '', confirmed_new: bool = False) -> dict:
+            """Create a new customer record (no money moves). Use only when the owner clearly names a new customer who was not found. credit_limit_rupees is decimal INR text; blank means no limit. If the result is similar_found, ask the owner the returned question; pass confirmed_new=true only after the owner says it is a new customer."""
             _require_english_letters(name, 'customer', 'రవి → Ravi')
             limit = 0 if credit_limit_rupees in ('', None) else scaled_integer(credit_limit_rupees, 100)
+            if confirmed_new is not True:
+                # Ramesh vs Rameshh: a near-duplicate splits one person's dues across two records.
+                similar = [row['name'] for row in similar_names(name, self.store.catalogue('customers'))]
+                if similar:
+                    choices = ', '.join(similar[:-1]) + ' or ' + similar[-1] if len(similar) > 1 else similar[0]
+                    return {'status': 'similar_found', 'similar': similar, 'created': False,
+                            'ask': f'Is this {choices} or a new customer?'}
             customer = self._create('customers', 'Customer', lambda: self.store.add_customer(name, limit), name)
             return {'customer': customer, 'status': 'created'}
         def add_product_by_name(name: str, unit: str, price_rupees: str, opening_stock: str = '',
