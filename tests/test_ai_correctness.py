@@ -566,3 +566,21 @@ def test_remembered_names_are_used_only_when_the_owner_refers_to_them():
         assert 'only when the owner refers to them' in text
         assert 'names no customer is a walk-in sale' in text
         assert 'matches several products' in text
+
+
+def test_counted_unit_words_must_match_how_the_product_is_counted(tmp_path):
+    """Review finding: '2 box' of a piece-counted product billed 2 pieces."""
+    from app.core import Store
+    store = Store(str(tmp_path / 'counted.sqlite3'))
+    store.add_product('Matches', 'unit', 200, 50, 5)  # old-style product: pieces
+    store.add_product('Parle-G', 'unit', 1000, 50, 5, display_unit='packet')
+    sale = lambda name, unit: ToolRegistry(store).invoke('prepare_sale_by_name', {
+        'items': [{'name': name, 'quantity': '2', 'unit': unit}], 'customer_name': ''})
+    assert 'packets' in sale('Parle-G', 'box')['error']
+    assert 'pieces' in sale('Matches', 'packet')['error']
+    for name, unit in (('Matches', 'pcs'), ('Matches', 'piece'), ('Parle-G', 'packets'), ('Parle-G', 'unit'),
+                       ('Parle-G', 'piece')):
+        assert 'error' not in sale(name, unit), (name, unit)
+    restock = ToolRegistry(store).invoke('prepare_restock_by_name',
+                                         {'product_name': 'Matches', 'quantity': '1', 'unit': 'packet'})
+    assert 'error' in restock

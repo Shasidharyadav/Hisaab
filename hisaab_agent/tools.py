@@ -70,7 +70,19 @@ def catalogue_quantity(product, quantity, unit):
     spoken = _UNITS.get(unit.lower()) if isinstance(unit, str) else None
     if not spoken or spoken[0] != product['unit']:
         raise Conflict('The requested unit does not match the product catalogue.')
+    counted = _COUNTED_WORDS.get(unit.lower())
+    if counted and counted != display_of(product):
+        # '2 box' of a product counted in pieces is not 2 pieces: ask instead of guessing.
+        raise Conflict(f"{product['name']} is counted in {_COUNTED_PLURAL[display_of(product)]}; "
+                       f"ask the owner how many {_COUNTED_PLURAL[display_of(product)]}.")
     return scaled_integer(quantity, spoken[1], minimum=1)
+
+
+# 'piece'/'unit' stay generic (shopkeepers say "ek piece Colgate" for one packet); packet and box
+# are specific because a box of matches is not one match.
+_COUNTED_WORDS = {**{u: 'packet' for u in ('packet', 'packets', 'pkt', 'pack', 'packs')},
+                  **{u: 'box' for u in ('box', 'boxes')}}
+_COUNTED_PLURAL = {'pcs': 'pieces', 'packet': 'packets', 'box': 'boxes'}
 
 
 def _require_english_letters(name, kind, example):
