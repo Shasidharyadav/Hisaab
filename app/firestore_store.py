@@ -6,7 +6,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 from app.core import (Conflict, TransactionBusy, integer, name, sale_inputs, price_sale, action_preview,
                       record_id as uid, versioned_preview, customer_public, ledger_entries, void_inputs,
-                      void_plan, void_record, void_marks, void_result, void_replay)
+                      void_plan, void_record, void_marks, void_result, void_replay, customer_changes, deletable)
 
 ZERO={'sale_count':0,'total_sales':0,'cash_sales':0,'credit_sales':0,'repayments':0,'outstanding':0,'product_count':0,'customer_count':0}
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
@@ -67,7 +67,7 @@ class FirestoreStore:
         p={'id':str(uuid.uuid4()),'name':n,'unit':unit,'price':price,'stock':stock,'threshold':threshold,'basis':1 if unit=='unit' else 1000}
         return self._add('products',p,'product_count')
     def add_customer(self,n,limit=0):
-        p={'id':str(uuid.uuid4()),'name':name(n),'balance':0,'credit_limit':integer(limit)}
+        p={'id':str(uuid.uuid4()),'name':name(n),'balance':0,'credit_limit':integer(limit),'phone':''}
         return self._add('customers',p,'customer_count')
     def set_credit_limit(self,customer_id,limit):
         ref=self.ref('customers',customer_id); integer(limit)
@@ -76,6 +76,35 @@ class FirestoreStore:
             if not row: raise Conflict('Unknown customer.')
             tx.update(ref,{'credit_limit':limit})
             return customer_public({**row,'credit_limit':limit})
+        return self.tx(work)
+    def _name_ref(self,kind,display_name):
+        return self.col('names').document(digest(kind+':'+display_name.casefold()))
+    def update_customer(self,customer_id,changes):
+        cid=uid(customer_id); changes=customer_changes(changes); ref=self.ref('customers',cid)
+        def work(tx):
+            row=get(ref,tx)
+            if not row: raise Conflict('Unknown customer.')
+            old_key=self._name_ref('customers',row['name']); new_key=self._name_ref('customers',changes.get('name',row['name']))
+            renamed=old_key.path!=new_key.path
+            if renamed:
+                taken=get(new_key,tx)
+                if taken and taken.get('id')!=cid: raise Conflict('Customer name already exists.')
+            # All reads are done; the record and its uniqueness entry change together.
+            tx.update(ref,changes)
+            if renamed:
+                tx.delete(old_key); tx.set(new_key,{'id':cid})
+            merged={**row,**changes}
+            return customer_public(merged)
+        return self.tx(work)
+    def delete_customer(self,customer_id):
+        cid=uid(customer_id); ref=self.ref('customers',cid)
+        def work(tx):
+            row=get(ref,tx)
+            deletable(row)
+            totals=get(self.totals(),tx) or ZERO.copy()
+            totals['customer_count']=max(totals.get('customer_count',0)-1,0)
+            tx.delete(ref); tx.delete(self._name_ref('customers',row['name'])); tx.set(self.totals(),totals)
+            return {'deleted':cid}
         return self.tx(work)
     def customer_ledger(self,customer_id,limit=100):
         cid=uid(customer_id); limit=min(integer(limit,1),100)

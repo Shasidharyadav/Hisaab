@@ -1,6 +1,6 @@
 from app.observability import observed
 """Persistent, single-shop transaction engine. Money is integer paise; quantity is integer grams/ml/units."""
-import json, sqlite3, uuid, time, secrets, hmac, hashlib
+import json, re, sqlite3, uuid, time, secrets, hmac, hashlib
 import datetime as dt
 from decimal import Decimal
 from contextlib import closing
@@ -78,6 +78,7 @@ class Store:
                 c.execute('BEGIN IMMEDIATE')
                 local_totals.initialize(c)
                 local_sync.initialize(c)
+                migrate_customer_phone(c)
     def connect(self):
         c=sqlite3.connect(self.path,timeout=10)
         c.row_factory=sqlite3.Row
@@ -98,9 +99,9 @@ class Store:
         return p
     def add_customer(self,n,limit=0):
         n=name(n); integer(limit)
-        p={'id':str(uuid.uuid4()),'name':n,'balance':0,'credit_limit':limit}
+        p={'id':str(uuid.uuid4()),'name':n,'balance':0,'credit_limit':limit,'phone':''}
         try:
-            with closing(self.connect()) as c,c: c.execute('INSERT INTO customer VALUES(:id,:name,:balance,:credit_limit)',p)
+            with closing(self.connect()) as c,c: c.execute('INSERT INTO customer(id,name,balance,credit_limit,phone) VALUES(:id,:name,:balance,:credit_limit,:phone)',p)
         except sqlite3.IntegrityError as e: raise Conflict('Customer name already exists.') from e
         return p
     def set_credit_limit(self,customer_id,limit):
@@ -111,6 +112,27 @@ class Store:
                 raise Conflict('Unknown customer.')
             row=c.execute('SELECT * FROM customer WHERE id=?',(cid,)).fetchone()
         return customer_public(row)
+    def update_customer(self,customer_id,changes):
+        cid=record_id(customer_id); changes=customer_changes(changes)
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            if c.execute('SELECT 1 FROM customer WHERE id=?',(cid,)).fetchone() is None: raise Conflict('Unknown customer.')
+            # Same folded-name rule as Firestore's names index (COLLATE NOCASE alone is ASCII-only).
+            if 'name' in changes and c.execute('SELECT 1 FROM customer WHERE hisaab_casefold(name)=? AND id!=?',
+                                               (changes['name'].casefold(),cid)).fetchone():
+                raise Conflict('Customer name already exists.')
+            try:
+                c.execute(f"UPDATE customer SET {','.join(k+'=:'+k for k in changes)} WHERE id=:id",{**changes,'id':cid})
+            except sqlite3.IntegrityError as e: raise Conflict('Customer name already exists.') from e
+            row=c.execute('SELECT * FROM customer WHERE id=?',(cid,)).fetchone()
+        return customer_public(row)
+    def delete_customer(self,customer_id):
+        cid=record_id(customer_id)
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            deletable(c.execute('SELECT * FROM customer WHERE id=?',(cid,)).fetchone())
+            c.execute('DELETE FROM customer WHERE id=?',(cid,))
+        return {'deleted':cid}
     def customer_ledger(self,customer_id,limit=100):
         cid=record_id(customer_id); limit=min(integer(limit,1),100)
         with closing(self.connect()) as c:
@@ -458,7 +480,53 @@ def rupees(paise):
 
 
 def customer_public(row):
-    return {key: row[key] for key in ('id', 'name', 'balance', 'credit_limit')}
+    public = {key: row[key] for key in ('id', 'name', 'balance', 'credit_limit')}
+    # Phone is optional: present only when the owner saved one (old records have none).
+    phone = row['phone'] if 'phone' in row.keys() else ''
+    if phone:
+        public['phone'] = phone
+    return public
+
+
+CUSTOMER_FIELDS = ('name', 'phone', 'credit_limit')
+_PHONE = re.compile(r'[0-9+\- ]{1,20}')
+PHONE_RULE = 'Phone may use digits, +, spaces and - (up to 20).'
+
+
+def customer_changes(changes):
+    """Validate an owner's customer edit (shared by both stores). Phone '' clears it."""
+    if not isinstance(changes, dict) or not changes or set(changes) - set(CUSTOMER_FIELDS):
+        raise Conflict('Change the name, phone or credit limit.')
+    clean = {}
+    if 'name' in changes:
+        if not isinstance(changes['name'], str):
+            raise Conflict('Name must contain 1–120 characters.')
+        clean['name'] = name(changes['name'])
+    if 'phone' in changes:
+        phone = changes['phone']
+        if not isinstance(phone, str):
+            raise Conflict(PHONE_RULE)
+        phone = ' '.join(phone.split())
+        if phone and (not _PHONE.fullmatch(phone) or not any(ch.isdigit() for ch in phone)):
+            raise Conflict(PHONE_RULE)
+        clean['phone'] = phone
+    if 'credit_limit' in changes:
+        clean['credit_limit'] = integer(changes['credit_limit'])
+    return clean
+
+
+def deletable(row):
+    """Shared delete rule: only a customer who owes nothing can be removed."""
+    if row is None:
+        raise Conflict('Unknown customer.')
+    if row['balance'] != 0:
+        raise Conflict(f"Collect or clear the {rupees(row['balance'])} balance before deleting")
+
+
+def migrate_customer_phone(c):
+    # Optional phone (2026-12); older databases gain the column with an empty default.
+    if 'phone' not in {row[1] for row in c.execute('PRAGMA table_info(customer)')}:
+        c.execute("ALTER TABLE customer ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
 
 
 def iso_time(seconds):

@@ -360,3 +360,77 @@ def test_record_tools_create_customer_then_sale(shop):
     assert (receipt['preview']['entity_id'], receipt['preview']['amount']) == (product['id'], 2500)
     assert 'already exists' in registry.invoke('add_product_by_name', {'name': 'rice', 'unit': 'kg',
                                                                        'price_rupees': '1', 'opening_stock': '1'})['error']
+
+
+def test_update_customer_renames_with_names_index(shop):
+    from app.firestore_store import digest
+    p, c, req = data(shop)
+    other = shop.add_customer('Asha')
+    pending = shop.prepare(req)
+    updated = shop.update_customer(c['id'], {'name': ' Buyer Two ', 'phone': '+91 98450-12345', 'credit_limit': 5000})
+    assert updated == {'id': c['id'], 'name': 'Buyer Two', 'balance': 0, 'credit_limit': 5000, 'phone': '+91 98450-12345'}
+    # The rename moved the uniqueness entry in the same transaction.
+    names = shop.col('names')
+    assert not names.document(digest('customers:buyer')).get().exists
+    assert names.document(digest('customers:buyer two')).get().to_dict() == {'id': c['id']}
+    assert shop.find_exact_name('customers', 'buyer two')['id'] == c['id']
+    assert shop.find_exact_name('customers', 'buyer') is None
+    with pytest.raises(Conflict):
+        commit(shop, pending)  # the customer changed under the draft
+    with pytest.raises(Conflict, match='already exists'):
+        shop.update_customer(c['id'], {'name': 'ASHA'})
+    assert shop.read('customers', c['id'])['name'] == 'Buyer Two'
+    assert names.document(digest('customers:asha')).get().to_dict() == {'id': other['id']}
+    # Case-only rename keeps the same entry; clearing the phone stores '' (as new customers have).
+    assert shop.update_customer(c['id'], {'name': 'BUYER TWO', 'phone': ''}) == {
+        'id': c['id'], 'name': 'BUYER TWO', 'balance': 0, 'credit_limit': 5000}
+    assert shop.read('customers', c['id'])['phone'] == ''
+    assert other['phone'] == shop.read('customers', other['id'])['phone'] == ''
+    assert names.document(digest('customers:buyer two')).get().to_dict() == {'id': c['id']}
+    assert shop.add_customer('Buyer')['name'] == 'Buyer'  # old name is free again
+    for bad in ({}, {'balance': 1}, {'phone': 'call me'}, {'credit_limit': -1}, {'name': ''}):
+        with pytest.raises(Conflict):
+            shop.update_customer(c['id'], bad)
+    with pytest.raises(Conflict, match='Unknown customer'):
+        shop.update_customer(str(uuid.uuid4()), {'credit_limit': 1})
+    foreign = FirestoreStore(shop.db, str(uuid.uuid4()), 'owner-a')
+    with pytest.raises(Conflict):
+        foreign.update_customer(c['id'], {'credit_limit': 1})
+
+
+def test_rename_keeps_past_sales_and_ledger(shop):
+    p, c, req = data(shop)
+    receipt = commit(shop, shop.prepare(req))
+    shop.update_customer(c['id'], {'name': 'Buyer Two'})
+    assert shop.recent('sales')[0]['sale']['customer'] == 'Buyer'
+    ledger = shop.customer_ledger(c['id'])
+    assert ledger['customer']['name'] == 'Buyer Two'
+    assert [e['sale_id'] for e in ledger['entries']] == [receipt['transaction_id']]
+
+
+def test_delete_customer_needs_zero_balance_and_frees_name(shop):
+    from app.firestore_store import digest
+    p, c, req = data(shop)
+    receipt = commit(shop, shop.prepare(req))  # 2000 paise on credit
+    assert shop.summary(include_low_stock=False)['customer_count'] == 1
+    with pytest.raises(Conflict, match=re.escape('Collect or clear the ₹20.00 balance before deleting')):
+        shop.delete_customer(c['id'])
+    shop.movement('repayment', c['id'], 2000, str(uuid.uuid4()), True)
+    pending = shop.prepare({'customer_id': c['id'], 'cash_paise': 0, 'items': [{'product_id': p['id'], 'quantity': 1}]})
+    assert shop.delete_customer(c['id']) == {'deleted': c['id']}
+    assert shop.read('customers', c['id']) is None
+    assert not shop.col('names').document(digest('customers:buyer')).get().exists
+    after = shop.summary(include_low_stock=False)
+    assert after['customer_count'] == 0 and after['sale_count'] == 1 and after['outstanding'] == 0
+    with pytest.raises(Conflict):
+        commit(shop, pending)
+    # Past sales still render from the stored receipt (with the recorded name).
+    sale = shop.recent('sales')[0]
+    assert sale['transaction_id'] == receipt['transaction_id'] and sale['sale']['customer'] == 'Buyer'
+    with pytest.raises(Conflict, match='Unknown customer'):
+        shop.delete_customer(c['id'])
+    with pytest.raises(Conflict):
+        shop.customer_ledger(c['id'])
+    again = shop.add_customer('Buyer')
+    assert shop.customer_ledger(again['id'])['entries'] == []
+    assert shop.summary(include_low_stock=False)['customer_count'] == 1
