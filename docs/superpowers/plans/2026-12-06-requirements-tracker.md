@@ -34,3 +34,20 @@ One line per request from Preetham, in his words where possible. Status is evide
 | 26 | Refactor for efficiency without breaking features | ongoing, per change | — |
 | 27 | Typed answer shown twice (bubble + reply panel) | done | answer only in bubble; panel keeps observations |
 | 28 | Staff (operator) accounts see owner-only buttons | done | hidden for operators (tests/test_roles_ui.py) |
+
+## Team testing feedback (2026-12-06, plan: 2026-12-06-team-feedback.md)
+
+| # | Requirement | Status | Owner / evidence |
+|---|---|---|---|
+| T1 | Chat shows paise as rupees (₹40 → ₹4,000; Shashi: ₹10 → ₹1,000) | in progress | Agent A — root cause: raw paise in tool results |
+| T2 | Assistant forgets "same customer / product" after discard or switch (Shashi) | in progress | Agent A — root cause: memory stores IDs only |
+| T3 | Similar-name check before creating a customer (form + assistant) | in progress | app/names.py done; Agent A (assistant), Agent C (form) |
+| T4 | Undo a sale by asking the assistant (owner still confirms) | in progress | Agent A |
+| T5 | Units dropdown: kg, g, L, ml, pcs, packet, box + pack size (design A for sizes) | in progress | app/units.py done; Agent B |
+| T6 | Edit product incl. low-stock threshold | in progress | Agent B |
+| T7 | Low-stock notifications (toast, Stock badge, Home card) | in progress | Agent B |
+| T8 | Stock page usable (rows show unit, price, threshold, Edit) | in progress | Agent B |
+| T9 | Edit / delete customer | in progress | Agent C |
+| T10 | Admin: reset a user's password | in progress | Agent C |
+| T11 | Mobile back button closes the app | in progress | Agent C — root cause: replaceState only |
+| T12 | Product variants as one product (design B) | roadmap | deferred, agreed 2026-12-06 |
