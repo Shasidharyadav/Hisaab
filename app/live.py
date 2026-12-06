@@ -164,7 +164,7 @@ class LiveWorkflows:
                     steps_before = len(self.registry.trace)
                     started = time.perf_counter()
                     try:
-                        result = await self.registry.invoke_async(call.name, dict(call.args or {}))
+                        result = await self.registry.invoke_for_model_async(call.name, dict(call.args or {}))
                         if len(json.dumps(result, ensure_ascii=False).encode()) > MAX_TOOL_RESULT_BYTES:
                             result = {'error': 'Result exceeds the voice limit. Ask a narrower question.'}
                     except Exception:
@@ -227,6 +227,10 @@ class LiveWorkflows:
             if registry.draft:
                 turn.draft_sent_at = time.perf_counter()
                 await self.ws.send_json({'type': 'draft', 'turn_index': turn.index, 'data': registry.draft})
+            if registry.undo_candidate:
+                # Opens the app's Undo dialog; the owner still confirms with a reason.
+                await self.ws.send_json({'type': 'undo_candidate', 'turn_index': turn.index,
+                                         'data': registry.undo_candidate})
             # The UI now owns the subsequent cancel or approve.
             self.registry = None
             record = await asyncio.to_thread(registry.finish)
