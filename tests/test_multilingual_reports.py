@@ -119,7 +119,7 @@ def test_stock_summary_tool_result(tmp_path):
     result = ToolRegistry(store, read_only=True).invoke('business_report', {'kind': 'stock_summary'})
     assert result['count'] == 2 and result['low_count'] == 1
     assert result['products'][0]['name'] == 'Milk' and result['products'][0]['low'] is True
-    assert result['products'][1] == {'id': rice['id'], 'name': 'Rice', 'unit': 'g', 'stock': 50000,
+    assert result['products'][1] == {'id': rice['id'], 'name': 'Rice', 'unit': 'g', 'display_unit': 'kg', 'pack_size': '', 'stock': 50000,
                                      'threshold': 5000, 'quantity': '50 kg', 'low': False}
 
 

@@ -524,3 +524,33 @@ def test_voice_sends_undo_candidate_at_turn_end(shashi):
 def test_policy_undo_is_confirmed_by_owner():
     from hisaab_agent.agent import POLICY
     assert 'find_last_sale' in POLICY and 'owner confirms' in POLICY
+
+
+# ---------- integration: spoken packet/box/piece units for sales and stock receipts ----------
+def test_sale_and_restock_accept_spoken_counted_units(tmp_path):
+    from app.core import Store
+    store = Store(str(tmp_path / 'units.sqlite3'))
+    store.add_product('Colgate 100g', 'unit', 5500, 20, 5, display_unit='packet', pack_size='100 g')
+    store.add_product('Matchbox', 'unit', 200, 50, 5, display_unit='box')
+    for unit in ('packet', 'packets', 'pkt', 'piece', 'pcs', 'unit'):
+        result = ToolRegistry(store).invoke('prepare_sale_by_name', {
+            'items': [{'name': 'Colgate 100g', 'quantity': '2', 'unit': unit}], 'customer_name': ''})
+        assert 'error' not in result, (unit, result)
+        assert result['preview']['items'][0]['quantity'] == 2
+    sale = ToolRegistry(store).invoke('prepare_sale_by_name', {
+        'items': [{'name': 'Matchbox', 'quantity': '3', 'unit': 'boxes'}], 'customer_name': ''})
+    assert 'error' not in sale
+    restock = ToolRegistry(store).invoke('prepare_restock_by_name',
+                                         {'product_name': 'Colgate 100g', 'quantity': '10', 'unit': 'packets'})
+    assert 'error' not in restock
+    wrong = ToolRegistry(store).invoke('prepare_sale_by_name', {
+        'items': [{'name': 'Colgate 100g', 'quantity': '2', 'unit': 'kg'}], 'customer_name': ''})
+    assert 'error' in wrong
+
+
+def test_stock_summary_reaches_model_in_the_display_unit(tmp_path):
+    from app.core import Store
+    store = Store(str(tmp_path / 'summary.sqlite3'))
+    store.add_product('Colgate 100g', 'unit', 5500, 20, 5, display_unit='packet', pack_size='100 g')
+    row = ToolRegistry(store).invoke_for_model('business_report', {'kind': 'stock_summary'})['products'][0]
+    assert row['stock'] == '20 packets' and row['quantity'] == '20 packets' and row['threshold'] == '5 packets'

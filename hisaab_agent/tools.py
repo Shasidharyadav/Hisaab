@@ -39,6 +39,11 @@ OWNER_WORKFLOW_TOOLS = {
 WRITE_PREFIXES = ('prepare_', 'add_')
 _DECIMAL = re.compile(r'[0-9]{1,12}(?:\.[0-9]{1,3})?')
 _UNITS = {'g': ('g', 1), 'kg': ('g', 1000), 'ml': ('ml', 1), 'l': ('ml', 1000), 'unit': ('unit', 1)}
+# Spoken names for counted goods (sold by packet/box/piece) all mean the stored 'unit'.
+_UNITS.update({u: ('unit', 1) for u in ('units', 'piece', 'pieces', 'pc', 'pcs', 'packet', 'packets', 'pkt',
+                                         'pack', 'packs', 'box', 'boxes')})
+_UNITS.update({u: ('g', 1000) for u in ('kgs', 'kilo', 'kilogram', 'kilograms')})
+_UNITS.update({u: ('ml', 1000) for u in ('litre', 'liter', 'litres', 'liters')})
 # Spoken units for new products, mapped like the stock-setup UI: kg/litre stock x1000.
 # Spoken unit -> (stored base unit, factor to base, display unit from app/units.py).
 _NEW_PRODUCT_UNITS = {
@@ -294,7 +299,7 @@ class ToolRegistry:
             p=self.store.low_stock();return {'products':p[:50],'count':len(p)}
         def get_stock_summary()->dict:
             """List every product's current stock in human units (kg, L, pcs), low items first, maximum 100."""
-            rows=[{'id':p['id'],'name':p['name'],'unit':p['unit'],'stock':p['stock'],'threshold':p['threshold'],
+            rows=[{'id':p['id'],'name':p['name'],'unit':p['unit'],'display_unit':p.get('display_unit'),'pack_size':p.get('pack_size',''),'stock':p['stock'],'threshold':p['threshold'],
                    'quantity':quantity_label(p['stock'],p['unit'],p.get('display_unit')),'low':p['stock']<=p['threshold']}
                   for p in self._catalogue('products')]
             rows.sort(key=lambda p:(not p['low'],p['name'].casefold()))
@@ -364,7 +369,7 @@ class ToolRegistry:
             """Read the customer and products remembered from earlier requests (names, revalidated). Use them when the owner says the same customer or product."""
             return self.references()
         def prepare_sale_by_name(items: list[dict], customer_name: str = '', cash_rupees: str | None = None) -> dict:
-            """Prepare one sale. Each item needs name, quantity as decimal text, and unit (g/kg/ml/l/unit). Empty customer_name means walk-in. cash_rupees is decimal INR text, null for full cash, or '0' for explicit full credit. Do not calculate totals or convert units yourself."""
+            """Prepare one sale. Each item needs name, quantity as decimal text, and unit (g/kg/ml/l, or piece/packet/box for counted goods). Empty customer_name means walk-in. cash_rupees is decimal INR text, null for full cash, or '0' for explicit full credit. Do not calculate totals or convert units yourself."""
             if not isinstance(items, list) or not 1 <= len(items) <= 20:
                 raise Conflict('Provide between 1 and 20 sale lines.')
             cash = None if cash_rupees is None else scaled_integer(cash_rupees, 100)
