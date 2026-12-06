@@ -1,9 +1,11 @@
 from app.observability import observed
 """Persistent, single-shop transaction engine. Money is integer paise; quantity is integer grams/ml/units."""
-import json, sqlite3, uuid, time, secrets, hmac, hashlib
+import json, re, sqlite3, uuid, time, secrets, hmac, hashlib
+import datetime as dt
 from contextlib import closing
 from threading import BoundedSemaphore
-from app import local_totals
+from app import local_totals, local_sync
+from app import units
 
 class Conflict(ValueError): pass
 
@@ -42,7 +44,7 @@ class Store:
         self.path=str(path)
         self._snapshot_slots=BoundedSemaphore(2)
         with closing(self.connect()) as c:
-            c.executescript('''CREATE TABLE IF NOT EXISTS product(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, unit TEXT NOT NULL, price INTEGER NOT NULL, stock INTEGER NOT NULL, threshold INTEGER NOT NULL, basis INTEGER NOT NULL);
+            c.executescript('''CREATE TABLE IF NOT EXISTS product(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, unit TEXT NOT NULL, price INTEGER NOT NULL, stock INTEGER NOT NULL, threshold INTEGER NOT NULL, basis INTEGER NOT NULL, display_unit TEXT NOT NULL DEFAULT '', pack_size TEXT NOT NULL DEFAULT '');
             CREATE TABLE IF NOT EXISTS customer(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, balance INTEGER NOT NULL, credit_limit INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS draft(id TEXT PRIMARY KEY, request TEXT NOT NULL, preview TEXT NOT NULL, result TEXT, token TEXT NOT NULL, expires REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS sale(id TEXT PRIMARY KEY, payload TEXT NOT NULL, created REAL NOT NULL);
@@ -59,6 +61,8 @@ class Store:
             CREATE INDEX IF NOT EXISTS customer_folded_name ON customer(hisaab_casefold(name));
             CREATE INDEX IF NOT EXISTS sale_created ON sale(created DESC);
             CREATE INDEX IF NOT EXISTS movement_created ON movement(created DESC);
+            CREATE INDEX IF NOT EXISTS sale_customer_created ON sale(json_extract(payload,'$.sale.customer_id'), created DESC);
+            CREATE INDEX IF NOT EXISTS movement_entity_created ON movement(json_extract(payload,'$.entity_id'), created DESC);
             CREATE TRIGGER IF NOT EXISTS product_stock_revision AFTER UPDATE OF stock ON product WHEN NEW.stock != OLD.stock
             BEGIN
                 INSERT INTO entity_revision VALUES('products', NEW.id, 1)
@@ -72,7 +76,14 @@ class Store:
             c.commit()
             with c:
                 c.execute('BEGIN IMMEDIATE')
+                # Older databases predate display units: add the columns; '' means the default unit.
+                columns={row[1] for row in c.execute('PRAGMA table_info(product)')}
+                for column in ('display_unit','pack_size'):
+                    if column not in columns:
+                        c.execute(f"ALTER TABLE product ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
                 local_totals.initialize(c)
+                local_sync.initialize(c)
+                migrate_customer_phone(c)
     def connect(self):
         c=sqlite3.connect(self.path,timeout=10)
         c.row_factory=sqlite3.Row
@@ -80,24 +91,109 @@ class Store:
         c.create_function('hisaab_casefold', 1, str.casefold, deterministic=True)
         c.create_function('hisaab_add_int', 3, local_totals.add_int, deterministic=True)
         return c
-    def add_product(self,n,unit,price,stock,threshold):
-        n=name(n)
-        if unit not in ('g','ml','unit'): raise Conflict('Unit must be g, ml or unit.')
-        for x in (price,stock,threshold): integer(x)
-        if price==0: raise Conflict('Price must be positive.')
-        p={'id':str(uuid.uuid4()),'name':n,'unit':unit,'price':price,'stock':stock,'threshold':threshold,'basis':1 if unit=='unit' else 1000}
+    def add_product(self,n,unit,price,stock,threshold,display_unit=None,pack_size=''):
+        p=new_product(n,unit,price,stock,threshold,display_unit,pack_size)
         try:
             with closing(self.connect()) as c,c:
-                c.execute('INSERT INTO product VALUES(:id,:name,:unit,:price,:stock,:threshold,:basis)',p)
+                c.execute('INSERT INTO product(id,name,unit,price,stock,threshold,basis,display_unit,pack_size) '
+                          'VALUES(:id,:name,:unit,:price,:stock,:threshold,:basis,:display_unit,:pack_size)',p)
         except sqlite3.IntegrityError as e: raise Conflict('Product name already exists.') from e
         return p
-    def add_customer(self,n,limit):
-        n=name(n); integer(limit)
-        p={'id':str(uuid.uuid4()),'name':n,'balance':0,'credit_limit':limit}
+    def update_product(self,product_id,changes):
+        pid=record_id(product_id)
         try:
-            with closing(self.connect()) as c,c: c.execute('INSERT INTO customer VALUES(:id,:name,:balance,:credit_limit)',p)
+            with closing(self.connect()) as c,c:
+                c.execute('BEGIN IMMEDIATE')
+                row=c.execute('SELECT * FROM product WHERE id=?',(pid,)).fetchone()
+                if row is None: raise Conflict('Unknown product.')
+                edit=product_changes(dict(row),changes)
+                # Column names come from the PRODUCT_EDITS allow-list, never from the request.
+                c.execute(f"UPDATE product SET {','.join(f'{k}=:{k}' for k in edit)} WHERE id=:id",{**edit,'id':pid})
+                return dict(c.execute('SELECT * FROM product WHERE id=?',(pid,)).fetchone())
+        except sqlite3.IntegrityError as e: raise Conflict('Product name already exists.') from e
+    def add_customer(self,n,limit=0):
+        n=name(n); integer(limit)
+        p={'id':str(uuid.uuid4()),'name':n,'balance':0,'credit_limit':limit,'phone':''}
+        try:
+            with closing(self.connect()) as c,c: c.execute('INSERT INTO customer(id,name,balance,credit_limit,phone) VALUES(:id,:name,:balance,:credit_limit,:phone)',p)
         except sqlite3.IntegrityError as e: raise Conflict('Customer name already exists.') from e
         return p
+    def set_credit_limit(self,customer_id,limit):
+        cid=record_id(customer_id); integer(limit)
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            if c.execute('UPDATE customer SET credit_limit=? WHERE id=?',(limit,cid)).rowcount!=1:
+                raise Conflict('Unknown customer.')
+            row=c.execute('SELECT * FROM customer WHERE id=?',(cid,)).fetchone()
+        return customer_public(row)
+    def update_customer(self,customer_id,changes):
+        cid=record_id(customer_id); changes=customer_changes(changes)
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            if c.execute('SELECT 1 FROM customer WHERE id=?',(cid,)).fetchone() is None: raise Conflict('Unknown customer.')
+            # Same folded-name rule as Firestore's names index (COLLATE NOCASE alone is ASCII-only).
+            if 'name' in changes and c.execute('SELECT 1 FROM customer WHERE hisaab_casefold(name)=? AND id!=?',
+                                               (changes['name'].casefold(),cid)).fetchone():
+                raise Conflict('Customer name already exists.')
+            try:
+                c.execute(f"UPDATE customer SET {','.join(k+'=:'+k for k in changes)} WHERE id=:id",{**changes,'id':cid})
+            except sqlite3.IntegrityError as e: raise Conflict('Customer name already exists.') from e
+            row=c.execute('SELECT * FROM customer WHERE id=?',(cid,)).fetchone()
+        return customer_public(row)
+    def delete_customer(self,customer_id):
+        cid=record_id(customer_id)
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            deletable(c.execute('SELECT * FROM customer WHERE id=?',(cid,)).fetchone())
+            c.execute('DELETE FROM customer WHERE id=?',(cid,))
+        return {'deleted':cid}
+    def customer_ledger(self,customer_id,limit=100):
+        cid=record_id(customer_id); limit=min(integer(limit,1),100)
+        with closing(self.connect()) as c:
+            c.execute('BEGIN')
+            row=c.execute('SELECT * FROM customer WHERE id=?',(cid,)).fetchone()
+            if row is None: raise Conflict('Unknown customer.')
+            # Both reads use expression indexes (sale_customer_created, movement_entity_created).
+            sales=c.execute("SELECT payload,created FROM sale WHERE json_extract(payload,'$.sale.customer_id')=? "
+                            "ORDER BY created DESC LIMIT ?",(cid,limit)).fetchall()
+            moves=c.execute("SELECT payload,created FROM movement WHERE json_extract(payload,'$.entity_id')=? "
+                            "ORDER BY created DESC LIMIT ?",(cid,limit)).fetchall()
+        return {'customer':customer_public(row),
+                'entries':ledger_entries([(json.loads(x[0]),x[1]) for x in sales],
+                                         [(json.loads(x[0]),x[1]) for x in moves],limit)}
+    @observed('approval','void_sale')
+    def void_sale(self,sale_id,reason,request_id):
+        sale_id=record_id(sale_id); reason,request_id=void_inputs(reason,request_id)
+        record_key='void:'+request_id
+        with closing(self.connect()) as c,c:
+            c.execute('BEGIN IMMEDIATE')
+            previous=c.execute('SELECT payload FROM movement WHERE id=?',(record_key,)).fetchone()
+            if previous:
+                return void_replay(json.loads(previous[0]),sale_id)
+            row=c.execute('SELECT payload FROM sale WHERE id=?',(sale_id,)).fetchone()
+            if row is None: raise Conflict('Unknown sale.')
+            receipt=json.loads(row[0])
+            if receipt.get('voided_at'): raise Conflict('Sale already undone')
+            sale=receipt['sale']
+            products={}
+            for item in sale['items']:
+                found=c.execute('SELECT * FROM product WHERE id=?',(item['product_id'],)).fetchone()
+                if found is not None: products[found['id']]=dict(found)
+            customer=c.execute('SELECT * FROM customer WHERE id=?',(sale['customer_id'],)).fetchone() if sale.get('customer_id') else None
+            plan=void_plan(receipt,products,dict(customer) if customer else None)
+            for pid,stock in plan['stock'].items(): c.execute('UPDATE product SET stock=? WHERE id=?',(stock,pid))
+            if plan['new_balance'] is not None: c.execute('UPDATE customer SET balance=? WHERE id=?',(plan['new_balance'],sale['customer_id']))
+            created=time.time()
+            record=void_record(receipt,plan,reason,request_id,'local',iso_time(created),record_key)
+            # The sale facts stay unchanged. Marking the receipt voided removes it from the
+            # local history totals through the sale UPDATE trigger (see app/local_totals.py).
+            marked=json.dumps({**receipt,**void_marks(record)})
+            c.execute('UPDATE sale SET payload=? WHERE id=?',(marked,sale_id))
+            c.execute('UPDATE draft SET result=? WHERE id=? AND result IS NOT NULL',(marked,sale_id))
+            c.execute('INSERT INTO movement VALUES(?,?,?,?,?)',(record_key,'void',
+                      json.dumps({'kind':'void','sale_id':sale_id,'request_id':request_id},sort_keys=True),
+                      json.dumps(record),created))
+        return void_result(record)
     @observed('database','snapshot')
     def snapshot(self):
         # Read a coherent snapshot, then release the database before Python decoding.
@@ -114,6 +210,32 @@ class Store:
             return {'products': [dict(x) for x in products], 'customers': [dict(x) for x in customers],
                     'sales': [json.loads(x[0]) for x in sales], 'events': [json.loads(x[0]) for x in events],
                     'movements': [json.loads(x[0]) for x in movements]}
+    def snapshot_changes(self, since=None):
+        # Read markers and rows under one transaction; a rollback cannot advance a marker.
+        with self._snapshot_slots:
+            with closing(self.connect()) as c:
+                c.execute('BEGIN')
+                version, changed = local_sync.read(c, since)
+            rows = {kind: [dict(row) if kind in ('products','customers') else json.loads(row[0])
+                           for row in values] for kind, values in changed.items()}
+        return {'version': version, 'changed': rows}
+
+    def catalogue_page(self, kind, limit=100, after=None):
+        table = {'products': 'product', 'customers': 'customer'}[kind]
+        limit = min(integer(limit, 1), 100)
+        with closing(self.connect()) as c:
+            c.execute('BEGIN')
+            if after is None:
+                rows = c.execute(f'SELECT * FROM {table} ORDER BY name LIMIT ?', (limit+1,)).fetchall()
+            else:
+                anchor = c.execute(f'SELECT name FROM {table} WHERE id=?', (record_id(after),)).fetchone()
+                if anchor is None:
+                    raise Conflict('Invalid catalogue cursor. Refresh the list.')
+                rows = c.execute(f'SELECT * FROM {table} WHERE name>? ORDER BY name LIMIT ?',
+                                 (anchor[0], limit+1)).fetchall()
+        return {'items': [dict(row) for row in rows[:limit]],
+                'next_cursor': rows[limit-1]['id'] if len(rows)>limit else None}
+
     def read(self, kind, entity_id):
         table = {'products': 'product', 'customers': 'customer'}[kind]
         with closing(self.connect()) as conn:
@@ -317,6 +439,57 @@ class Store:
             row=c.execute("SELECT payload FROM briefing WHERE id='latest'").fetchone()
             return json.loads(row['payload']) if row else None
 
+PRODUCT_EDITS = ('name', 'price', 'threshold', 'display_unit', 'pack_size')
+_UNIT_FAMILY = ('That unit does not fit this product: weight uses kg or g, volume uses l or ml, '
+                'counted goods use pcs, packet or box.')
+
+
+def product_display(unit, display_unit, pack_size):
+    """Validated (display_unit, pack_size); the display unit must belong to the stored unit's family."""
+    if pack_size is not None and not isinstance(pack_size, str):
+        raise Conflict('Pack size is short text such as 100 g or 1 L (up to 20 characters).')
+    display = units.default_display(unit) if display_unit in (None, '') else display_unit
+    try:
+        if not isinstance(display, str) or units.base_unit(display) != unit:
+            raise Conflict(_UNIT_FAMILY)
+        return display, units.clean_pack_size(pack_size)
+    except Conflict:
+        raise
+    except ValueError as e:
+        raise Conflict(str(e)) from None
+
+
+def new_product(n, unit, price, stock, threshold, display_unit=None, pack_size=''):
+    """Shared add-product policy for both stores."""
+    n = name(n if isinstance(n, str) else '')
+    if unit not in ('g', 'ml', 'unit'): raise Conflict('Unit must be g, ml or unit.')
+    for x in (price, stock, threshold): integer(x)
+    if price == 0: raise Conflict('Price must be positive.')
+    display, pack = product_display(unit, display_unit, pack_size)
+    return {'id': str(uuid.uuid4()), 'name': n, 'unit': unit, 'price': price, 'stock': stock, 'threshold': threshold,
+            'basis': 1 if unit == 'unit' else 1000, 'display_unit': display, 'pack_size': pack}
+
+
+def product_changes(row, changes):
+    """Shared edit policy: a validated subset of name, price, threshold, display_unit and pack_size.
+    Stock and the stored unit never change here (stock moves only through Receive stock)."""
+    if not isinstance(changes, dict) or not changes or any(key not in PRODUCT_EDITS for key in changes):
+        raise Conflict('Edit only the name, price, unit, pack size or low-stock threshold.')
+    edit = {}
+    if 'name' in changes:
+        edit['name'] = name(changes['name'] if isinstance(changes['name'], str) else '')
+    if 'price' in changes:
+        edit['price'] = integer(changes['price'], 1)
+    if 'threshold' in changes:
+        edit['threshold'] = integer(changes['threshold'])
+    if 'display_unit' in changes or 'pack_size' in changes:
+        display, pack = product_display(row['unit'], changes.get('display_unit', units.display_of(row)),
+                                        changes.get('pack_size', row.get('pack_size') or ''))
+        if 'display_unit' in changes: edit['display_unit'] = display
+        if 'pack_size' in changes: edit['pack_size'] = pack
+    return edit
+
+
 def action_preview(read,kind,entity_id,amount):
     amount=integer(amount,1)
     if kind not in ('repayment','restock'):raise Conflict('Unsupported operation.')
@@ -328,7 +501,7 @@ def action_preview(read,kind,entity_id,amount):
     issues=[]
     if after<0:issues.append('Repayment exceeds outstanding balance.')
     if after>10**12:issues.append('Stock exceeds allowed limit.')
-    return {'kind':kind,'entity_id':entity_id,'name':row['name'],'unit':'paise' if kind=='repayment' else row['unit'],'amount':amount,'prior_value':before,'new_value':after,'issues':issues,'can_confirm':not issues}
+    return {'kind':kind,'entity_id':entity_id,'name':row['name'],'unit':'paise' if kind=='repayment' else row['unit'],'amount':amount,'prior_value':before,'new_value':after,'issues':issues,'warnings':[],'can_confirm':not issues}
 
 def sale_inputs(req):
     cid=record_id(req['customer_id']) if req.get('customer_id') else None
@@ -359,5 +532,153 @@ def price_sale(read, req, cid, quantities):
     if cash>total: raise Conflict('Cash allocation exceeds total.')
     credit=total-cash; balance=(customer['balance'] if customer else 0)+credit
     if credit and not customer: issues.append('Select a customer for credit.')
-    if customer and balance>customer['credit_limit']: issues.append('Credit limit exceeded')
-    return {'customer_id':cid,'customer':customer['name'] if customer else 'Walk-in','items':rows,'total':total,'cash':cash,'credit':credit,'prior_balance':customer['balance'] if customer else 0,'new_balance':balance,'credit_limit':customer['credit_limit'] if customer else 0,'issues':issues,'can_confirm':not issues}
+    # A credit limit is advisory: 0 means no limit, and exceeding a positive limit
+    # warns the owner without blocking approval.
+    warnings=[]
+    if customer and customer['credit_limit']>0 and balance>customer['credit_limit']:
+        warnings.append(f"Over credit limit by {rupees(balance-customer['credit_limit'])}")
+    return {'customer_id':cid,'customer':customer['name'] if customer else 'Walk-in','items':rows,'total':total,'cash':cash,'credit':credit,'prior_balance':customer['balance'] if customer else 0,'new_balance':balance,'credit_limit':customer['credit_limit'] if customer else 0,'issues':issues,'warnings':warnings,'can_confirm':not issues}
+
+
+def rupees(paise):
+    return f"₹{paise//100}.{paise%100:02d}"
+
+
+def customer_public(row):
+    public = {key: row[key] for key in ('id', 'name', 'balance', 'credit_limit')}
+    # Phone is optional: present only when the owner saved one (old records have none).
+    phone = row['phone'] if 'phone' in row.keys() else ''
+    if phone:
+        public['phone'] = phone
+    return public
+
+
+CUSTOMER_FIELDS = ('name', 'phone', 'credit_limit')
+_PHONE = re.compile(r'[0-9+\- ]{1,20}')
+PHONE_RULE = 'Phone may use digits, +, spaces and - (up to 20).'
+
+
+def customer_changes(changes):
+    """Validate an owner's customer edit (shared by both stores). Phone '' clears it."""
+    if not isinstance(changes, dict) or not changes or set(changes) - set(CUSTOMER_FIELDS):
+        raise Conflict('Change the name, phone or credit limit.')
+    clean = {}
+    if 'name' in changes:
+        if not isinstance(changes['name'], str):
+            raise Conflict('Name must contain 1–120 characters.')
+        clean['name'] = name(changes['name'])
+    if 'phone' in changes:
+        phone = changes['phone']
+        if not isinstance(phone, str):
+            raise Conflict(PHONE_RULE)
+        phone = ' '.join(phone.split())
+        if phone and (not _PHONE.fullmatch(phone) or not any(ch.isdigit() for ch in phone)):
+            raise Conflict(PHONE_RULE)
+        clean['phone'] = phone
+    if 'credit_limit' in changes:
+        clean['credit_limit'] = integer(changes['credit_limit'])
+    return clean
+
+
+def deletable(row):
+    """Shared delete rule: only a customer who owes nothing can be removed."""
+    if row is None:
+        raise Conflict('Unknown customer.')
+    if row['balance'] != 0:
+        raise Conflict(f"Collect or clear the {rupees(row['balance'])} balance before deleting")
+
+
+def migrate_customer_phone(c):
+    # Optional phone (2026-12); older databases gain the column with an empty default.
+    if 'phone' not in {row[1] for row in c.execute('PRAGMA table_info(customer)')}:
+        c.execute("ALTER TABLE customer ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
+
+
+def iso_time(seconds):
+    return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat()
+
+
+def quantity_label(quantity, unit, display=None):
+    """Human quantity; display is the product's display unit (old products: kg / L / pcs)."""
+    return units.quantity_label(quantity, unit, display)
+
+
+def sale_summary(items):
+    return ', '.join(f"{item['name']} {quantity_label(item['quantity'], item['unit'], item.get('display_unit'))}"
+                     for item in items)
+
+
+def ledger_entries(sales, movements, limit=100):
+    """Merge (receipt, epoch seconds) and (movement payload, epoch seconds) rows, newest first."""
+    rows = []
+    for receipt, created in sales:
+        sale = receipt['sale']
+        rows.append((created, {'kind': 'sale', 'sale_id': receipt['transaction_id'], 'total': sale['total'],
+                               'cash': sale['cash'], 'credit': sale['credit'],
+                               'summary': sale_summary(sale['items']), 'voided': bool(receipt.get('voided_at'))}))
+    for movement, created in movements:
+        if movement.get('kind') == 'repayment':
+            rows.append((created, {'kind': 'repayment', 'sale_id': None, 'total': movement['amount'], 'cash': 0,
+                                   'credit': movement['amount'], 'summary': 'Payment received', 'voided': False}))
+        elif movement.get('kind') == 'void':
+            rows.append((created, {'kind': 'void', 'sale_id': movement['sale_id'], 'total': movement['total'],
+                                   'cash': movement['cash'], 'credit': movement['credit_reversed'],
+                                   'summary': 'Undo: ' + movement['reason'], 'voided': False}))
+    rows.sort(key=lambda row: row[0], reverse=True)
+    return [{'at': iso_time(created), **entry} for created, entry in rows[:limit]]
+
+
+def void_inputs(reason, request_id):
+    if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 200:
+        raise Conflict('Give a reason of 1–200 characters.')
+    if not isinstance(request_id, str) or not 1 <= len(request_id) <= 64 or not request_id.strip():
+        raise Conflict('Invalid request ID.')
+    return reason.strip(), request_id
+
+
+def void_plan(receipt, products, customer):
+    """Shared undo policy: restore every sale line and reverse the sale's credit."""
+    sale = receipt['sale']
+    stock, restored = {}, []
+    for item in sale['items']:
+        product = products.get(item['product_id'])
+        if product is None:
+            raise Conflict('A product in this sale no longer exists.')
+        stock[product['id']] = integer(stock.get(product['id'], product['stock']) + item['quantity'])
+        restored.append({'product_id': item['product_id'], 'name': item['name'],
+                         'quantity': item['quantity'], 'unit': item['unit']})
+    credit = sale['credit'] if sale.get('customer_id') else 0
+    new_balance = None
+    if credit:
+        if customer is None:
+            raise Conflict('The customer for this sale no longer exists.')
+        if customer['balance'] < credit:
+            # The guard is the current balance, not this sale's own repayments, so say exactly that.
+            raise Conflict("Can't undo: this would make the customer's balance negative "
+                           '(payments already recorded).')
+        new_balance = customer['balance'] - credit
+    return {'stock': stock, 'restored': restored, 'credit_reversed': credit, 'new_balance': new_balance}
+
+
+def void_record(receipt, plan, reason, request_id, actor, voided_at, key):
+    sale = receipt['sale']
+    return {'id': key, 'kind': 'void', 'sale_id': receipt['transaction_id'],
+            'entity_id': sale.get('customer_id'), 'customer': sale['customer'], 'amount': sale['total'],
+            'total': sale['total'], 'cash': sale['cash'], 'credit_reversed': plan['credit_reversed'],
+            'restored': plan['restored'], 'reason': reason, 'request_id': request_id,
+            'voided_by': actor, 'voided_at': voided_at, 'status': 'committed'}
+
+
+def void_marks(record):
+    return {'voided_at': record['voided_at'], 'void_reason': record['reason'], 'voided_by': record['voided_by']}
+
+
+def void_result(record):
+    return {'sale_id': record['sale_id'], 'voided': True, 'restored': record['restored'],
+            'credit_reversed': record['credit_reversed']}
+
+
+def void_replay(record, sale_id):
+    if record.get('sale_id') != sale_id:
+        raise Conflict('Request ID already used for another operation.')
+    return void_result(record)

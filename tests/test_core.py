@@ -22,11 +22,13 @@ def test_atomic_idempotent(data):
     s,a,m,c=data; d=s.prepare(req(data)); first=confirm(s,d); assert first==confirm(s,d)
     snap=s.snapshot(); assert snap['customers'][0]['balance']==5000; assert len(snap['sales'])==1
     assert {p['id']:p['stock'] for p in snap['products']}=={a['id']:3000,m['id']:2000}; assert len(snap['events'])==2
-def test_credit_limit(data):
+def test_credit_limit_warns_without_blocking(data):
     s,a,m,c=data; low=s.add_customer('Low limit',100)
-    r=req(data,0); r['customer_id']=low['id']; d=s.prepare(r); assert not d['preview']['can_confirm']
-    with pytest.raises(Conflict): confirm(s,d)
-    assert not s.snapshot()['sales']
+    r=req(data,0); r['customer_id']=low['id']; d=s.prepare(r)
+    assert d['preview']['can_confirm'] and d['preview']['issues']==[]
+    assert d['preview']['warnings']==['Over credit limit by ₹149.00']
+    confirm(s,d)
+    assert len(s.snapshot()['sales'])==1
 def test_stale(data):
     s,*_=data; a=s.prepare(req(data)); b=s.prepare(req(data)); confirm(s,a)
     with pytest.raises(Conflict): confirm(s,b)

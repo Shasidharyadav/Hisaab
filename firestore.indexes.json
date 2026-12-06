@@ -1,0 +1,21 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "sales",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "payload.sale.customer_id", "order": "ASCENDING"},
+        {"fieldPath": "created", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "movements",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "payload.entity_id", "order": "ASCENDING"},
+        {"fieldPath": "created", "order": "DESCENDING"}
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

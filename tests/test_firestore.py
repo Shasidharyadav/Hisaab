@@ -1,11 +1,13 @@
 """Integration tests run against an isolated Firestore emulator, never production."""
-import os, uuid, concurrent.futures
+import os, re, uuid, concurrent.futures
 import pytest
 if not os.getenv('FIRESTORE_EMULATOR_HOST'):
     pytest.skip('Firestore emulator not configured',allow_module_level=True)
 from google.cloud import firestore
 from app.firestore_store import FirestoreStore
 from app.core import Conflict
+
+UNDO_REFUSAL = "Can't undo: this would make the customer's balance negative (payments already recorded)."
 
 @pytest.fixture
 def shop():
@@ -211,3 +213,224 @@ def test_parallel_shops_keep_balances_and_receipts_isolated(shop):
         assert s.read('products', foreign_product['id']) is None
         with pytest.raises(Conflict):
             commit(s, foreign_draft)
+
+
+def test_catalogue_pages_are_shop_scoped(shop):
+    other=FirestoreStore(shop.db,str(uuid.uuid4()),'other')
+    foreign=other.add_product('Hidden','unit',100,1,0)
+    for name in ('C','A','B','D','E'):
+        shop.add_product(name,'unit',100,1,0)
+    first=shop.catalogue_page('products',2)
+    assert [x['name'] for x in first['items']]==['A','B']
+    second=shop.catalogue_page('products',2,first['next_cursor'])
+    assert [x['name'] for x in second['items']]==['C','D']
+    last=shop.catalogue_page('products',2,second['next_cursor'])
+    assert [x['name'] for x in last['items']]==['E'] and last['next_cursor'] is None
+    with pytest.raises(Conflict):
+        shop.catalogue_page('products',2,foreign['id'])
+
+
+def test_soft_credit_limit_commits_with_warning(shop):
+    p, _, _ = data(shop)
+    small = shop.add_customer('Small limit', 1000)
+    unlimited = shop.add_customer('No limit')
+    assert unlimited['credit_limit'] == 0
+    d = shop.prepare({'customer_id': small['id'], 'cash_paise': 0,
+                      'items': [{'product_id': p['id'], 'quantity': 1000}]})
+    assert d['preview']['can_confirm'] and d['preview']['issues'] == []
+    assert d['preview']['warnings'] == ['Over credit limit by ₹50.00']
+    commit(shop, d)
+    assert shop.read('customers', small['id'])['balance'] == 6000
+    free = shop.prepare({'customer_id': unlimited['id'], 'cash_paise': 0,
+                         'items': [{'product_id': p['id'], 'quantity': 1000}]})
+    assert free['preview']['warnings'] == [] and free['preview']['can_confirm']
+    assert shop.prepare_action('restock', p['id'], 1)['preview']['warnings'] == []
+
+
+def test_set_credit_limit_and_stale_draft(shop):
+    p, c, req = data(shop)
+    d = shop.prepare(req)
+    assert shop.set_credit_limit(c['id'], 5000) == {'id': c['id'], 'name': 'Buyer', 'balance': 0, 'credit_limit': 5000}
+    assert shop.read('customers', c['id'])['credit_limit'] == 5000
+    with pytest.raises(Conflict):
+        commit(shop, d)
+    with pytest.raises(Conflict):
+        shop.set_credit_limit(c['id'], -1)
+    with pytest.raises(Conflict):
+        shop.set_credit_limit(str(uuid.uuid4()), 1)
+    other = FirestoreStore(shop.db, str(uuid.uuid4()), 'owner-b')
+    with pytest.raises(Conflict):
+        other.set_credit_limit(c['id'], 1)
+
+
+def test_void_sale_restores_stock_balance_and_totals(shop):
+    p, c, req = data(shop)
+    kept = commit(shop, shop.prepare({'customer_id': c['id'], 'cash_paise': 0,
+                                      'items': [{'product_id': p['id'], 'quantity': 500}]}))
+    receipt = commit(shop, shop.prepare(req))  # 12000 total, 10000 cash, 2000 credit
+    before = shop.summary(include_low_stock=False)
+    assert before['sale_count'] == 2 and before['outstanding'] == 5000
+    result = shop.void_sale(receipt['transaction_id'], ' Wrong item ', 'undo-1')
+    assert result == {'sale_id': receipt['transaction_id'], 'voided': True, 'credit_reversed': 2000,
+                      'restored': [{'product_id': p['id'], 'name': 'Rice', 'quantity': 2000, 'unit': 'g'}]}
+    assert shop.read('products', p['id'])['stock'] == 4500
+    assert shop.read('customers', c['id'])['balance'] == 3000
+    after = shop.summary(include_low_stock=False)
+    assert after['sale_count'] == 1 and after['total_sales'] == kept['sale']['total'] == 3000
+    assert after['cash_sales'] == 0 and after['credit_sales'] == 3000 and after['outstanding'] == 3000
+    assert after['repayments'] == before['repayments']
+    stored = next(s for s in shop.recent('sales') if s['transaction_id'] == receipt['transaction_id'])
+    assert stored['sale'] == receipt['sale'] and stored['void_reason'] == 'Wrong item'
+    assert stored['voided_by'] == 'owner-a' and stored['voided_at']
+    reversal = next(m for m in shop.recent('movements') if m['kind'] == 'void')
+    assert reversal['sale_id'] == receipt['transaction_id'] and reversal['entity_id'] == c['id']
+    # Idempotent replay, double undo and request reuse.
+    assert shop.void_sale(receipt['transaction_id'], 'Wrong item', 'undo-1') == result
+    assert shop.summary(include_low_stock=False) == after
+    with pytest.raises(Conflict, match='Sale already undone'):
+        shop.void_sale(receipt['transaction_id'], 'Again', 'undo-2')
+    with pytest.raises(Conflict, match='Request ID already used'):
+        shop.void_sale(kept['transaction_id'], 'Other', 'undo-1')
+    colleague = FirestoreStore(shop.db, shop.shop.id, 'owner-b')
+    with pytest.raises(Conflict):
+        colleague.void_sale(receipt['transaction_id'], 'Wrong item', 'undo-1')
+    foreign = FirestoreStore(shop.db, str(uuid.uuid4()), 'owner-a')
+    with pytest.raises(Conflict, match='Unknown sale'):
+        foreign.void_sale(kept['transaction_id'], 'Cross tenant', 'undo-3')
+    assert shop.read('products', p['id'])['stock'] == 4500
+
+
+def test_void_walk_in_and_negative_balance_guard(shop):
+    p, c, _ = data(shop)
+    walk_in = commit(shop, shop.prepare({'items': [{'product_id': p['id'], 'quantity': 100}]}))
+    assert shop.void_sale(walk_in['transaction_id'], 'Mistake', 'w1')['credit_reversed'] == 0
+    credit = commit(shop, shop.prepare({'customer_id': c['id'], 'cash_paise': 0,
+                                        'items': [{'product_id': p['id'], 'quantity': 1000}]}))
+    shop.movement('repayment', c['id'], 6000, str(uuid.uuid4()), True)
+    with pytest.raises(Conflict, match=re.escape(UNDO_REFUSAL)):
+        shop.void_sale(credit['transaction_id'], 'Mistake', 'w2')
+    assert shop.summary(include_low_stock=False)['sale_count'] == 1
+
+
+def test_customer_ledger_from_firestore(shop):
+    p, c, req = data(shop)
+    other = shop.add_customer('Other', 0)
+    first = commit(shop, shop.prepare(req))
+    commit(shop, shop.prepare({'customer_id': other['id'], 'cash_paise': 0,
+                               'items': [{'product_id': p['id'], 'quantity': 100}]}))
+    shop.movement('repayment', c['id'], 500, str(uuid.uuid4()), True)
+    shop.movement('restock', p['id'], 100, str(uuid.uuid4()), True)
+    second = commit(shop, shop.prepare({'customer_id': c['id'], 'cash_paise': 0,
+                                        'items': [{'product_id': p['id'], 'quantity': 500}]}))
+    shop.void_sale(second['transaction_id'], 'Wrong customer', 'l1')
+    ledger = shop.customer_ledger(c['id'])
+    assert ledger['customer'] == {'id': c['id'], 'name': 'Buyer', 'balance': 1500, 'credit_limit': 100000}
+    assert [e['kind'] for e in ledger['entries']] == ['void', 'sale', 'repayment', 'sale']
+    void, voided, repayment, sale = ledger['entries']
+    assert sale == {'at': sale['at'], 'kind': 'sale', 'sale_id': first['transaction_id'], 'total': 12000,
+                    'cash': 10000, 'credit': 2000, 'summary': 'Rice 2 kg', 'voided': False}
+    assert repayment['total'] == repayment['credit'] == 500 and repayment['summary'] == 'Payment received'
+    assert voided['voided'] is True and voided['summary'] == 'Rice 500 g'
+    assert void['summary'] == 'Undo: Wrong customer' and void['credit'] == 3000
+    assert len(shop.customer_ledger(c['id'], limit=1)['entries']) == 1
+    with pytest.raises(Conflict):
+        shop.customer_ledger(str(uuid.uuid4()))
+    foreign = FirestoreStore(shop.db, str(uuid.uuid4()), 'owner-a')
+    with pytest.raises(Conflict):
+        foreign.customer_ledger(c['id'])
+
+
+def test_record_tools_create_customer_then_sale(shop):
+    from hisaab_agent.tools import ToolRegistry
+    data(shop)
+    registry = ToolRegistry(shop, single_draft=True)
+    created = registry.invoke('add_customer_by_name', {'name': 'Ramesh'})
+    assert created['customer']['credit_limit'] == 0
+    assert 'already exists' in registry.invoke('add_customer_by_name', {'name': 'RAMESH'})['error']
+    sale = registry.invoke('prepare_sale_by_name', {'customer_name': 'Ramesh', 'cash_rupees': '0',
+                                                    'items': [{'name': 'Rice', 'quantity': '1', 'unit': 'kg'}]})
+    assert sale['preview']['customer_id'] == created['customer']['id']
+    added = ToolRegistry(shop, single_draft=True).invoke('add_product_by_name', {
+        'name': 'Sugar', 'unit': 'kg', 'price_rupees': '45', 'opening_stock': '2.5', 'low_stock_alert': '1'})
+    product = added['product']
+    assert (product['unit'], product['price'], product['stock'], product['threshold']) == ('g', 4500, 0, 1000)
+    assert shop.read('products', product['id'])['stock'] == 0
+    receipt = added['restock_draft']
+    assert receipt['kind'] == 'movement' and 'confirmation_token' not in receipt
+    assert (receipt['preview']['entity_id'], receipt['preview']['amount']) == (product['id'], 2500)
+    assert 'already exists' in registry.invoke('add_product_by_name', {'name': 'rice', 'unit': 'kg',
+                                                                       'price_rupees': '1', 'opening_stock': '1'})['error']
+
+
+def test_update_customer_renames_with_names_index(shop):
+    from app.firestore_store import digest
+    p, c, req = data(shop)
+    other = shop.add_customer('Asha')
+    pending = shop.prepare(req)
+    updated = shop.update_customer(c['id'], {'name': ' Buyer Two ', 'phone': '+91 98450-12345', 'credit_limit': 5000})
+    assert updated == {'id': c['id'], 'name': 'Buyer Two', 'balance': 0, 'credit_limit': 5000, 'phone': '+91 98450-12345'}
+    # The rename moved the uniqueness entry in the same transaction.
+    names = shop.col('names')
+    assert not names.document(digest('customers:buyer')).get().exists
+    assert names.document(digest('customers:buyer two')).get().to_dict() == {'id': c['id']}
+    assert shop.find_exact_name('customers', 'buyer two')['id'] == c['id']
+    assert shop.find_exact_name('customers', 'buyer') is None
+    with pytest.raises(Conflict):
+        commit(shop, pending)  # the customer changed under the draft
+    with pytest.raises(Conflict, match='already exists'):
+        shop.update_customer(c['id'], {'name': 'ASHA'})
+    assert shop.read('customers', c['id'])['name'] == 'Buyer Two'
+    assert names.document(digest('customers:asha')).get().to_dict() == {'id': other['id']}
+    # Case-only rename keeps the same entry; clearing the phone stores '' (as new customers have).
+    assert shop.update_customer(c['id'], {'name': 'BUYER TWO', 'phone': ''}) == {
+        'id': c['id'], 'name': 'BUYER TWO', 'balance': 0, 'credit_limit': 5000}
+    assert shop.read('customers', c['id'])['phone'] == ''
+    assert other['phone'] == shop.read('customers', other['id'])['phone'] == ''
+    assert names.document(digest('customers:buyer two')).get().to_dict() == {'id': c['id']}
+    assert shop.add_customer('Buyer')['name'] == 'Buyer'  # old name is free again
+    for bad in ({}, {'balance': 1}, {'phone': 'call me'}, {'credit_limit': -1}, {'name': ''}):
+        with pytest.raises(Conflict):
+            shop.update_customer(c['id'], bad)
+    with pytest.raises(Conflict, match='Unknown customer'):
+        shop.update_customer(str(uuid.uuid4()), {'credit_limit': 1})
+    foreign = FirestoreStore(shop.db, str(uuid.uuid4()), 'owner-a')
+    with pytest.raises(Conflict):
+        foreign.update_customer(c['id'], {'credit_limit': 1})
+
+
+def test_rename_keeps_past_sales_and_ledger(shop):
+    p, c, req = data(shop)
+    receipt = commit(shop, shop.prepare(req))
+    shop.update_customer(c['id'], {'name': 'Buyer Two'})
+    assert shop.recent('sales')[0]['sale']['customer'] == 'Buyer'
+    ledger = shop.customer_ledger(c['id'])
+    assert ledger['customer']['name'] == 'Buyer Two'
+    assert [e['sale_id'] for e in ledger['entries']] == [receipt['transaction_id']]
+
+
+def test_delete_customer_needs_zero_balance_and_frees_name(shop):
+    from app.firestore_store import digest
+    p, c, req = data(shop)
+    receipt = commit(shop, shop.prepare(req))  # 2000 paise on credit
+    assert shop.summary(include_low_stock=False)['customer_count'] == 1
+    with pytest.raises(Conflict, match=re.escape('Collect or clear the ₹20.00 balance before deleting')):
+        shop.delete_customer(c['id'])
+    shop.movement('repayment', c['id'], 2000, str(uuid.uuid4()), True)
+    pending = shop.prepare({'customer_id': c['id'], 'cash_paise': 0, 'items': [{'product_id': p['id'], 'quantity': 1}]})
+    assert shop.delete_customer(c['id']) == {'deleted': c['id']}
+    assert shop.read('customers', c['id']) is None
+    assert not shop.col('names').document(digest('customers:buyer')).get().exists
+    after = shop.summary(include_low_stock=False)
+    assert after['customer_count'] == 0 and after['sale_count'] == 1 and after['outstanding'] == 0
+    with pytest.raises(Conflict):
+        commit(shop, pending)
+    # Past sales still render from the stored receipt (with the recorded name).
+    sale = shop.recent('sales')[0]
+    assert sale['transaction_id'] == receipt['transaction_id'] and sale['sale']['customer'] == 'Buyer'
+    with pytest.raises(Conflict, match='Unknown customer'):
+        shop.delete_customer(c['id'])
+    with pytest.raises(Conflict):
+        shop.customer_ledger(c['id'])
+    again = shop.add_customer('Buyer')
+    assert shop.customer_ledger(again['id'])['entries'] == []
+    assert shop.summary(include_low_stock=False)['customer_count'] == 1

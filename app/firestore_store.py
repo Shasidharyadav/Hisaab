@@ -3,7 +3,11 @@ from app.observability import observed
 import datetime as dt, hashlib, hmac, json, secrets, time, uuid
 from google.api_core.exceptions import Aborted
 from google.cloud import firestore
-from app.core import Conflict, TransactionBusy, integer, name, sale_inputs, price_sale, action_preview, record_id as uid, versioned_preview
+from google.cloud.firestore_v1.base_query import FieldFilter
+from app.core import (Conflict, TransactionBusy, integer, name, sale_inputs, price_sale, action_preview,
+                      record_id as uid, versioned_preview, customer_public, ledger_entries, void_inputs,
+                      void_plan, void_record, void_marks, void_result, void_replay, new_product, product_changes,
+                      customer_changes, deletable)
 
 ZERO={'sale_count':0,'total_sales':0,'cash_sales':0,'credit_sales':0,'repayments':0,'outstanding':0,'product_count':0,'customer_count':0}
 def digest(value): return hashlib.sha256(value.encode()).hexdigest()
@@ -56,16 +60,121 @@ class FirestoreStore:
 
         return versioned_preview(read, price_sale, req, customer_id, quantities)
 
-    def add_product(self,n,unit,price,stock,threshold):
-        n=name(n)
-        if unit not in ('g','ml','unit'): raise Conflict('Invalid stock unit.')
-        for x in (price,stock,threshold): integer(x)
-        if price==0: raise Conflict('Price must be positive.')
-        p={'id':str(uuid.uuid4()),'name':n,'unit':unit,'price':price,'stock':stock,'threshold':threshold,'basis':1 if unit=='unit' else 1000}
-        return self._add('products',p,'product_count')
-    def add_customer(self,n,limit):
-        p={'id':str(uuid.uuid4()),'name':name(n),'balance':0,'credit_limit':integer(limit)}
+    def add_product(self,n,unit,price,stock,threshold,display_unit=None,pack_size=''):
+        return self._add('products',new_product(n,unit,price,stock,threshold,display_unit,pack_size),'product_count')
+    def update_product(self,product_id,changes):
+        ref=self.ref('products',product_id)
+        def work(tx):
+            row=get(ref,tx)
+            if not row: raise Conflict('Unknown product.')
+            edit=product_changes(row,changes)
+            old_name,new_name=row['name'].casefold(),edit.get('name',row['name']).casefold()
+            if new_name!=old_name:
+                # Move the uniqueness entry in the same transaction; all reads happen before writes.
+                old_ref=self.col('names').document(digest('products:'+old_name))
+                new_ref=self.col('names').document(digest('products:'+new_name))
+                old_entry,taken=get_pair(tx,old_ref,new_ref)
+                if taken: raise Conflict('Name already exists.')
+                if old_entry and old_entry.get('id')==row['id']: tx.delete(old_ref)
+                tx.create(new_ref,{'id':row['id']})
+            tx.update(ref,edit)
+            return {**row,**edit}
+        return self.tx(work)
+    def add_customer(self,n,limit=0):
+        p={'id':str(uuid.uuid4()),'name':name(n),'balance':0,'credit_limit':integer(limit),'phone':''}
         return self._add('customers',p,'customer_count')
+    def set_credit_limit(self,customer_id,limit):
+        ref=self.ref('customers',customer_id); integer(limit)
+        def work(tx):
+            row=get(ref,tx)
+            if not row: raise Conflict('Unknown customer.')
+            tx.update(ref,{'credit_limit':limit})
+            return customer_public({**row,'credit_limit':limit})
+        return self.tx(work)
+    def _name_ref(self,kind,display_name):
+        return self.col('names').document(digest(kind+':'+display_name.casefold()))
+    def update_customer(self,customer_id,changes):
+        cid=uid(customer_id); changes=customer_changes(changes); ref=self.ref('customers',cid)
+        def work(tx):
+            row=get(ref,tx)
+            if not row: raise Conflict('Unknown customer.')
+            old_key=self._name_ref('customers',row['name']); new_key=self._name_ref('customers',changes.get('name',row['name']))
+            renamed=old_key.path!=new_key.path
+            if renamed:
+                taken=get(new_key,tx)
+                if taken and taken.get('id')!=cid: raise Conflict('Customer name already exists.')
+            # All reads are done; the record and its uniqueness entry change together.
+            tx.update(ref,changes)
+            if renamed:
+                tx.delete(old_key); tx.set(new_key,{'id':cid})
+            merged={**row,**changes}
+            return customer_public(merged)
+        return self.tx(work)
+    def delete_customer(self,customer_id):
+        cid=uid(customer_id); ref=self.ref('customers',cid)
+        def work(tx):
+            row=get(ref,tx)
+            deletable(row)
+            totals=get(self.totals(),tx) or ZERO.copy()
+            totals['customer_count']=max(totals.get('customer_count',0)-1,0)
+            tx.delete(ref); tx.delete(self._name_ref('customers',row['name'])); tx.set(self.totals(),totals)
+            return {'deleted':cid}
+        return self.tx(work)
+    def customer_ledger(self,customer_id,limit=100):
+        cid=uid(customer_id); limit=min(integer(limit,1),100)
+        row=self.read('customers',cid)
+        if not row: raise Conflict('Unknown customer.')
+        # Composite indexes (firestore.indexes.json): sales(payload.sale.customer_id, created desc)
+        # and movements(payload.entity_id, created desc). Repayment and undo records carry the
+        # customer ID as payload.entity_id; restock records carry a product ID instead.
+        def rows(collection,field):
+            query=(self.col(collection).where(filter=FieldFilter(field,'==',cid))
+                   .order_by('created',direction=firestore.Query.DESCENDING).limit(limit))
+            result=[]
+            for snap in query.stream(timeout=8):
+                doc=snap.to_dict(); created=doc.get('created')
+                result.append((doc['payload'],created.timestamp() if created else 0.0))
+            return result
+        return {'customer':customer_public(row),
+                'entries':ledger_entries(rows('sales','payload.sale.customer_id'),
+                                         rows('movements','payload.entity_id'),limit)}
+    @observed('approval','void_sale')
+    def void_sale(self,sale_id,reason,request_id):
+        sale_id=uid(sale_id); reason,request_id=void_inputs(reason,request_id)
+        key='void:'+request_id
+        sr=self.ref('sales',sale_id); mr=self.col('movements').document(digest(key))
+        def work(tx):
+            previous, sale_doc = get_pair(tx, mr, sr)
+            if previous:
+                if previous['actor']!=self.actor: raise Conflict('Request ID already used for another operation.')
+                return void_replay(previous['payload'],sale_id)
+            if not sale_doc: raise Conflict('Unknown sale.')
+            receipt=sale_doc['payload']
+            if receipt.get('voided_at'): raise Conflict('Sale already undone')
+            sale=receipt['sale']
+            refs=[self.ref('products',item['product_id']) for item in sale['items']]
+            if sale.get('customer_id'): refs.append(self.ref('customers',sale['customer_id']))
+            found={s.reference.path:s.to_dict() for s in tx.get_all(refs,timeout=8) if s.exists}
+            products={item['product_id']:found[self.ref('products',item['product_id']).path]
+                      for item in sale['items'] if self.ref('products',item['product_id']).path in found}
+            customer=found.get(self.ref('customers',sale['customer_id']).path) if sale.get('customer_id') else None
+            plan=void_plan(receipt,products,customer)
+            totals=get(self.totals(),tx) or ZERO.copy()
+            # All reads are complete; writes follow. An undone sale leaves the recorded totals.
+            for k,v in [('sale_count',1),('total_sales',sale['total']),('cash_sales',sale['cash']),
+                        ('credit_sales',sale['credit']),('outstanding',plan['credit_reversed'])]:
+                totals[k]=integer(totals[k]-v)
+            for pid,stock in plan['stock'].items(): tx.update(self.ref('products',pid),{'stock':stock})
+            if plan['new_balance'] is not None:
+                tx.update(self.ref('customers',sale['customer_id']),{'balance':plan['new_balance']})
+            record=void_record(receipt,plan,reason,request_id,self.actor,now().isoformat(),key)
+            # Sale facts and idempotency fields stay; only void marks are added to the receipt.
+            tx.update(sr,{'payload.'+field:value for field,value in void_marks(record).items()})
+            tx.create(mr,{'request':{'kind':'void','sale_id':sale_id,'request_id':request_id},'payload':record,
+                          'actor':self.actor,'created':firestore.SERVER_TIMESTAMP})
+            tx.set(self.totals(),totals)
+            return void_result(record)
+        return self.tx(work)
     def _add(self,kind,p,counter):
         unique=self.col('names').document(digest(kind+':'+p['name'].casefold())); ref=self.ref(kind,p['id'])
         def work(tx):
@@ -78,6 +187,19 @@ class FirestoreStore:
         return self.tx(work)
     def catalogue(self, kind):
         return [snap.to_dict() for snap in self.col(kind).order_by('name').limit(1000).stream(timeout=8)]
+
+    def catalogue_page(self, kind, limit=100, after=None):
+        if kind not in ('products', 'customers'):
+            raise Conflict('Invalid catalogue.')
+        limit = min(integer(limit, 1), 100)
+        query = self.col(kind).order_by('name')
+        if after is not None:
+            anchor = self.read(kind, after)
+            if anchor is None:
+                raise Conflict('Invalid catalogue cursor. Refresh the list.')
+            query = query.start_after({'name': anchor['name']})
+        rows = [snap.to_dict() for snap in query.limit(limit+1).stream(timeout=8)]
+        return {'items': rows[:limit], 'next_cursor': rows[limit-1]['id'] if len(rows)>limit else None}
 
     def find_exact_name(self, kind, folded_name):
         entry = get(self.col('names').document(digest(kind + ':' + folded_name)))

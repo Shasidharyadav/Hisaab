@@ -42,5 +42,8 @@ def test_two_turns_and_empty_end(manual):
 def test_endpointing_scope():
     assert manual_endpointing('developer', 'gemini-3.8-live')
     assert manual_endpointing('developer', 'models/gemini-3.8-live')
-    assert not manual_endpointing('vertex', 'gemini-3.8-live')
+    # Verified 2026-12-06 on Vertex asia-south1: one activity window gives one complete turn,
+    # while automatic detection answered mid-utterance at a pause.
+    assert manual_endpointing('vertex', 'gemini-3.8-live')
+    assert manual_endpointing('vertex', 'projects/p/locations/l/publishers/google/models/gemini-3.8-live')
     assert not manual_endpointing('developer', 'other-live-model')

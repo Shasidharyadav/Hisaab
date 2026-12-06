@@ -9,6 +9,9 @@ import pytest
 pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import sync_playwright, expect
 
+# These tests start on Home; the first-run stock setup page has its own tests (test_setup.py).
+SKIP_SETUP="localStorage.setItem('hisaab-setup-skipped:local-local','1')"
+
 @pytest.fixture
 def server(tmp_path):
     import socket
@@ -36,6 +39,7 @@ def test_mobile_business_flow(server,tmp_path):
         browser=pw.chromium.launch()
         context=browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,device_scale_factor=2)
         page=context.new_page()
+        page.add_init_script(SKIP_SETUP)
         errors=[]
         page.on('pageerror',lambda error:errors.append(str(error)))
         page.goto(server)
@@ -187,6 +191,7 @@ def test_downloadable_language_pack(server):
     with sync_playwright() as pw:
         browser=pw.chromium.launch()
         page=browser.new_page(viewport={'width':390,'height':844})
+        page.add_init_script(SKIP_SETUP)
         page.route('**/api/localization/languages',lambda route:route.fulfill(json={'version':'a'*64,'languages':[{'code':'fr','name':'French','machine_translated':True}]}))
         page.route('**/api/localization/packs/fr',lambda route:route.fulfill(json=pack))
         page.goto(server)
@@ -207,6 +212,7 @@ def test_read_only_shortcut_does_not_reload_dashboard(server):
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page(service_workers='block')
+        page.add_init_script(SKIP_SETUP)
         page.goto(server)
         expect(page.locator('#metrics')).to_contain_text('₹0')
         read_paths = {'state', 'summary', 'telemetry', 'agent/workflows', 'agent/alerts', 'agent/briefing'}
@@ -215,7 +221,9 @@ def test_read_only_shortcut_does_not_reload_dashboard(server):
                 if request.url.removeprefix(server + '/api/') in read_paths else None)
         page.locator('[data-prompt]').first.click()
         page.locator('#command button').click()
-        expect(page.locator('#reply')).to_have_text('No products are low on stock.')
+        # Typed answers are shown once, as a conversation bubble (the reply panel keeps the latest for read-aloud).
+        expect(page.locator('#transcript .message.agent').last).to_contain_text('No products are low on stock.')
+        expect(page.locator('#reply')).to_have_attribute('data-latest', 'No products are low on stock.')
         assert additional_reads == []
 
 
@@ -223,6 +231,7 @@ def test_receipt_survives_failed_post_commit_refresh(server):
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page(service_workers='block')
+        page.add_init_script(SKIP_SETUP)
         headers = {'Origin': server}
         create = page.request.post(server + '/api/products', headers=headers, data={
             'name': 'QA item', 'unit': 'unit', 'price': 500, 'stock': 10, 'threshold': 0,
@@ -248,6 +257,7 @@ def test_voice_shows_bill_before_releasing_approval(server):
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page(service_workers='block')
+        page.add_init_script(SKIP_SETUP)
         # Exercise the real media graph and AudioWorklet, independently of the
         # hosted runner's physical capture device and microphone permissions.
         page.add_init_script("""(() => {
@@ -348,6 +358,7 @@ def test_voice_microphone_failure_resets_recording_state(server):
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page(service_workers='block')
+        page.add_init_script(SKIP_SETUP)
         page.add_init_script("""(() => {
             Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
                 configurable: true,
@@ -373,6 +384,7 @@ def test_audio_worklet_flushes_final_samples_before_acknowledgement(server):
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page(service_workers='block')
+        page.add_init_script(SKIP_SETUP)
         page.goto(server)
         packets = page.evaluate("""async () => {
             const messages = [];
@@ -402,3 +414,29 @@ def test_audio_worklet_flushes_final_samples_before_acknowledgement(server):
             return messages;
         }""")
         assert packets == [[1600, 8191], [1, -24576], 'flushed']
+
+
+def test_incremental_refresh_and_render_more(server):
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        page=browser.new_page(service_workers='block')
+        page.add_init_script(SKIP_SETUP)
+        for i in range(105):
+            result=page.request.post(server+'/api/products',headers={'Origin':server},data={
+                'name':f'Page item {i:03d}','unit':'unit','price':100,'stock':10,'threshold':0})
+            assert result.ok
+        page.goto(server)
+        expect(page.locator('#metrics')).to_contain_text('₹0')
+        page.locator('[data-nav=stock]').click()
+        expect(page.locator('#products')).to_contain_text('Page item 099')
+        expect(page.locator('#products')).not_to_contain_text('Page item 104')
+        page.get_by_role('button',name='Show more (5)').click()
+        expect(page.locator('#products')).to_contain_text('Page item 104')
+        page.locator('#productSearch').fill('104')
+        expect(page.locator('#products')).to_contain_text('Page item 104')
+        expect(page.locator('#products')).not_to_contain_text('Page item 099')
+        page.locator('[data-nav=activity]').click()
+        with page.expect_response(lambda r:r.url==server+'/api/state') as response:
+            page.locator('#refreshActivity').click()
+        assert response.value.json()['changed']=={}
+        browser.close()
