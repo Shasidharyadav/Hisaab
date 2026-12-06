@@ -19,7 +19,7 @@ The user supplies an outcome rather than choosing a sequence of fields. The mode
 | Execution | No commit capability | Revalidate and atomically commit after explicit UI approval |
 | Follow-up | Explain stock alerts | Persist reorder-review drafts; never order automatically |
 
-Gemini Live handles audio and calls scoped business functions directly. Typed commands use one bounded ADK reasoning layer or an exact read-only shortcut. Both execution paths share the business policy and persisted entity references. The optional managed planner remains a separate text configuration. See [V3 architecture](V3_ARCHITECTURE.md).
+Gemini Live handles audio and calls scoped business functions directly. Typed commands use one bounded ADK reasoning layer or an exact read-only shortcut. Both execution paths share the business policy and persisted entity references. Tool results reach the model through `hisaab_agent/model_view.py`: money as rupee text (₹40.00) and stock as labelled quantities, never raw paise; the draft sent to the review card stays in paise. Remembered references carry the customer and product names, are revalidated by ID on each request, and survive a discarded draft. "Undo Ravi's last sale" only finds the sale (`find_last_sale`); the app opens the Undo dialog and the owner confirms. The optional managed planner remains a separate text configuration. See [V3 architecture](V3_ARCHITECTURE.md).
 
 ## Current tool catalogue
 

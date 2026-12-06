@@ -1,8 +1,9 @@
 """Explicit push-to-talk boundaries for Developer API Gemini 3.8 Live."""
 
 def manual_endpointing(provider, model):
-    # Keep the existing Vertex AI path and unrelated Live models unchanged.
-    return provider == 'developer' and model.rsplit('/', 1)[-1] == 'gemini-3.8-live'
+    # One mic press is one turn. Verified on Vertex (asia-south1) and the Developer API for
+    # gemini-3.8-live: automatic detection answered mid-utterance at a pause, then again.
+    return provider in ('developer', 'vertex') and model.rsplit('/', 1)[-1] == 'gemini-3.8-live'
 
 
 class AudioTurnInput:

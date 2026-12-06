@@ -17,6 +17,11 @@ from hisaab_agent.provider import ai_configured
 from app.observability import ObservabilityMiddleware,configure,shutdown,emit,shop_diagnostics
 BASE=Path(__file__).resolve().parents[1]
 log=logging.getLogger('hisaab')
+try:
+    from google.api_core.exceptions import FailedPrecondition
+except ImportError:  # Local-only installs without the Google Cloud client libraries.
+    class FailedPrecondition(Exception):
+        pass
 security=Security()
 local_store=None if security.production else Store(os.environ.get('HISAAB_DB',str(BASE/'hisaab.sqlite3')))
 app=FastAPI(title='Hisaab',docs_url=None if security.production else '/docs',redoc_url=None,openapi_url=None if security.production else '/openapi.json')
@@ -79,9 +84,29 @@ class Product(Input):
     price:StrictInt
     stock:StrictInt
     threshold:StrictInt
+    display_unit:str|None=Field(default=None,max_length=8)  # kg, g, l, ml, pcs, packet, box; None = default
+    pack_size:str=Field(default='',max_length=20)
+class ProductEdit(Input):
+    # Only the fields sent are changed. Stock moves only through Receive stock.
+    name:str|None=Field(default=None,min_length=1,max_length=120)
+    price:StrictInt|None=None
+    threshold:StrictInt|None=None
+    display_unit:str|None=Field(default=None,max_length=8)
+    pack_size:str|None=Field(default=None,max_length=20)
 class Customer(Input):
     name:str=Field(min_length=1,max_length=120)
+    credit_limit:StrictInt=0  # 0 means no credit limit.
+    confirm_similar:StrictBool=False  # owner confirmed "new person" despite a similar existing name
+class CustomerUpdate(Input):
+    # Only the fields sent are changed (exclude_unset); the store validates values.
+    name:str|None=Field(default=None,max_length=120)
+    phone:str|None=Field(default=None,max_length=40)
+    credit_limit:StrictInt|None=None
+class CreditLimit(Input):
     credit_limit:StrictInt
+class VoidSale(Input):
+    reason:str=Field(min_length=1,max_length=200)
+    request_id:str=Field(min_length=1,max_length=64)
 class Item(Input):
     product_id:str=Field(min_length=1,max_length=64)
     quantity:StrictInt
@@ -331,9 +356,35 @@ def diagnostics(p=Depends(principal)):
 @app.get('/api/telemetry')
 def telemetry(store=Depends(store_for)): return store.telemetry()
 @app.post('/api/products')
-def product(req:Product,store=Depends(owner_store)): return call(store.add_product,req.name,req.unit,req.price,req.stock,req.threshold)
+def product(req:Product,store=Depends(owner_store)): return call(store.add_product,req.name,req.unit,req.price,req.stock,req.threshold,req.display_unit,req.pack_size)
+@app.patch('/api/products/{product_id}')
+def edit_product(product_id:str,req:ProductEdit,store=Depends(owner_store)): return call(store.update_product,product_id,req.model_dump(exclude_none=True))
 @app.post('/api/customers')
-def customer(req:Customer,store=Depends(owner_store)): return call(store.add_customer,req.name,req.credit_limit)
+def customer(req:Customer,store=Depends(owner_store)):
+    from app.names import similar_names
+    if not req.confirm_similar:
+        similar=similar_names(req.name,call(store.catalogue,'customers'))
+        if similar:
+            # Near-duplicates (Ramesh / Rameshh) are usually pronunciation slips: ask "Add anyway?".
+            return JSONResponse({'detail':'Similar customer exists','similar':[c['name'] for c in similar]},status_code=409)
+    return call(store.add_customer,req.name,req.credit_limit)
+@app.patch('/api/customers/{customer_id}')
+def update_customer(customer_id:str,req:CustomerUpdate,store=Depends(owner_store)):
+    return call(store.update_customer,customer_id,req.model_dump(exclude_unset=True))
+@app.delete('/api/customers/{customer_id}')
+def delete_customer(customer_id:str,store=Depends(owner_store)): return call(store.delete_customer,customer_id)
+@app.post('/api/customers/{customer_id}/limit')
+def credit_limit(customer_id:str,req:CreditLimit,store=Depends(owner_store)): return call(store.set_credit_limit,customer_id,req.credit_limit)
+@app.get('/api/customers/{customer_id}/ledger')
+def customer_ledger(customer_id:str,store=Depends(store_for)):
+    try: return call(store.customer_ledger,customer_id)
+    except FailedPrecondition as exc:
+        # Firestore raises FailedPrecondition while a composite index is missing or still building.
+        log.warning('Customer ledger query failed with %s (Firestore composite index missing or building): %s',
+                    type(exc).__name__, exc)
+        raise HTTPException(503,'Customer history is being prepared. Try again in a few minutes.') from exc
+@app.post('/api/sales/{sale_id}/void')
+def void_sale(sale_id:str,req:VoidSale,store=Depends(owner_store)): return call(store.void_sale,sale_id,req.reason,req.request_id)
 @app.post('/api/drafts')
 def draft(req:Draft,store=Depends(store_for)): return call(store.prepare,req.model_dump())
 @app.post('/api/drafts/{draft_id}/commit')
@@ -471,4 +522,5 @@ def start_observability():
 def stop_observability():
     emit('shutdown');shutdown()
 
+from app.admin import router as admin_router; app.include_router(admin_router)  # platform admin (app/admin.py)
 app.add_middleware(ObservabilityMiddleware)
