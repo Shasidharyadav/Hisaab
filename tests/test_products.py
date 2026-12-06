@@ -234,6 +234,68 @@ def test_api_operator_cannot_edit_products(api):
     assert call(api, 'GET', '/api/state', None).json()['products'] == [product]
 
 
+# Assistant tool add_product_by_name ---------------------------------------------------------
+
+@pytest.mark.parametrize('unit,stock,expected', [
+    ('packet', '20', ('unit', 'packet', 20)),
+    ('Packets', '20', ('unit', 'packet', 20)),
+    ('box', '3', ('unit', 'box', 3)),
+    ('boxes', '3', ('unit', 'box', 3)),
+    ('pcs', '12', ('unit', 'pcs', 12)),
+    ('piece', '12', ('unit', 'pcs', 12)),
+    ('unit', '12', ('unit', 'pcs', 12)),
+    ('kg', '2.5', ('g', 'kg', 2500)),
+    ('g', '750', ('g', 'g', 750)),
+    ('litre', '1.5', ('ml', 'l', 1500)),
+    ('l', '2', ('ml', 'l', 2000)),
+    ('ml', '500', ('ml', 'ml', 500)),
+])
+def test_add_product_tool_maps_spoken_units_to_base_and_display_unit(store, unit, stock, expected):
+    from hisaab_agent.tools import ToolRegistry
+    registry = ToolRegistry(store)
+    result = registry.invoke('add_product_by_name', {'name': 'Item', 'unit': unit, 'price_rupees': '10',
+                                                     'opening_stock': stock, 'low_stock_alert': '1'})
+    base, display, quantity = expected
+    product = result['product']
+    assert (product['unit'], product['display_unit'], product['stock']) == (base, display, 0)
+    assert product['threshold'] == (1000 if display in ('kg', 'l') else 1)
+    assert result['restock_draft']['preview']['amount'] == quantity
+    assert store.read('products', product['id']) == product
+
+
+def test_add_product_tool_records_the_pack_size(store):
+    from hisaab_agent.tools import ToolRegistry
+    registry = ToolRegistry(store, single_draft=True)
+    small = registry.invoke('add_product_by_name', {'name': 'Toothpaste 15 g', 'unit': 'packet', 'price_rupees': '20',
+                                                    'pack_size': '15 g'})
+    assert (small['product']['display_unit'], small['product']['pack_size']) == ('packet', '15 g')
+    assert small['restock_draft'] is None and small['product']['stock'] == 0
+    big = registry.invoke('add_product_by_name', {'name': 'Toothpaste 100 g', 'unit': 'packets', 'price_rupees': '55',
+                                                  'opening_stock': '100', 'pack_size': '100 g'})
+    assert big['product']['pack_size'] == '100 g' and big['product']['stock'] == 0
+    assert big['restock_draft']['preview']['amount'] == 100   # owner approves the receipt
+
+
+@pytest.mark.parametrize('args', [
+    {'name': 'Paste', 'unit': 'packet', 'price_rupees': '20', 'pack_size': 'x' * 21},
+    {'name': 'Paste', 'unit': 'packet', 'price_rupees': '20', 'opening_stock': '2.5'},
+    {'name': 'Paste', 'unit': 'tube', 'price_rupees': '20'},
+    {'name': 'పేస్ట్', 'unit': 'packet', 'price_rupees': '20'},
+])
+def test_add_product_tool_refuses_bad_packaged_goods_input(store, args):
+    from hisaab_agent.tools import ToolRegistry
+    registry = ToolRegistry(store)
+    assert registry.invoke('add_product_by_name', args)['error']
+    assert store.snapshot()['products'] == [] and registry.draft is None
+
+
+def test_add_product_tool_tells_the_model_to_ask_about_packaged_goods(store):
+    from hisaab_agent.tools import ToolRegistry
+    doc = ToolRegistry(store).functions['add_product_by_name'][1].__doc__.lower()
+    for word in ('packet', 'box', 'piece', 'pack_size', 'toothpaste', 'ask', 'never guess'):
+        assert word in doc
+
+
 # Server-side quantity labels use the display unit ------------------------------------------
 
 def test_sale_summary_uses_a_display_unit_when_the_line_has_one():

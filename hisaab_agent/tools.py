@@ -36,11 +36,15 @@ WRITE_PREFIXES = ('prepare_', 'add_')
 _DECIMAL = re.compile(r'[0-9]{1,12}(?:\.[0-9]{1,3})?')
 _UNITS = {'g': ('g', 1), 'kg': ('g', 1000), 'ml': ('ml', 1), 'l': ('ml', 1000), 'unit': ('unit', 1)}
 # Spoken units for new products, mapped like the stock-setup UI: kg/litre stock x1000.
+# Spoken unit -> (stored base unit, factor to base, display unit from app/units.py).
 _NEW_PRODUCT_UNITS = {
-    'kg': ('g', 1000), 'kgs': ('g', 1000), 'kilo': ('g', 1000), 'kilogram': ('g', 1000), 'g': ('g', 1),
-    'gram': ('g', 1), 'grams': ('g', 1), 'l': ('ml', 1000), 'litre': ('ml', 1000), 'liter': ('ml', 1000),
-    'litres': ('ml', 1000), 'liters': ('ml', 1000), 'ml': ('ml', 1), 'piece': ('unit', 1),
-    'pieces': ('unit', 1), 'pc': ('unit', 1), 'pcs': ('unit', 1), 'unit': ('unit', 1), 'units': ('unit', 1),
+    **{u: ('g', 1000, 'kg') for u in ('kg', 'kgs', 'kilo', 'kilos', 'kilogram', 'kilograms')},
+    **{u: ('g', 1, 'g') for u in ('g', 'gm', 'gms', 'gram', 'grams')},
+    **{u: ('ml', 1000, 'l') for u in ('l', 'litre', 'liter', 'litres', 'liters')},
+    **{u: ('ml', 1, 'ml') for u in ('ml', 'millilitre', 'milliliter', 'millilitres', 'milliliters')},
+    **{u: ('unit', 1, 'pcs') for u in ('piece', 'pieces', 'pc', 'pcs', 'unit', 'units')},
+    **{u: ('unit', 1, 'packet') for u in ('packet', 'packets', 'pkt', 'pack', 'packs')},
+    **{u: ('unit', 1, 'box') for u in ('box', 'boxes')},
 }
 
 
@@ -364,19 +368,20 @@ class ToolRegistry:
             customer = self._create('customers', 'Customer', lambda: self.store.add_customer(name, limit), name)
             return {'customer': customer, 'status': 'created'}
         def add_product_by_name(name: str, unit: str, price_rupees: str, opening_stock: str = '',
-                                low_stock_alert: str = '') -> dict:
-            """Create a new product with zero stock when the owner asks to add or stock one that was not found. unit is kg, g, litre, l, ml, piece or unit; price_rupees is decimal INR per kg, per litre or per piece and is required: ask the owner for the price if it was not stated, never guess. opening_stock and low_stock_alert are decimal text in the spoken unit (blank means none). Opening stock is not added directly: it becomes a stock-receipt draft the owner approves."""
+                                low_stock_alert: str = '', pack_size: str = '') -> dict:
+            """Create a new product with zero stock when the owner asks to add or stock one that was not found. unit is how the shop sells it: kg, g, litre, l, ml, piece (pcs), packet or box. For packaged goods (toothpaste, soap, biscuits, shampoo) ask the owner whether it is sold by packet, box or piece, and ask the pack size (for example 15 g or 100 g) if unclear; never guess the unit or pack size. Each pack size is its own product (for example Toothpaste 15 g and Toothpaste 100 g, both unit packet). pack_size is optional short text such as 100 g or 1 L. price_rupees is decimal INR per kg, per litre, per piece, per packet or per box and is required: ask the owner for the price if it was not stated, never guess. opening_stock and low_stock_alert are decimal text in the spoken unit (whole numbers for piece, packet and box; blank means none). Opening stock is not added directly: it becomes a stock-receipt draft the owner approves."""
             _require_english_letters(name, 'product', 'బియ్యం → Rice')
             spoken = _NEW_PRODUCT_UNITS.get(unit.strip().lower()) if isinstance(unit, str) else None
             if not spoken:
-                raise Conflict('Unit must be kg, g, litre, ml or piece.')
-            base, factor = spoken
+                raise Conflict('Unit must be kg, g, litre, ml, piece, packet or box.')
+            base, factor, display = spoken
             price = scaled_integer(price_rupees, 100, minimum=1)
             quantity = 0 if opening_stock in ('', None) else scaled_integer(opening_stock, factor)
             threshold = 0 if low_stock_alert in ('', None) else scaled_integer(low_stock_alert, factor)
             # The model may create the catalogue record, but stock only moves through an owner-approved receipt.
             product = self._create('products', 'Product',
-                                   lambda: self.store.add_product(name, base, price, 0, threshold), name)
+                                   lambda: self.store.add_product(name, base, price, 0, threshold, display,
+                                                                  pack_size or ''), name)
             result = {'product': product, 'status': 'created', 'restock_draft': None}
             if quantity:
                 if self.single_draft and self.draft is not None:
