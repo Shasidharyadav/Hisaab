@@ -9,7 +9,7 @@
 | Table | Primary key / main fields | Purpose |
 |---|---|---|
 | product | id; unique name; unit, price, stock, threshold, basis | Catalogue |
-| customer | id; unique name; balance, credit_limit | Ledger |
+| customer | id; unique name; balance, credit_limit, phone ('' when not set; added to old DBs on start) | Ledger |
 | draft | id; request, preview, result, token, expires | Review and replay |
 | sale | id; payload, created | Committed sale |
 | outbox | id; payload | Reorder-review event |
@@ -25,8 +25,8 @@ Top-level `memberships/{sha256(firebase_uid)}` holds `shop_id`, `role`, `active`
 | Subcollection / doc | Important fields | Semantics |
 |---|---|---|
 | products/{uuid} | id, name, unit, price, stock, threshold, basis | Authoritative product |
-| customers/{uuid} | id, name, balance, credit_limit | Authoritative credit balance |
-| names/{hash} | id | Casefolded uniqueness key per record type |
+| customers/{uuid} | id, name, balance, credit_limit, phone (absent on older records) | Authoritative credit balance |
+| names/{hash} | id | Casefolded uniqueness key per record type; a customer rename moves it and a delete removes it in the same transaction |
 | drafts/{uuid} | request, preview, actor, token_hash, status, expires, delete_at | Pending/committed/cancelled proposal |
 | sales/{draft_uuid} | payload, actor, token_hash, created | Sale record and idempotency anchor. The sale facts are immutable; an undo adds payload.voided_at, payload.void_reason, payload.voided_by |
 | movements/{request_uuid} | request, payload, actor, created | Immutable restock/repayment record |

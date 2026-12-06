@@ -1,6 +1,7 @@
 """Admin sign-in toggle and panel. Production API responses are simulated with
 Playwright routes; the server itself runs in local mode (no auth, admin 404)."""
 import json
+import re
 import pytest
 pytest.importorskip('playwright.sync_api')
 from playwright.sync_api import sync_playwright, expect
@@ -56,6 +57,8 @@ def production(page, calls, admin_session=False):
     page.route('**/api/admin/login', record('login', 200, {'email': 'boss@example.com'}))
     page.route('**/api/admin/overview', record('overview', 200, OVERVIEW))
     page.route('**/api/admin/users/*/disable', record('disable', 200, {**OVERVIEW['shops'][0]['members'][0], 'active': False, 'disabled': True}))
+    page.route('**/api/admin/users/u1/password', record('password', 200, OVERVIEW['shops'][0]['members'][0]))
+    page.route('**/api/admin/users/u2/password', record('password', 403, {'detail': "Platform admin passwords can't be reset here."}))
     page.route('**/api/admin/shops', record('create', 200, {
         'shop_id': 's3', 'name': 'New Mart', 'created': '2026-12-06T00:00:00+00:00', 'account_created': True,
         'members': [{'uid': 'u3', 'email': 'new@example.com', 'role': 'owner', 'active': True, 'disabled': False}],
@@ -144,6 +147,52 @@ def test_admin_login_panel_search_disable_create_and_sign_out(browser, server):
 
     page.click('#adminSignOut')
     wait_until(page, lambda: 'logout' in [c[0] for c in calls])
+
+
+def test_admin_resets_a_user_password(browser, server):
+    page = browser.new_page(viewport={'width': 320, 'height': 740})
+    calls = []
+    production(page, calls, admin_session=True)
+    page.goto(server)
+    expect(page.locator('#page-admin')).to_be_visible()
+    dialog = page.locator('#adminResetDialog')
+    expect(dialog).to_be_hidden()
+    page.get_by_role('button', name='Reset password for ravi@example.com').click()
+    expect(dialog).to_be_visible()
+    expect(dialog).to_contain_text('ravi@example.com')
+    field = page.locator('#adminResetPassword')
+    expect(field).to_be_focused()
+    expect(field).to_have_attribute('type', 'password')
+    page.click('#adminResetToggle')
+    expect(field).to_have_attribute('type', 'text')
+    expect(page.locator('#adminResetToggle')).to_have_attribute('aria-pressed', 'true')
+    # Too short: the browser blocks the submit, nothing is sent.
+    field.fill('short')
+    page.click('#adminResetForm button[type=submit]')
+    page.wait_for_timeout(200)
+    assert 'password' not in [c[0] for c in calls]
+    field.fill('new-pass-123')
+    page.click('#adminResetForm button[type=submit]')
+    expect(page.locator('#adminResetResult')).to_contain_text('ravi@example.com')
+    expect(page.locator('#adminResetResult')).to_contain_text('signed out')
+    assert ('password', {'password': 'new-pass-123'}) in calls
+    expect(field).to_have_value('')
+    expect(field).to_have_attribute('type', 'password')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+    page.click('#adminResetCancel')
+    expect(dialog).to_be_hidden()
+
+    # A refusal from the server is shown in the dialog, which stays open.
+    page.get_by_role('button', name='Reset password for a-very-long-owner-address-for-wrapping@example-domain.co.in').click()
+    expect(field).to_have_value('')
+    expect(page.locator('#adminResetResult')).to_have_text('')
+    field.fill('another-pass-1')
+    page.click('#adminResetForm button[type=submit]')
+    expect(page.locator('#adminResetResult')).to_have_text("Platform admin passwords can't be reset here.")
+    expect(page.locator('#adminResetResult')).to_have_class(re.compile('error'))
+    expect(dialog).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(dialog).to_be_hidden()
 
 
 def test_existing_admin_session_opens_panel_directly(browser, server):

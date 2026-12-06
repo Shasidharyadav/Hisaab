@@ -156,41 +156,208 @@ def test_customer_sheet_shows_ledger_and_actions(browser, server):
     page.close()
 
 
-def test_edit_limit_posts_paise_and_refreshes(browser, server):
+def edit_route(page, index, bodies, fail=None):
+    """PATCH /api/customers/{id}: record the body, apply it to the mocked state, echo the record."""
+    customer = page.snapshot['customers'][index]
+    def handler(route):
+        if route.request.method != 'PATCH':
+            return route.fallback()
+        body = json.loads(route.request.post_data)
+        bodies.append(body)
+        if fail:
+            return route.fulfill(status=409, json={'detail': fail})
+        customer.update(body)
+        public = {k: v for k, v in customer.items() if k != 'phone' or v}
+        route.fulfill(json=public)
+    page.route('**/api/customers/' + customer['id'], handler)
+
+
+def test_edit_customer_limit_posts_paise_and_refreshes(browser, server):
     page = open_app(browser, server)
     page.route('**/api/customers/c1/ledger', lambda route: route.fulfill(
         json={'customer': CUSTOMERS[0], 'entries': []}))
     bodies = []
-    def limit(route):
-        body = json.loads(route.request.post_data)
-        bodies.append(body)
-        page.snapshot['customers'][0]['credit_limit'] = body['credit_limit']
-        route.fulfill(json=page.snapshot['customers'][0])
-    page.route('**/api/customers/c1/limit', limit)
+    edit_route(page, 0, bodies)
     page.locator('[data-nav=credit]').click()
     page.get_by_role('button', name=re.compile('^Open Asha')).click()
-    page.locator('#editLimit').click()
-    field = page.get_by_label('New credit limit (₹)')
-    expect(field).to_be_focused()
+    page.locator('#editCustomer').click()
+    expect(page.locator('#customerEditForm')).to_be_visible()
+    expect(page.locator('#editName')).to_have_value('Asha')
+    expect(page.locator('#editName')).to_be_focused()
+    expect(page.get_by_label('Phone (optional)')).to_have_value('')
+    field = page.get_by_label('Credit limit (₹)')
     expect(field).to_have_value('1000')
     field.fill('-5')
-    page.locator('#limitForm button[type=submit]').click()
-    expect(page.locator('#limitError')).to_contain_text('valid amount')
+    page.locator('#customerEditForm button[type=submit]').click()
+    expect(page.locator('#editError')).to_contain_text('valid amount')
     assert bodies == []
     field.fill('2500.50')
     before = len(page.state_requests)
-    page.locator('#limitForm button[type=submit]').click()
+    page.locator('#customerEditForm button[type=submit]').click()
     expect(page.locator('#detailLimit')).to_have_text('₹2,500.50')
-    assert bodies == [{'credit_limit': 250050}]
+    assert bodies == [{'credit_limit': 250050}]  # only the changed field is sent
     expect(page.locator('#notice')).to_contain_text('Credit limit updated')
-    expect(page.locator('#limitForm')).to_be_hidden()
+    expect(page.locator('#customerEditForm')).to_be_hidden()
     assert wait_until(page, lambda: len(page.state_requests) > before)
     expect(page.get_by_role('button', name=re.compile('^Open Asha'))).to_contain_text('Limit ₹2,500.50')
-    page.locator('#editLimit').click()
-    page.get_by_label('New credit limit (₹)').fill('')
-    page.locator('#limitForm button[type=submit]').click()
+    page.locator('#editCustomer').click()
+    page.get_by_label('Credit limit (₹)').fill('')
+    page.locator('#customerEditForm button[type=submit]').click()
     expect(page.locator('#detailLimit')).to_have_text('No limit')
     assert bodies[-1] == {'credit_limit': 0}
+    assert not page.errors, page.errors
+    page.close()
+
+
+def test_edit_customer_name_and_phone(browser, server):
+    page = open_app(browser, server)
+    page.route('**/api/customers/c3/ledger', lambda route: route.fulfill(
+        json={'customer': CUSTOMERS[2], 'entries': []}))
+    bodies = []
+    edit_route(page, 2, bodies)
+    page.locator('[data-nav=credit]').click()
+    page.get_by_role('button', name=re.compile('^Open Chitra')).click()
+    sheet = page.locator('#sheet-customerDetail')
+    expect(page.locator('#detailPhone')).to_be_hidden()
+    page.locator('#editCustomer').click()
+    page.get_by_label('Phone (optional)').fill('call me')
+    page.locator('#customerEditForm button[type=submit]').click()
+    expect(page.locator('#editError')).to_contain_text('Phone')
+    assert bodies == []
+    page.locator('#editName').fill('  Chitra   Devi ')
+    page.get_by_label('Phone (optional)').fill('98450 12345')
+    page.locator('#customerEditForm button[type=submit]').click()
+    expect(sheet.get_by_role('heading', name='Chitra Devi')).to_be_visible()
+    assert bodies == [{'name': 'Chitra Devi', 'phone': '98450 12345'}]
+    expect(page.locator('#detailPhone')).to_have_text('98450 12345')
+    expect(page.locator('#detailPhone')).to_have_attribute('href', 'tel:9845012345')
+    expect(page.locator('#notice')).to_contain_text('Customer details saved')
+    expect(page.get_by_role('button', name=re.compile('^Open Chitra Devi'))).to_be_visible()
+    # Clearing the phone sends '' and hides it.
+    page.locator('#editCustomer').click()
+    expect(page.get_by_label('Phone (optional)')).to_have_value('98450 12345')
+    page.get_by_label('Phone (optional)').fill('')
+    page.locator('#customerEditForm button[type=submit]').click()
+    expect(page.locator('#detailPhone')).to_be_hidden()
+    assert bodies[-1] == {'phone': ''}
+    # Nothing changed: no request, the form just closes.
+    page.locator('#editCustomer').click()
+    page.locator('#customerEditForm button[type=submit]').click()
+    expect(page.locator('#customerEditForm')).to_be_hidden()
+    assert len(bodies) == 2
+    # A refused rename keeps the form open with the server's reason.
+    page.unroute('**/api/customers/c3')
+    edit_route(page, 2, bodies, fail='Customer name already exists.')
+    page.locator('#editCustomer').click()
+    page.locator('#editName').fill('Asha')
+    page.locator('#customerEditForm button[type=submit]').click()
+    expect(page.locator('#editError')).to_have_text('Customer name already exists.')
+    expect(page.locator('#customerEditForm')).to_be_visible()
+    expect(sheet.get_by_role('heading', name='Chitra Devi')).to_be_visible()
+    page.set_viewport_size({'width': 320, 'height': 740})
+    assert sheet.evaluate('d => d.scrollWidth <= d.clientWidth + 1')
+    if SHOTS:
+        page.screenshot(path=os.path.join(SHOTS, 'customer-edit-320.png'))
+    assert not page.errors, page.errors
+    page.close()
+
+
+def test_delete_customer_only_at_zero_balance(browser, server):
+    page = open_app(browser, server)
+    page.route('**/api/customers/c2/ledger', lambda route: route.fulfill(json=LEDGER))
+    page.route('**/api/customers/c3/ledger', lambda route: route.fulfill(
+        json={'customer': CUSTOMERS[2], 'entries': []}))
+    calls = []
+    def delete(route):
+        if route.request.method != 'DELETE':
+            return route.fallback()
+        calls.append(route.request.method)
+        page.snapshot['customers'] = [c for c in page.snapshot['customers'] if c['id'] != 'c3']
+        route.fulfill(json={'deleted': 'c3'})
+    page.route('**/api/customers/c3', delete)
+    page.locator('[data-nav=credit]').click()
+    page.get_by_role('button', name=re.compile('^Open Bala')).click()
+    expect(page.locator('#deleteCustomer')).to_be_disabled()
+    expect(page.locator('#deleteHint')).to_have_text('Collect ₹1,500.00 before deleting.')
+    page.locator('#sheet-customerDetail [data-close=customerDetail]').click()
+
+    page.get_by_role('button', name=re.compile('^Open Chitra')).click()
+    button = page.locator('#deleteCustomer')
+    expect(button).to_be_enabled()
+    expect(page.locator('#deleteHint')).to_be_hidden()
+    button.click()
+    confirm = page.locator('#sheet-deleteCustomer')
+    expect(confirm).to_be_visible()
+    expect(confirm).to_contain_text('Chitra')
+    expect(page.locator('#sheet-customerDetail')).to_be_hidden()
+    page.get_by_role('button', name='Keep customer').click()
+    expect(page.locator('#sheet-customerDetail')).to_be_visible()
+    assert calls == []
+    button.click()
+    before = len(page.state_requests)
+    page.locator('#deleteCustomerConfirm').click()
+    expect(confirm).to_be_hidden()
+    expect(page.locator('#sheet-customerDetail')).to_be_hidden()
+    expect(page.locator('#notice')).to_contain_text('Chitra deleted')
+    assert calls == ['DELETE']
+    assert wait_until(page, lambda: len(page.state_requests) > before)
+    expect(page.locator('#customers .credit-name')).to_have_text(['Bala', 'Asha', 'Dev'])
+    assert not page.errors, page.errors
+    page.close()
+
+
+def test_delete_customer_refusal_stays_in_dialog(browser, server):
+    page = open_app(browser, server)
+    page.route('**/api/customers/c3/ledger', lambda route: route.fulfill(
+        json={'customer': CUSTOMERS[2], 'entries': []}))
+    page.route('**/api/customers/c3', lambda route: route.fulfill(
+        status=409, json={'detail': 'Collect or clear the ₹10.00 balance before deleting'})
+        if route.request.method == 'DELETE' else route.fallback())
+    page.locator('[data-nav=credit]').click()
+    page.get_by_role('button', name=re.compile('^Open Chitra')).click()
+    page.locator('#deleteCustomer').click()
+    page.locator('#deleteCustomerConfirm').click()
+    expect(page.locator('#deleteCustomerError')).to_have_text('Collect or clear the ₹10.00 balance before deleting')
+    expect(page.locator('#sheet-deleteCustomer')).to_be_visible()
+    expect(page.locator('#deleteCustomerConfirm')).to_be_enabled()
+    assert not page.errors, page.errors
+    page.close()
+
+
+def test_add_customer_similar_name_asks_add_anyway(browser, server):
+    page = open_app(browser, server)
+    bodies = []
+    def customers(route):
+        body = json.loads(route.request.post_data)
+        bodies.append(body)
+        if body.get('confirm_similar'):
+            route.fulfill(json={'id': 'c9', 'name': body['name'], 'balance': 0, 'credit_limit': 0})
+        else:
+            route.fulfill(status=409, json={'detail': 'Similar customer exists', 'similar': ['Asha', 'Aasha K']})
+    page.route('**/api/customers', customers)
+    page.locator('[data-nav=credit]').click()
+    page.locator('#page-credit [data-sheet=customer]').click()
+    page.locator('#customer [name=name]').fill('Aasha')
+    page.locator('#customer button.primary').click()
+    prompt = page.locator('#similarPrompt')
+    expect(prompt).to_be_visible()
+    expect(prompt).to_contain_text('Similar: Asha, Aasha K. Add anyway?')
+    expect(page.locator('#sheet-customer')).to_be_visible()
+    assert bodies == [{'name': 'Aasha', 'credit_limit': 0}]
+    # Editing the name withdraws the question.
+    page.locator('#customer [name=name]').fill('Aasha N')
+    expect(prompt).to_be_hidden()
+    page.locator('#customer button.primary').click()
+    expect(prompt).to_be_visible()
+    page.get_by_role('button', name='Add anyway').click()
+    expect(page.locator('#sheet-customer')).to_be_hidden()
+    assert bodies[1:] == [{'name': 'Aasha N', 'credit_limit': 0},
+                          {'name': 'Aasha N', 'credit_limit': 0, 'confirm_similar': True}]
+    expect(page.locator('#notice')).to_contain_text('Customer saved')
+    # Reopening the form starts clean.
+    page.locator('#page-credit [data-sheet=customer]').click()
+    expect(prompt).to_be_hidden()
+    expect(page.locator('#customer [name=name]')).to_have_value('')
     assert not page.errors, page.errors
     page.close()
 

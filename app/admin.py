@@ -82,6 +82,10 @@ class CreateShop(Input):
         return v
 
 
+class ResetPassword(Input):
+    password: str = Field(min_length=8, max_length=128)
+
+
 class AdminService:
     """Firebase Auth + Firestore operations behind the admin routes."""
 
@@ -232,6 +236,31 @@ class AdminService:
             ref.update({'active': True})
         return self._member(user, {**membership, 'active': not disabled})
 
+    def reset_password(self, uid, password):
+        """Set a shop user's password and end their sessions (shop sessions check revocation)."""
+        try:
+            user = self.auth.get_user(uid, app=self.app)
+        except self.auth.UserNotFoundError as e:
+            raise LookupError('User not found.') from e
+        # Platform admin accounts (any admin record, active or not, including your own) are
+        # managed outside the panel, so one admin cannot take over another admin's account.
+        if self.db.collection('platform_admins').document(digest(uid)).get().exists:
+            raise PermissionError("Platform admin passwords can't be reset here.")
+        snap = self.db.collection('memberships').document(digest(uid)).get()
+        membership = snap.to_dict() if snap.exists else None
+        if not membership:
+            raise LookupError('User has no shop membership.')
+        user = self.auth.update_user(uid, password=password, app=self.app)
+        try:
+            self.auth.revoke_refresh_tokens(uid, app=self.app)
+        except Exception as e:
+            raise SessionsNotRevoked() from e
+        return self._member(user, membership)
+
+
+class SessionsNotRevoked(Exception):
+    """The password changed but existing sessions could not be ended."""
+
 
 def _service():
     return AdminService(_security())
@@ -343,3 +372,28 @@ def admin_disable_user(uid: Uid, admin=Depends(_admin)):
 @router.post('/users/{uid}/enable', dependencies=[Depends(_same_origin)])
 def admin_enable_user(uid: Uid, admin=Depends(_admin)):
     return _set_disabled(admin, uid, False)
+
+
+@router.post('/users/{uid}/password', dependencies=[Depends(_same_origin)])
+def admin_reset_password(uid: Uid, req: ResetPassword, admin=Depends(_admin)):
+    # The password is passed only to Firebase Auth: never logged, audited or returned.
+    operation = 'reset_password'
+    try:
+        member = _service().reset_password(uid, req.password)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except PermissionError as e:
+        _audit(operation, admin['uid'], uid, status='rejected')
+        raise HTTPException(403, str(e))
+    except SessionsNotRevoked:
+        _audit(operation, admin['uid'], uid, status='error')
+        raise HTTPException(503, 'The password was changed, but signing out existing sessions failed. Reset it again.')
+    except ValueError:
+        # firebase_admin rejects a malformed password before any network call.
+        _audit(operation, admin['uid'], uid, status='rejected')
+        raise HTTPException(400, 'The account service rejected this password.')
+    except Exception:
+        _audit(operation, admin['uid'], uid, status='error')
+        raise HTTPException(503, 'Could not reset the password. Try again.')
+    _audit(operation, admin['uid'], uid)
+    return member

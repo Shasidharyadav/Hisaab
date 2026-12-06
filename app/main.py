@@ -96,6 +96,12 @@ class ProductEdit(Input):
 class Customer(Input):
     name:str=Field(min_length=1,max_length=120)
     credit_limit:StrictInt=0  # 0 means no credit limit.
+    confirm_similar:StrictBool=False  # owner confirmed "new person" despite a similar existing name
+class CustomerUpdate(Input):
+    # Only the fields sent are changed (exclude_unset); the store validates values.
+    name:str|None=Field(default=None,max_length=120)
+    phone:str|None=Field(default=None,max_length=40)
+    credit_limit:StrictInt|None=None
 class CreditLimit(Input):
     credit_limit:StrictInt
 class VoidSale(Input):
@@ -354,7 +360,19 @@ def product(req:Product,store=Depends(owner_store)): return call(store.add_produ
 @app.patch('/api/products/{product_id}')
 def edit_product(product_id:str,req:ProductEdit,store=Depends(owner_store)): return call(store.update_product,product_id,req.model_dump(exclude_none=True))
 @app.post('/api/customers')
-def customer(req:Customer,store=Depends(owner_store)): return call(store.add_customer,req.name,req.credit_limit)
+def customer(req:Customer,store=Depends(owner_store)):
+    from app.names import similar_names
+    if not req.confirm_similar:
+        similar=similar_names(req.name,call(store.catalogue,'customers'))
+        if similar:
+            # Near-duplicates (Ramesh / Rameshh) are usually pronunciation slips: ask "Add anyway?".
+            return JSONResponse({'detail':'Similar customer exists','similar':[c['name'] for c in similar]},status_code=409)
+    return call(store.add_customer,req.name,req.credit_limit)
+@app.patch('/api/customers/{customer_id}')
+def update_customer(customer_id:str,req:CustomerUpdate,store=Depends(owner_store)):
+    return call(store.update_customer,customer_id,req.model_dump(exclude_unset=True))
+@app.delete('/api/customers/{customer_id}')
+def delete_customer(customer_id:str,store=Depends(owner_store)): return call(store.delete_customer,customer_id)
 @app.post('/api/customers/{customer_id}/limit')
 def credit_limit(customer_id:str,req:CreditLimit,store=Depends(owner_store)): return call(store.set_credit_limit,customer_id,req.credit_limit)
 @app.get('/api/customers/{customer_id}/ledger')

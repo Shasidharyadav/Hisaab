@@ -75,6 +75,8 @@ def test_credit_owner_actions_follow_role(browser, server, role, owner):
     page.get_by_role('button', name=re.compile('^Open Bala')).click()
     expect(page.locator('#customerLedger .ledger-entry')).to_have_count(1)
     expect(page.locator('#customerLedger .undo-btn')).to_have_count(1 if owner else 0)
-    limit = page.locator('#editLimit')
-    expect(limit).to_be_visible() if owner else expect(limit).to_be_hidden()
+    for control in ('#editCustomer', '#deleteCustomer'):
+        locator = page.locator(control)
+        expect(locator).to_be_visible() if owner else expect(locator).to_be_hidden()
+    expect(page.locator('#customerEditForm')).to_be_hidden()
     page.close()

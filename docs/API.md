@@ -17,7 +17,9 @@ In production, login creates a Secure, HttpOnly, SameSite=Strict session cookie.
 | GET /api/summary | All-time business totals and low stock | — |
 | GET /api/telemetry | Recent observed model metrics | — |
 | POST /api/products | Add product | name, unit, price, stock, threshold |
-| POST /api/customers | Add customer (owner) | name, credit_limit (optional; 0 = no limit) |
+| POST /api/customers | Add customer (owner). A name similar to an existing customer returns 409 `{"detail": "Similar customer exists", "similar": [names]}` unless confirm_similar is true | name, credit_limit (optional; 0 = no limit), confirm_similar (optional bool) |
+| PATCH /api/customers/{id} | Edit a customer (owner); only the fields sent change; returns {id,name,balance,credit_limit[,phone]}. A taken name is refused (409) | any of name, phone (digits, +, spaces, -; up to 20; "" clears), credit_limit (paise, >= 0) |
+| DELETE /api/customers/{id} | Delete a customer with a ₹0 balance (owner); otherwise 409 "Collect or clear the ₹X balance before deleting". Past sales keep the recorded name | — |
 | POST /api/customers/{id}/limit | Change a credit limit (owner); returns {id,name,balance,credit_limit} | credit_limit (paise, >= 0; 0 = no limit) |
 | GET /api/customers/{id}/ledger | Customer ledger: {customer, entries} newest first, at most 100 | — |
 | POST /api/sales/{id}/void | Undo a committed sale (owner, UI only; not an AI tool) | reason (1–200 chars), request_id (1–64 chars) |

@@ -93,6 +93,15 @@ h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(34px,9.4vw,58px);
 .detail-card .text-btn{padding:0;min-height:40px}
 .limit-form{display:grid;gap:8px;margin-top:10px;padding:14px;border:1px solid var(--line);border-radius:16px}
 .limit-form .action-row{margin-top:2px}
+.detail-phone{display:inline-flex;align-items:center;min-height:40px;margin-top:8px;font-weight:650;color:#326344;overflow-wrap:anywhere}
+.detail-manage{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;margin-top:8px}
+.detail-manage .text-btn{min-height:40px;padding:0}
+.detail-manage small{flex-basis:100%}
+.danger-text{color:var(--danger)}
+.text-btn:disabled{opacity:.45;cursor:not-allowed}
+.similar-prompt{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px;border-radius:14px;background:#fbf0d9;color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.similar-prompt[hidden]{display:none}
+.detail-manage[hidden],.detail-phone[hidden]{display:none}
 .detail-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
 .detail-actions button{min-height:54px;padding:10px;font-size:14px}
 .ledger-heading{font-size:17px;letter-spacing:-.02em}
