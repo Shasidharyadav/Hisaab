@@ -49,7 +49,7 @@ async def run_managed(store,text,channel,read_only=False,progress=None):
         if outcome['clarification']:reply=outcome['clarification']
         elif registry.draft:reply='A validated draft is ready for owner review.'
         else:reply='Workflow completed. Review the recorded tool results below.'
-        return {'reply':reply,'draft':registry.draft,'workflow':record,'elapsed_ms':elapsed,'observations':outcome['results']}
+        return {'reply':reply,'draft':registry.draft,'undo_candidate':registry.undo_candidate,'workflow':record,'elapsed_ms':elapsed,'observations':outcome['results']}
     except (Exception,asyncio.CancelledError):
         await asyncio.to_thread(registry.discard_pending)
         await asyncio.to_thread(registry.finish,'failed')

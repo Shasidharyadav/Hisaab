@@ -6,7 +6,7 @@ store selected by the authenticated gateway. Model-visible results omit secrets.
 from collections import Counter, defaultdict
 from decimal import Decimal
 import asyncio, json, re, threading, time, uuid
-from app.core import Conflict, Store, integer, quantity_label
+from app.core import Conflict, Store, integer, quantity_label, sale_summary
 from app.names import similar_names
 from app.units import display_of
 from app.observability import emit,span
@@ -27,11 +27,12 @@ INTERACTIVE_TOOLS = (
     'search_products', 'search_customers', 'prepare_sale_by_name',
     'prepare_repayment_by_name', 'prepare_restock_by_name',
     'customer_purchase_history', 'business_report', 'get_reorder_suggestions',
-    'get_context', 'add_customer_by_name', 'add_product_by_name',
+    'get_context', 'add_customer_by_name', 'add_product_by_name', 'find_last_sale',
 )
 OWNER_WORKFLOW_TOOLS = {
     'prepare_repayment', 'prepare_repayment_by_name', 'prepare_restock', 'prepare_restock_by_name',
     'add_customer_by_name', 'add_product_by_name',
+    'find_last_sale',  # read-only, but undoing a sale is owner-only
 }
 # Tools that write: prepare_* creates a reviewable draft; add_* creates a non-financial
 # catalogue record (customer or product) immediately. Neither runs in read-only workflows.
@@ -79,6 +80,7 @@ class ToolRegistry:
         self.trace=[];self.draft=None;self.abandoned=False;self.workflow_id=str(uuid.uuid4());self.lock=threading.RLock()
         self.calls=0;self.model_calls=0;self.semantic_used=False;self.unconfirmed_suggestions=set();self.agents=[];self.context={};self.catalogues={};self.functions=self._build()
         self.exact_names = {}
+        self.undo_candidate = None  # a sale the owner may undo in the app; the AI never voids
         self.catalogue_index_lookups = self.catalogue_cache_hits = 0
         if getattr(store, 'role', 'owner') != 'owner':
             self.functions = {key: entry for key, entry in self.functions.items()
@@ -420,6 +422,23 @@ class ToolRegistry:
                     except Conflict as exc:
                         result['note'] = f'Product created; the opening stock receipt was not prepared: {exc}'[:300]
             return result
+        def find_last_sale(customer_name: str = '') -> dict:
+            """Find the latest sale that is not already undone, for the named customer or (blank) for the whole shop, so the owner can undo it in the app. Read-only: nothing is undone here; the owner confirms in the app."""
+            customer = self._resolve('customers', customer_name) if customer_name != '' else None
+            for receipt in self.store.recent('sales'):
+                sale = receipt['sale']
+                if receipt.get('voided_at') or (customer and sale.get('customer_id') != customer['id']):
+                    continue
+                self.undo_candidate = {'sale_id': receipt['transaction_id'], 'customer': sale['customer'],
+                                       'summary': sale_summary(sale['items']), 'total': sale['total'],
+                                       'credit': sale['credit']}
+                if customer:
+                    self._remember('customers', customer)
+                return {'status': 'found', **self.undo_candidate,
+                        'note': 'Not undone yet: the app now asks the owner to confirm the undo with a reason.'}
+            self.undo_candidate = None
+            return {'status': 'not_found', 'window': 'last 100 shop sales',
+                    'note': 'No sale that can be undone was found.'}
         def business_report(kind: str) -> dict:
             """Report one view: summary, stock_summary, low_stock, recent_sales, credit, cash, top_products, movements, reorder_history, or alerts."""
             reports = {
@@ -439,7 +458,8 @@ class ToolRegistry:
             ('document',review_invoice_lines),('proactive',get_business_alerts),('customer',get_context),
             ('sales',prepare_sale_by_name),('credit',prepare_repayment_by_name),
             ('inventory',prepare_restock_by_name),('customer',customer_purchase_history),
-            ('finance',business_report),('customer',add_customer_by_name),('inventory',add_product_by_name)]}
+            ('finance',business_report),('customer',add_customer_by_name),('inventory',add_product_by_name),
+            ('sales',find_last_sale)]}
     def finish(self, status='completed'):
         with self.lock:
             record = {

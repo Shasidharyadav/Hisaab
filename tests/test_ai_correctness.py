@@ -407,3 +407,120 @@ def test_distinct_customer_name_is_created_directly(shashi):
 def test_policy_asks_same_person_or_new():
     from hisaab_agent.agent import POLICY
     assert 'confirmed_new' in POLICY and 'same person or a new customer' in POLICY
+
+
+# ---------- A4: "undo Ravi's last sale" finds the sale; the owner confirms in the app ----------
+
+def committed_sale(store, customer, product, quantity, cash_paise=None):
+    draft = store.prepare({'customer_id': customer['id'] if customer else None,
+                           'items': [{'product_id': product['id'], 'quantity': quantity}], 'cash_paise': cash_paise})
+    return store.commit(draft['draft_id'], True, draft['confirmation_token'])
+
+
+def test_find_last_sale_returns_latest_live_sale_for_customer(shashi):
+    store, rice, anu = shashi
+    ravi = store.add_customer('Ravi', 0)
+    older = committed_sale(store, anu, rice, 1, 0)
+    latest_ravi = committed_sale(store, ravi, rice, 2, 0)
+    voided = committed_sale(store, anu, rice, 1)
+    store.void_sale(voided['transaction_id'], 'Entered twice', '6b1b3c1e-2f6a-4e4e-9b1a-3c1d2e3f4a5b')
+    before = store.snapshot()
+    registry = ToolRegistry(store)
+    seen = registry.invoke_for_model('find_last_sale', {'customer_name': 'QA Juniper Anu East'})
+    assert seen['status'] == 'found' and seen['sale_id'] == older['transaction_id']
+    assert seen['total'] == '₹10.00' and seen['summary'] == 'QA Juniper Rice 1 pc'
+    assert 'owner' in seen['note']
+    assert registry.undo_candidate == {'sale_id': older['transaction_id'], 'customer': 'QA Juniper Anu East',
+                                       'summary': 'QA Juniper Rice 1 pc', 'total': 1000, 'credit': 1000}
+    assert store.snapshot() == before  # read-only: nothing was voided
+    anyone = ToolRegistry(store)
+    assert anyone.invoke('find_last_sale', {})['sale_id'] == latest_ravi['transaction_id']
+    assert anyone.undo_candidate['customer'] == 'Ravi' and anyone.undo_candidate['total'] == 2000
+
+
+def test_find_last_sale_without_a_sale_sets_no_candidate(shashi):
+    store, _, _ = shashi
+    registry = ToolRegistry(store)
+    result = registry.invoke('find_last_sale', {'customer_name': 'QA Juniper Anu East'})
+    assert result['status'] == 'not_found' and registry.undo_candidate is None
+
+
+def test_undo_tool_is_owner_only_and_no_tool_can_void(shashi):
+    store, _, _ = shashi
+    owner = ToolRegistry(store)
+    assert 'find_last_sale' in owner.interactive_tools()
+    assert not any('void' in key for key in owner.functions)
+    store.role = 'operator'
+    assert 'find_last_sale' not in ToolRegistry(store).functions
+
+
+def test_run_command_returns_undo_candidate_without_voiding(shashi, monkeypatch):
+    store, rice, anu = shashi
+    sale = committed_sale(store, anu, rice, 1, 0)
+    result, _ = run_scripted(monkeypatch, store, "undo Anu East's last sale",
+                             [('find_last_sale', {'customer_name': 'QA Juniper Anu East'}),
+                              'Confirm the undo in the app.'])
+    assert result['undo_candidate']['sale_id'] == sale['transaction_id']
+    assert result['undo_candidate']['total'] == 1000 and result['draft'] is None
+    assert not store.recent('sales')[0].get('voided_at')
+
+
+def test_chat_endpoints_pass_undo_candidate_through(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from app.security import Security
+    from hisaab_agent import agent
+    import app.main as main
+    monkeypatch.delenv('K_SERVICE', raising=False)
+    monkeypatch.setenv('HISAAB_MODE', 'local')
+    monkeypatch.delenv('HISAAB_LOCAL_ORIGIN', raising=False)
+    monkeypatch.setattr(main, 'security', Security())
+    monkeypatch.setattr(main, 'local_store', Store(tmp_path / 'local.sqlite3'))
+    candidate = {'sale_id': 's1', 'customer': 'Ravi', 'summary': 'Rice 1 kg', 'total': 6000, 'credit': 0}
+
+    async def fake(store, text, channel='text', read_only=False, progress=None):
+        return {'reply': 'Confirm in the app.', 'draft': None, 'workflow': None, 'undo_candidate': candidate}
+
+    monkeypatch.setattr(agent, 'run_command', fake)
+    monkeypatch.setattr(main, 'ai_configured', lambda: True)
+    client = TestClient(main.app, base_url='http://127.0.0.1:8765')
+    origin = {'Origin': 'http://127.0.0.1:8765'}
+    body = {'text': 'undo Ravi last sale'}
+    assert client.post('/api/agent/command', json=body, headers=origin).json()['undo_candidate'] == candidate
+    lines = client.post('/api/agent/command/stream', json=body, headers=origin).text.splitlines()
+    assert json.loads(lines[-1])['data']['undo_candidate'] == candidate
+
+
+def test_voice_sends_undo_candidate_at_turn_end(shashi):
+    from types import SimpleNamespace
+    from app.live import LiveWorkflows
+
+    class Socket:
+        def __init__(self):
+            self.messages = []
+
+        async def send_json(self, data):
+            self.messages.append(data)
+
+    async def scenario():
+        store, rice, anu = shashi
+        sale = committed_sale(store, anu, rice, 1, 0)
+        socket = Socket()
+
+        async def respond(results):
+            pass
+
+        workflow = LiveWorkflows(socket, store, respond)
+        await workflow.start([SimpleNamespace(id='u-1', name='find_last_sale',
+                                              args={'customer_name': 'QA Juniper Anu East'})])
+        await workflow.pending
+        assert all(m['type'] != 'undo_candidate' for m in socket.messages)
+        await workflow.finish()
+        message = next(m for m in socket.messages if m['type'] == 'undo_candidate')
+        assert message['data']['sale_id'] == sale['transaction_id'] and message['data']['total'] == 1000
+
+    asyncio.run(scenario())
+
+
+def test_policy_undo_is_confirmed_by_owner():
+    from hisaab_agent.agent import POLICY
+    assert 'find_last_sale' in POLICY and 'owner confirms' in POLICY

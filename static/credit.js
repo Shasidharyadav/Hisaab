@@ -327,6 +327,16 @@ function openUndo(sale, {returnTo = null} = {}) {
     $('undoReason').focus();
 }
 
+// The assistant found a sale to undo (typed or voice request). It never voids anything itself:
+// this opens the same dialog, and the owner confirms with a reason. candidate = {sale_id, customer,
+// summary, total, credit} with money in paise.
+export function openUndoForSale(candidate) {
+    if (!ctx || !candidate || typeof candidate.sale_id !== 'string' || !candidate.sale_id || !isOwner()) return false;
+    openUndo({saleId: candidate.sale_id, customer: candidate.customer, total: candidate.total,
+        credit: candidate.credit || 0, detail: candidate.summary});
+    return true;
+}
+
 function voidMessage(result) {
     const parts = [t('Sale undone.')];
     if (result.credit_reversed > 0) parts.push(money(result.credit_reversed) + ' ' + t('removed from dues.'));
